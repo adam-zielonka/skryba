@@ -1,0 +1,4 @@
+#!/bin/sh
+# Polecenie dla SKRYBA_WHISPER_CMD: przepisz <plik z nagraniem>. Niski priorytet, bo serwer jest współdzielony.
+export OMP_NUM_THREADS="${SKRYBA_WHISPER_THREADS:-2}"
+exec nice -n 15 /opt/skryba/whisper/venv/bin/python -I /opt/skryba/whisper/transcribe.py "$1" 2>/dev/null

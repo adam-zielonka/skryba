@@ -1,8 +1,8 @@
-# Przykładowa usługa systemd. Dostosuj ścieżki i użytkownika.
+# Usługa systemd instalowana przez scripts/deploy-local.sh.
 [Unit]
 Description=Skryba — warsztat pisarski
-After=network-online.target
 Wants=network-online.target
+After=network-online.target
 
 [Service]
 Type=simple
@@ -10,10 +10,14 @@ User=skryba
 Group=skryba
 WorkingDirectory=/opt/skryba/current
 EnvironmentFile=/etc/skryba/skryba.env
-ExecStart=/usr/bin/node apps/server/dist/server.mjs
+Environment=NODE_ENV=production
+Environment=SKRYBA_DATA_DIR=/var/lib/skryba
+Environment=SKRYBA_WEB_DIR=/opt/skryba/current/apps/web/dist
+ExecStart=/opt/skryba/runtime/node apps/server/dist/server.mjs
 Restart=on-failure
-RestartSec=3
-
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

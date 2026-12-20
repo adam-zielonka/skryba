@@ -70,6 +70,26 @@ Claude nie przyjmuje nagrań dźwiękowych, dlatego dyktowanie wymaga osobnego
 programu. Bez niego nadal można dyktować klawiaturą telefonu — tekst trafia
 wtedy prosto do edytora.
 
+### Dyktowanie z Whisperem na własnym serwerze
+
+Gotowy przykład jest w [deploy/whisper](deploy/whisper): skrypt korzystający
+z [faster-whisper](https://github.com/SYSTRAN/faster-whisper) i polecenie dla Skryby.
+
+```bash
+python3 -m venv /opt/skryba/whisper/venv
+/opt/skryba/whisper/venv/bin/pip install faster-whisper "av<17"
+/opt/skryba/whisper/venv/bin/python -c "from faster_whisper.utils import download_model; \
+  download_model('large-v3-turbo', output_dir='/opt/skryba/whisper/models/large-v3-turbo')"
+install -m 644 deploy/whisper/transcribe.py /opt/skryba/whisper/
+install -m 755 deploy/whisper/przepisz /opt/skryba/whisper/
+# w pliku środowiska: SKRYBA_WHISPER_CMD=/opt/skryba/whisper/przepisz {file}
+```
+
+Model `large-v3-turbo` zajmuje 1,6 GB na dysku i około 2 GB pamięci. Na dwóch
+rdzeniach procesora przepisuje minutę polskiej mowy w mniej więcej pół minuty.
+Mniejsze modele są szybsze, ale po polsku mylą się wyraźnie częściej.
+Język i liczbę wątków ustawiają zmienne `SKRYBA_WHISPER_LANGUAGE` i `SKRYBA_WHISPER_THREADS`.
+
 ## Import i eksport
 
 Serwer musi być zatrzymany na czas importu. Każdy import ma tryb próbny
@@ -100,7 +120,9 @@ prowadzi dziennik zdarzeń, a klient jest stale podłączony i odtwarza z niego 
 pnpm check    # typy i testy
 ```
 
-Przykładowa usługa systemd jest w [deploy/skryba.service](deploy/skryba.service).
+Wdrożenie na tym samym komputerze (użytkownik systemowy, usługa systemd, kolejne
+wydania w `/opt/skryba/releases`): przygotuj `/etc/skryba/skryba.env`, potem
+`pnpm check && pnpm build && sudo scripts/deploy-local.sh`.
 
 ## Licencja
 

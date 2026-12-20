@@ -19,6 +19,7 @@ export class CaptureProcessor {
   private readonly store: Store;
   private readonly ai: Ai;
   private readonly whisperCommand: string | null;
+  private current: string | null = null;
 
   constructor(engine: Engine, store: Store, ai: Ai, whisperCommand: string | null) {
     this.engine = engine;
@@ -39,7 +40,8 @@ export class CaptureProcessor {
   }
 
   enqueue(captureId: string): void {
-    if (!this.queue.includes(captureId)) this.queue.push(captureId);
+    // Zapisek, który właśnie jest przepisywany albo już czeka, nie trafia do kolejki drugi raz.
+    if (this.current !== captureId && !this.queue.includes(captureId)) this.queue.push(captureId);
     void this.drain();
   }
 
@@ -48,9 +50,11 @@ export class CaptureProcessor {
     this.busy = true;
     try {
       for (let id = this.queue.shift(); id !== undefined; id = this.queue.shift()) {
+        this.current = id;
         await this.process(id);
       }
     } finally {
+      this.current = null;
       this.busy = false;
     }
   }
