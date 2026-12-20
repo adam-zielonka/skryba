@@ -1,0 +1,24 @@
+# Przykładowa usługa systemd. Dostosuj ścieżki i użytkownika.
+[Unit]
+Description=Skryba — warsztat pisarski
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=skryba
+Group=skryba
+WorkingDirectory=/opt/skryba/current
+EnvironmentFile=/etc/skryba/skryba.env
+ExecStart=/usr/bin/node apps/server/dist/server.mjs
+Restart=on-failure
+RestartSec=3
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/skryba
+
+[Install]
+WantedBy=multi-user.target

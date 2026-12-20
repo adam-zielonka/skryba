@@ -1,0 +1,153 @@
+/**
+ * Import istniejących tekstów do biblioteki Skryby.
+ *
+ *   node apps/server/scripts/import.ts git <repozytorium> --data <katalog> [--subdir src]
+ *        [--split Sennik/ --split "Powieść.md"] [--root-shelf Opowiadania] [--dry-run]
+ *   node apps/server/scripts/import.ts apple-journal <katalog-eksportu> --data <katalog>
+ *        [--shelf Dziennik] [--dry-run]
+ *
+ * Serwer musi być na czas importu zatrzymany. Ponowne uruchomienie tego samego
+ * importu niczego nie dubluje. `--dry-run` tylko liczy, co zostałoby zapisane.
+ */
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import type { AnyDraftEvent } from "@skryba/core";
+import { Engine } from "../src/engine.ts";
+import { type JournalEntry, parseEntry, planJournalImport } from "../src/import/apple-journal.ts";
+import { type Change, type HeadFile, planGitImport } from "../src/import/git-history.ts";
+import { serverIsRunning } from "../src/lock.ts";
+import { Store } from "../src/store.ts";
+
+function fail(message: string): never {
+  console.error(message);
+  process.exit(1);
+}
+
+function parseArgs(argv: string[]): { positional: string[]; flags: Map<string, string[]> } {
+  const positional: string[] = [];
+  const flags = new Map<string, string[]>();
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] ?? "";
+    if (!arg.startsWith("--")) {
+      positional.push(arg);
+      continue;
+    }
+    const name = arg.slice(2);
+    if (name === "dry-run") {
+      flags.set(name, ["1"]);
+      continue;
+    }
+    const value = argv[++i];
+    if (value === undefined) fail(`Opcja --${name} wymaga wartości.`);
+    flags.set(name, [...(flags.get(name) ?? []), value]);
+  }
+  return { positional, flags };
+}
+
+const { positional, flags } = parseArgs(process.argv.slice(2));
+const [command, source] = positional;
+const dataDir = flags.get("data")?.[0];
+const dryRun = flags.has("dry-run");
+if (!command || !source || !dataDir) {
+  fail("Użycie: import.ts <git|apple-journal> <źródło> --data <katalog danych> [opcje] [--dry-run]");
+}
+if (!fs.existsSync(source)) fail(`Nie ma takiego źródła: ${source}`);
+if (serverIsRunning(dataDir)) fail("Serwer Skryby korzysta teraz z tego katalogu danych. Zatrzymaj go na czas importu.");
+
+const store = new Store(dataDir);
+const engine = new Engine(store);
+
+function write(events: AnyDraftEvent[]): void {
+  if (dryRun) {
+    console.log(`Tryb próbny: ${events.length} zdarzeń nie zostało zapisanych.`);
+    return;
+  }
+  let accepted = 0;
+  const reasons = new Map<string, number>();
+  for (let i = 0; i < events.length; i += 200) {
+    const result = engine.dispatch(events.slice(i, i + 200), false);
+    accepted += result.accepted.length;
+    for (const r of result.rejected) reasons.set(r.reason, (reasons.get(r.reason) ?? 0) + 1);
+  }
+  console.log(`Zapisano lub potwierdzono ${accepted} z ${events.length} zdarzeń.`);
+  for (const [reason, count] of reasons) console.log(`  odrzucono ${count}: ${reason}`);
+}
+
+function git(repo: string, args: string[]): string {
+  return execFileSync("git", ["-C", repo, "-c", "core.quotepath=off", ...args], {
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+  });
+}
+
+if (command === "git") {
+  const repo = path.resolve(source);
+  const subdir = (flags.get("subdir")?.[0] ?? "").replace(/^\/+|\/+$/g, "");
+  const prefix = subdir ? `${subdir}/` : "";
+  const isText = (file: string) => /\.md$/i.test(file) && !/(^|\/)README\.md$/i.test(file);
+
+  const files: HeadFile[] = git(repo, ["ls-tree", "-r", "--name-only", "-z", "HEAD"])
+    .split("\0")
+    .filter((file) => file.startsWith(prefix) && isText(file))
+    .map((file) => ({ path: file.slice(prefix.length), content: git(repo, ["show", `HEAD:${file}`]) }));
+
+  const changes: Change[] = [];
+  const commits = git(repo, ["log", "--no-merges", "--format=%H%x09%aI%x09%s"]).split("\n").filter(Boolean);
+  for (const line of commits) {
+    const [sha = "", date = "", ...subject] = line.split("\t");
+    const changed = git(repo, ["diff-tree", "--no-commit-id", "--root", "-r", "--no-renames", "--name-status", "-z", sha]).split("\0");
+    for (let i = 0; i + 1 < changed.length; i += 2) {
+      const status = changed[i];
+      const file = changed[i + 1] ?? "";
+      if (status === "D" || !isText(file)) continue;
+      changes.push({ at: new Date(date).toISOString(), subject: subject.join("\t"), path: file, content: git(repo, ["show", `${sha}:${file}`]) });
+    }
+  }
+
+  const plan = planGitImport(files, changes, {
+    sourceId: flags.get("source-id")?.[0] ?? path.basename(repo),
+    split: flags.get("split") ?? [],
+    rootShelf: flags.get("root-shelf")?.[0] ?? "Opowiadania",
+    headAt: new Date(git(repo, ["log", "-1", "--format=%aI"]).trim()).toISOString(),
+  });
+  console.log(`Repozytorium: ${commits.length} zatwierdzeń, ${files.length} plików z tekstami.`);
+  console.log(`Utworów: ${plan.works}, wersji łącznie: ${plan.revisions}.`);
+  console.log(`Dawnych tytułów sekcji bez odpowiednika w dzisiejszych plikach: ${plan.orphanKeys}.`);
+  write(plan.events);
+} else if (command === "apple-journal") {
+  const entriesDir = path.join(source, "Entries");
+  const resources = path.join(source, "Resources");
+  if (!fs.existsSync(entriesDir)) fail(`W ${source} nie ma katalogu Entries.`);
+  const entries: JournalEntry[] = [];
+  for (const file of fs.readdirSync(entriesDir).sort()) {
+    if (!file.endsWith(".html")) continue;
+    const entry = parseEntry(file, fs.readFileSync(path.join(entriesDir, file), "utf8"));
+    if (entry) entries.push(entry);
+  }
+  const mime: Record<string, string> = { ".jpeg": "image/jpeg", ".jpg": "image/jpeg", ".png": "image/png", ".heic": "image/heic" };
+  let images = 0;
+  const plan = planJournalImport(entries, engine.state, {
+    shelf: flags.get("shelf")?.[0] ?? "Dziennik",
+    now: new Date().toISOString(),
+    attach(image) {
+      const file = path.join(resources, path.basename(image));
+      const type = mime[path.extname(file).toLowerCase()];
+      if (!type || !fs.existsSync(file)) return null;
+      images++;
+      if (dryRun) return "![Zdjęcie](załącznik)";
+      return `![Zdjęcie](/api/blobs/${store.putBlob(fs.readFileSync(file), type, path.basename(file)).sha})`;
+    },
+  });
+  console.log(`Wpisów w eksporcie: ${entries.length}.`);
+  console.log(`Nowe utwory: ${plan.created}. Nowe wersje istniejących utworów: ${plan.revised}.`);
+  console.log(`Już obecne z tą samą treścią: ${plan.unchanged}. Puste wpisy pominięte: ${plan.empty}.`);
+  console.log(`Ta sama data i tytuł, ale inna treść (dodane osobno): ${plan.lookalikes}. Zdjęcia: ${images}.`);
+  write(plan.events);
+} else {
+  fail(`Nieznane polecenie: ${command}`);
+}
+
+const state = engine.state;
+console.log(`Biblioteka: ${Object.values(state.works).filter((w) => !w.trashed).length} utworów, zdarzenie nr ${engine.snapshot().seq}.`);
+store.close();

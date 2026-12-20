@@ -1,0 +1,26 @@
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { registerSW } from "virtual:pwa-register";
+import { App } from "./App.tsx";
+import { remoteBackend } from "./backend/remote.ts";
+import { watchTheme } from "./lib/theme.ts";
+import { initSync } from "./sync.ts";
+import "./styles.css";
+
+async function boot(): Promise<void> {
+  watchTheme();
+  // Wersja pokazowa ładuje swój „serwer” osobno, żeby nie obciążał prawdziwej aplikacji.
+  const backend = __DEMO__ ? (await import("./backend/demo.ts")).createDemoBackend() : remoteBackend;
+  const sync = initSync(backend);
+  const root = document.getElementById("root");
+  if (!root) throw new Error("Brak elementu #root.");
+  createRoot(root).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+  await sync.start();
+  if (!__DEMO__) registerSW({ immediate: true });
+}
+
+void boot();

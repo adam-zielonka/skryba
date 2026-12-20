@@ -1,0 +1,324 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
+import { z } from "zod";
+import type {
+  AskResult,
+  CoherenceResult,
+  DefinitionResult,
+  ProofreadResult,
+  Work,
+} from "@skryba/core";
+import type { Engine } from "./engine.ts";
+
+/** Ceny w USD za milion tokenów: wejście, wyjście, odczyt z cache, zapis do cache. */
+const PRICES: Record<string, [number, number, number, number]> = {
+  "claude-opus-5-5": [4, 20, 0.2, 5],
+  "claude-sonnet-5-5": [2, 10, 0.1, 2.5],
+  "claude-haiku-5-5": [0.1, 0.5, 0.01, 0.125],
+  "claude-fable-5-2": [8, 40, 0.2, 10],
+};
+
+const FALLBACK_BETA = "server-side-fallback-2026-07-01";
+
+export class AiError extends Error {
+  readonly status: number;
+  constructor(message: string, status = 502) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const VOICE = "Głos, rytm i dobór słów są jego — nie wygładzaj ich i nie przepisuj zdań po swojemu.";
+
+const Suggestions = z.object({
+  suggestions: z.array(
+    z.object({
+      original: z.string(),
+      replacement: z.string(),
+      category: z.enum(["ortografia", "interpunkcja", "gramatyka", "styl"]),
+      explanation: z.string(),
+    }),
+  ),
+  summary: z.string(),
+});
+
+const Definition = z.object({
+  lemma: z.string(),
+  partOfSpeech: z.string(),
+  definitions: z.array(z.string()),
+  synonyms: z.array(z.string()),
+  examples: z.array(z.string()),
+  spellingNote: z.string(),
+  fitsContext: z.string(),
+});
+
+const Coherence = z.object({
+  summary: z.string(),
+  findings: z.array(
+    z.object({
+      quote: z.string(),
+      severity: z.enum(["sprzeczność", "niejasność", "drobiazg"]),
+      issue: z.string(),
+      suggestion: z.string(),
+    }),
+  ),
+});
+
+const Transcript = z.object({ text: z.string() });
+
+interface CallOptions<S extends z.ZodType> {
+  kind: string;
+  schema: S;
+  system: Anthropic.Beta.BetaTextBlockParam[];
+  content: Anthropic.Beta.BetaContentBlockParam[];
+  effort: "low" | "medium" | "high";
+  workId?: string;
+}
+
+export class Ai {
+  private readonly client: Anthropic | null;
+  private readonly engine: Engine;
+  readonly model: string;
+
+  private readonly author: string;
+
+  constructor(engine: Engine, model: string, available: boolean, authorNote: string) {
+    this.engine = engine;
+    this.model = model;
+    this.author = `${authorNote} ${VOICE}`;
+    this.client = available ? new Anthropic() : null;
+  }
+
+  get available(): boolean {
+    return this.client !== null;
+  }
+
+  private async call<S extends z.ZodType>(options: CallOptions<S>): Promise<z.infer<S>> {
+    if (!this.client) {
+      throw new AiError("Brak klucza API Anthropic na serwerze, więc funkcje Claude są wyłączone.", 503);
+    }
+    let response;
+    try {
+      response = await this.client.beta.messages.parse({
+        model: this.model,
+        max_tokens: 16000,
+        betas: [FALLBACK_BETA],
+        fallbacks: "default",
+        output_config: { effort: options.effort, format: betaZodOutputFormat(options.schema) },
+        system: options.system,
+        messages: [{ role: "user", content: options.content }],
+      });
+    } catch (error) {
+      if (error instanceof Anthropic.AuthenticationError) {
+        throw new AiError("Klucz API Anthropic został odrzucony. Sprawdź go w konfiguracji serwera.", 503);
+      }
+      if (error instanceof Anthropic.RateLimitError) {
+        throw new AiError("Limit zapytań do Claude został chwilowo wyczerpany. Spróbuj za chwilę.", 429);
+      }
+      if (error instanceof Anthropic.APIError) {
+        throw new AiError(`Claude zwrócił błąd ${error.status ?? ""}: ${error.message}`);
+      }
+      throw error;
+    }
+    this.recordUsage(options.kind, response.model, response.usage, options.workId);
+    if (response.stop_reason === "refusal") {
+      throw new AiError("Claude odmówił przetworzenia tego fragmentu.", 422);
+    }
+    if (response.stop_reason === "max_tokens") {
+      throw new AiError("Odpowiedź nie zmieściła się w limicie. Zaznacz krótszy fragment i spróbuj ponownie.", 422);
+    }
+    if (response.parsed_output === null || response.parsed_output === undefined) {
+      throw new AiError("Claude zwrócił odpowiedź w nieoczekiwanym formacie.");
+    }
+    return response.parsed_output as z.infer<S>;
+  }
+
+  private recordUsage(kind: string, model: string, usage: Anthropic.Beta.BetaUsage, workId?: string): void {
+    const input = usage.input_tokens ?? 0;
+    const output = usage.output_tokens ?? 0;
+    const cacheRead = usage.cache_read_input_tokens ?? 0;
+    const cacheWrite = usage.cache_creation_input_tokens ?? 0;
+    const price = PRICES[model] ?? PRICES[this.model] ?? [4, 20, 0.2, 5];
+    const costUsd = (input * price[0] + output * price[1] + cacheRead * price[2] + cacheWrite * price[3]) / 1_000_000;
+    this.engine.emit("ai.used", {
+      kind,
+      model,
+      inputTokens: input,
+      outputTokens: output,
+      cacheReadTokens: cacheRead,
+      cacheWriteTokens: cacheWrite,
+      costUsd,
+      ...(workId ? { workId } : {}),
+    });
+  }
+
+  /** Korekta: lista konkretnych poprawek, które autor przyjmuje lub odrzuca pojedynczo. */
+  proofread(work: Work, text: string): Promise<ProofreadResult> {
+    return this.call({
+      kind: "korekta",
+      schema: Suggestions,
+      effort: "medium",
+      workId: work.id,
+      system: [
+        {
+          type: "text",
+          text: `Jesteś korektorem polskich tekstów literackich. ${this.author}
+
+Wskaż błędy ortograficzne, interpunkcyjne i gramatyczne (literówki, „ó/u”, „rz/ż”, „ch/h”, pisownia łączna \
+i rozdzielna, przecinki, końcówki fleksyjne, powtórzone lub zgubione słowa). Kategorii „styl” używaj rzadko: \
+tylko gdy zdanie jest niezrozumiałe albo zawiera oczywisty lapsus. Celowe zabiegi — potoczność, urwane zdania, \
+neologizmy, zapis snu „jak leci” — zostaw.
+
+Każda poprawka ma pole „original”: dosłowny fragment tekstu autora, znak w znak, na tyle długi (zwykle \
+3–8 słów), żeby występował w tekście tylko raz. „replacement” to ten sam fragment po poprawce. \
+„explanation” to jedno krótkie zdanie z regułą, żeby autor mógł się jej nauczyć. Nie zgłaszaj fragmentów, \
+w których nic się nie zmienia. W „summary” napisz w jednym–dwóch zdaniach, jakie błędy się powtarzają.`,
+        },
+      ],
+      content: [{ type: "text", text: `Tytuł: ${work.title}\n\n<tekst>\n${text}\n</tekst>` }],
+    });
+  }
+
+  /** Słownik: znaczenie zaznaczonego słowa lub zwrotu w kontekście zdania. */
+  define(word: string, context: string): Promise<DefinitionResult> {
+    return this.call({
+      kind: "słownik",
+      schema: Definition,
+      effort: "low",
+      system: [
+        {
+          type: "text",
+          text: `Jesteś słownikiem języka polskiego dla pisarza. Dla podanego słowa lub zwrotu podaj: \
+formę podstawową („lemma”), część mowy, znaczenia (najpierw to, które pasuje do zdania), kilka synonimów \
+o zbliżonym odcieniu, jeden–dwa krótkie przykłady użycia. W „spellingNote” napisz, jeśli słowo jest zapisane \
+błędnie albo ma kłopotliwą odmianę lub pisownię; w przeciwnym razie zostaw puste. W „fitsContext” oceń \
+w jednym zdaniu, czy słowo pasuje do zdania autora, a jeśli nie — jakie pasowałoby lepiej. \
+Jeśli takiego słowa nie ma w polszczyźnie, powiedz to wprost w pierwszym znaczeniu i zaproponuj, o jakie \
+słowo mogło chodzić.`,
+        },
+      ],
+      content: [{ type: "text", text: `Słowo lub zwrot: „${word}”\n\nZdanie autora: ${context || "(brak kontekstu)"}` }],
+    });
+  }
+
+  /** Spójność: czy fragment ma sens i zgadza się z resztą utworu oraz z kontekstem z półki. */
+  coherence(work: Work, text: string, focus: string | null, context: Work[]): Promise<CoherenceResult> {
+    const related = context
+      .map((w) => `<utwór tytuł="${w.title}"${w.date ? ` data="${w.date}"` : ""}>\n${w.text}\n</utwór>`)
+      .join("\n\n");
+    const system: Anthropic.Beta.BetaTextBlockParam[] = [
+      {
+        type: "text",
+        text: `Jesteś redaktorem czytającym tekst literacki pod kątem sensu i spójności. ${this.author}
+
+Szukaj rzeczy, o które potknie się czytelnik: sprzeczności faktów (imiona, wiek, miejsca, pory dnia, \
+kolejność zdarzeń, kto co wie), zmian narratora lub czasu bez powodu, zaimków bez jasnego odniesienia, \
+zdań, których sensu nie da się odtworzyć, urwanych wątków. Logika snu i świadoma niesamowitość nie są błędem — \
+zgłaszaj tylko to, co wygląda na przeoczenie. Nie zgłaszaj ortografii ani interpunkcji; od tego jest korekta.
+
+Każde spostrzeżenie zawiera „quote” (dosłowny, krótki cytat z ocenianego tekstu), „severity”, opis problemu \
+i propozycję, jak go rozwiązać, bez pisania tekstu za autora. W „summary” oceń w dwóch–trzech zdaniach, \
+czy całość się trzyma. Jeśli nie ma zastrzeżeń, zwróć pustą listę i powiedz to wprost.`,
+      },
+    ];
+    if (related) {
+      system.push({
+        type: "text",
+        text: `Inne teksty autora z tej samej półki — tło, z którym oceniany tekst powinien się zgadzać:\n\n${related}`,
+        cache_control: { type: "ephemeral" },
+      });
+    }
+    const task = focus
+      ? `Oceń zaznaczony fragment na tle całego utworu.\n\n<fragment>\n${focus}\n</fragment>`
+      : "Oceń cały utwór.";
+    return this.call({
+      kind: "spójność",
+      schema: Coherence,
+      effort: "high",
+      workId: work.id,
+      system,
+      content: [
+        { type: "text", text: `Tytuł: ${work.title}\n\n<utwór-oceniany>\n${text}\n</utwór-oceniany>`, cache_control: { type: "ephemeral" } },
+        { type: "text", text: task },
+      ],
+    });
+  }
+
+  /** Dowolne pytanie autora o własny tekst. */
+  async ask(work: Work, text: string, question: string): Promise<AskResult> {
+    const result = await this.call({
+      kind: "pytanie",
+      schema: z.object({ answer: z.string() }),
+      effort: "medium",
+      workId: work.id,
+      system: [
+        {
+          type: "text",
+          text: `Pomagasz autorowi w pracy nad jego własnym tekstem. ${this.author} Odpowiadaj po polsku, \
+konkretnie, odwołując się do cytatów z tekstu. Gdy autor prosi o pomysły, podaj kilka różnych kierunków \
+zamiast gotowego akapitu, chyba że wprost poprosi o propozycję zdań.`,
+        },
+      ],
+      content: [
+        { type: "text", text: `Tytuł: ${work.title}\n\n<utwór>\n${text}\n</utwór>`, cache_control: { type: "ephemeral" } },
+        { type: "text", text: question },
+      ],
+    });
+    return result;
+  }
+
+  /** Przepisuje zdjęcia rękopisu na tekst. */
+  async transcribePhotos(images: { mime: string; data: Buffer }[]): Promise<string> {
+    const content: Anthropic.Beta.BetaContentBlockParam[] = images.map((image) => ({
+      type: "image",
+      source: {
+        type: "base64",
+        media_type: image.mime as "image/jpeg" | "image/png" | "image/webp" | "image/gif",
+        data: image.data.toString("base64"),
+      },
+    }));
+    content.push({
+      type: "text",
+      text: "Przepisz tekst z tych zdjęć w kolejności, w jakiej je podałem.",
+    });
+    const result = await this.call({
+      kind: "zdjęcie",
+      schema: Transcript,
+      effort: "medium",
+      system: [
+        {
+          type: "text",
+          text: `Przepisujesz na tekst zdjęcia kartek zapisanych przez autora, zwykle odręcznie i po polsku. \
+Oddaj wiernie to, co napisał: te same słowa, ta sama kolejność, bez streszczania i bez poprawiania stylu. \
+Oczywiste pomyłki pióra i błędy ortograficzne zostaw tak, jak są — autor poprawi je osobno. \
+Łącz wiersze w akapity tak, jak wynika z układu kartki; nagłówki zapisz jako nagłówki Markdown. \
+Skreślenia pomiń, dopiski na marginesie wstaw w miejscu, do którego prowadzi strzałka lub znak. \
+Słowo, którego nie jesteś pewien, oznacz znakiem [?] zaraz po nim, a nieczytelne miejsce jako [nieczytelne]. \
+Jeśli na zdjęciu nie ma tekstu, zwróć pusty tekst.`,
+        },
+      ],
+      content,
+    });
+    return result.text.trim();
+  }
+
+  /** Porządkuje surowy zapis mowy: interpunkcja i akapity, bez zmiany słów. */
+  async tidyDictation(raw: string): Promise<string> {
+    const result = await this.call({
+      kind: "dyktowanie",
+      schema: Transcript,
+      effort: "low",
+      system: [
+        {
+          type: "text",
+          text: `Dostajesz surowy zapis nagrania głosowego autora, zrobiony automatycznie. Dodaj interpunkcję, \
+wielkie litery i podział na akapity. Popraw słowa wyraźnie przekręcone przez rozpoznawanie mowy, jeśli z kontekstu \
+jasno wynika, co zostało powiedziane. Nie dopisuj, nie skracaj i nie zmieniaj doboru słów; usuń jedynie \
+wypełniacze w rodzaju „yyy” i powtórzenia wynikające z zająknięcia.`,
+        },
+      ],
+      content: [{ type: "text", text: raw }],
+    });
+    return result.text.trim();
+  }
+}

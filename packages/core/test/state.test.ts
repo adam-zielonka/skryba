@@ -1,0 +1,139 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  type AnyDraftEvent,
+  apply,
+  countWords,
+  emptyLibrary,
+  excerpt,
+  fold,
+  search,
+  shelves,
+  validate,
+} from "../src/index.ts";
+
+let n = 0;
+function ev<T extends AnyDraftEvent["type"]>(
+  type: T,
+  payload: Extract<AnyDraftEvent, { type: T }>["payload"],
+  at = "2026-12-20T10:00:00.000Z",
+): AnyDraftEvent {
+  return { id: `e${++n}`, at, device: "test", type, payload } as AnyDraftEvent;
+}
+
+function created(workId = "w1") {
+  return ev("work.created", {
+    workId,
+    revisionId: `${workId}-r1`,
+    title: "Księżycowy Stwór",
+    shelf: "Krótkie",
+    date: "2015-07-19",
+    text: "Żółć wędrowała nocą.",
+    origin: "editor",
+  });
+}
+
+test("utwór powstaje i zbiera wersje", () => {
+  let lib = apply(emptyLibrary(), created());
+  assert.equal(lib.works.w1?.revisionCount, 1);
+  lib = apply(
+    lib,
+    ev(
+      "work.revised",
+      { workId: "w1", revisionId: "w1-r2", baseRevisionId: "w1-r1", text: "Żółć wędrowała nocą i dniem.", origin: "editor" },
+      "2026-12-20T11:00:00.000Z",
+    ),
+  );
+  assert.equal(lib.works.w1?.text, "Żółć wędrowała nocą i dniem.");
+  assert.equal(lib.works.w1?.headRevisionId, "w1-r2");
+  assert.equal(lib.works.w1?.revisionCount, 2);
+  assert.equal(lib.works.w1?.updatedAt, "2026-12-20T11:00:00.000Z");
+});
+
+test("apply nie zmienia poprzedniego stanu ani nietkniętych utworów", () => {
+  const a = apply(apply(emptyLibrary(), created("w1")), created("w2"));
+  const b = apply(a, ev("work.updated", { workId: "w1", title: "Nowy tytuł" }));
+  assert.equal(a.works.w1?.title, "Księżycowy Stwór");
+  assert.equal(b.works.w1?.title, "Nowy tytuł");
+  assert.equal(a.works.w2, b.works.w2);
+});
+
+test("walidacja odrzuca zdarzenia bez sensu", () => {
+  const lib = apply(emptyLibrary(), created());
+  assert.match(validate(lib, created(), true) ?? "", /już istnieje/);
+  assert.match(
+    validate(lib, ev("work.revised", { workId: "brak", revisionId: "r", baseRevisionId: null, text: "", origin: "editor" }), true) ?? "",
+    /Nie ma takiego utworu/,
+  );
+  assert.match(validate(lib, ev("work.updated", { workId: "w1", date: "wczoraj" }), true) ?? "", /data/);
+  assert.equal(validate(lib, ev("work.updated", { workId: "w1", date: null }), true), null);
+});
+
+test("zdarzeń serwera nie da się wysłać z przeglądarki", () => {
+  const lib = apply(
+    emptyLibrary(),
+    ev("capture.added", { captureId: "c1", kind: "photo", text: "", blobs: [{ sha: "a".repeat(64), mime: "image/jpeg", size: 1, name: "k.jpg" }] }),
+  );
+  const transcribed = ev("capture.transcribed", { captureId: "c1", text: "tekst", engine: "x" });
+  assert.match(validate(lib, transcribed, true) ?? "", /nie można wysłać/);
+  assert.equal(validate(lib, transcribed, false), null);
+});
+
+test("zapisek ze zdjęcia przechodzi przez przepisanie do odłożenia na półkę", () => {
+  let lib = apply(
+    emptyLibrary(),
+    ev("capture.added", { captureId: "c1", kind: "photo", text: "", blobs: [{ sha: "a".repeat(64), mime: "image/jpeg", size: 1, name: "k.jpg" }] }),
+  );
+  assert.equal(lib.captures.c1?.status, "new");
+  lib = apply(lib, ev("capture.processing", { captureId: "c1" }));
+  lib = apply(lib, ev("capture.failed", { captureId: "c1", error: "brak klucza" }));
+  assert.equal(lib.captures.c1?.status, "failed");
+  lib = apply(lib, ev("capture.processing", { captureId: "c1" }));
+  assert.equal(lib.captures.c1?.error, undefined);
+  lib = apply(lib, ev("capture.transcribed", { captureId: "c1", text: "Sen o morzu", engine: "Claude" }));
+  assert.equal(lib.captures.c1?.status, "ready");
+  assert.equal(lib.captures.c1?.text, "Sen o morzu");
+  lib = apply(lib, created());
+  lib = apply(lib, ev("capture.filed", { captureId: "c1", workId: "w1" }));
+  // spóźniony wynik przepisywania nie cofa odłożonego zapisku do skrzynki
+  lib = apply(lib, ev("capture.transcribed", { captureId: "c1", text: "inny", engine: "Claude" }));
+  assert.equal(lib.captures.c1?.status, "filed");
+});
+
+test("konflikt wersji jest oznaczany i zdejmowany", () => {
+  let lib = apply(emptyLibrary(), created());
+  lib = apply(lib, ev("work.diverged", { workId: "w1", revisionId: "b", otherRevisionId: "a" }));
+  assert.deepEqual(lib.works.w1?.conflict, { revisionId: "b", otherRevisionId: "a" });
+  lib = apply(lib, ev("work.conflict-resolved", { workId: "w1" }));
+  assert.equal(lib.works.w1?.conflict, undefined);
+});
+
+test("zużycie API sumuje się w miesiącu", () => {
+  const used = () =>
+    ev("ai.used", { kind: "korekta", model: "m", inputTokens: 1000, outputTokens: 200, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.008 });
+  const lib = apply(apply(emptyLibrary(), used()), used());
+  assert.equal(lib.usage["2026-12"]?.calls, 2);
+  assert.ok(Math.abs((lib.usage["2026-12"]?.costUsd ?? 0) - 0.016) < 1e-9);
+});
+
+test("półki liczą utwory poza koszem", () => {
+  let lib = apply(apply(emptyLibrary(), created("w1")), created("w2"));
+  lib = apply(lib, ev("work.updated", { workId: "w2", shelf: "Sennik" }));
+  lib = apply(lib, ev("work.trashed", { workId: "w1" }));
+  assert.deepEqual(shelves(lib), [{ name: "Sennik", count: 1 }]);
+});
+
+test("wyszukiwanie ignoruje polskie znaki i wielkość liter", () => {
+  const lib = apply(emptyLibrary(), created());
+  const works = Object.values(lib.works);
+  assert.equal(search(works, "ksiezycowy")[0]?.workId, "w1");
+  assert.equal(search(works, "ZOLC noca")[0]?.workId, "w1");
+  assert.match(search(works, "wędrowała")[0]?.snippet ?? "", /wędrowała/);
+  assert.equal(search(works, "smok").length, 0);
+});
+
+test("narzędzia tekstowe", () => {
+  assert.equal(fold("Zażółć GĘŚLĄ jaźń"), "zazolc gesla jazn");
+  assert.equal(countWords("Biało-czerwona flaga, 2 maszty — i nic."), 6);
+  assert.equal(excerpt("# Tytuł\n\nPierwsze *zdanie* snu."), "Pierwsze zdanie snu.");
+});

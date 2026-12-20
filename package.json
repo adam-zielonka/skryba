@@ -1,0 +1,24 @@
+{
+  "name": "skryba",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --parallel --filter @skryba/server --filter @skryba/web dev",
+    "build": "pnpm --filter @skryba/web build && pnpm --filter @skryba/server build",
+    "build:demo": "pnpm --filter @skryba/web build:demo",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "check": "pnpm typecheck && pnpm test",
+    "start": "node apps/server/dist/server.mjs",
+    "import": "node apps/server/scripts/import.ts",
+    "export": "node apps/server/scripts/export.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}
