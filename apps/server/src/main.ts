@@ -52,8 +52,8 @@ server.on("upgrade", (request: IncomingMessage, socket, head) => {
 function attach(ws: WebSocket, after: number): void {
   const send = (message: ServerMessage) => ws.send(JSON.stringify(message));
   const current = engine.snapshot().seq;
-  if (after > current) {
-    // Urządzenie zna numer, którego serwer nie ma (np. po odtworzeniu bazy z kopii).
+  if (engine.isForeign(after)) {
+    // Urządzenie trzyma kopię innej biblioteki (baza odtworzona z kopii albo wymieniona).
     send({ t: "reset" });
     ws.close();
     return;

@@ -59,7 +59,30 @@ export class Store {
         name TEXT NOT NULL,
         at   TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS meta (
+        key   TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
     `);
+  }
+
+  /**
+   * Numer zdarzenia, przy którym dziennik został wymieniony w całości (0, gdy nigdy).
+   * Urządzenie, które pamięta mniej zdarzeń, trzyma kopię innej biblioteki.
+   */
+  replacedAt(): number {
+    const row = this.db.prepare("SELECT value FROM meta WHERE key = 'replaced_at'").get() as { value: string } | undefined;
+    return row ? Number(row.value) : 0;
+  }
+
+  /**
+   * Do wywołania po wymianie albo odtworzeniu bazy: odtąd każde urządzenie z kopią
+   * sprzed tej chwili zaczyna od świeżej migawki, zamiast dokładać nowe zdarzenia do starej.
+   */
+  markReplaced(): number {
+    const row = this.db.prepare("SELECT COALESCE(MAX(seq), 0) AS seq FROM events").get() as { seq: number };
+    this.db.prepare("INSERT INTO meta (key, value) VALUES ('replaced_at', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(String(row.seq));
+    return row.seq;
   }
 
   close(): void {

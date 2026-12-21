@@ -19,7 +19,8 @@
     "check": "pnpm typecheck && pnpm test",
     "start": "node apps/server/dist/server.mjs",
     "import": "node apps/server/scripts/import.ts",
-    "export": "node apps/server/scripts/export.ts"
+    "export": "node apps/server/scripts/export.ts",
+    "library-replaced": "node apps/server/scripts/library-replaced.ts"
   },
   "engines": {
     "node": ">=24"

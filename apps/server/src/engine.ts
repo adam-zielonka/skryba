@@ -32,6 +32,15 @@ export class Engine {
     }
   }
 
+  /**
+   * Czy urządzenie, które zna dziennik do numeru `after`, trzyma kopię innej biblioteki:
+   * zna numer, którego tu nie ma (baza odtworzona z kopii), albo pamięta tylko część
+   * dziennika, który potem wymieniono w całości. Takie urządzenie musi zacząć od migawki.
+   */
+  isForeign(after: number): boolean {
+    return after > this.seq || (after > 0 && after < this.store.replacedAt());
+  }
+
   snapshot(): { library: Library; seq: number } {
     return { library: this.library, seq: this.seq };
   }

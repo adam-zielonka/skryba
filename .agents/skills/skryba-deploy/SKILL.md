@@ -51,6 +51,11 @@ from which rollback stays safe.
 
 ## Pitfalls
 
+- Browsers keep a copy of the library and ask only for events they have not
+  seen. After the database file is replaced or restored from a backup, run
+  `pnpm run library-replaced --data <data dir>` while the server is stopped:
+  devices holding a copy from before then start from a fresh snapshot instead
+  of adding the tail of the new log to the old copy.
 - Scripts that write to the database (`scripts/import.ts`) run only while the
   server is stopped, and files they create must be handed back to the service
   user.

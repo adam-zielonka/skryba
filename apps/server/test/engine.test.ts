@@ -192,3 +192,28 @@ test("zdjęcie kartki: po przepisaniu serwer dokłada datę i godzinę z kartki 
   assert.deepEqual(second?.suggestion, { shelf: null, title: "", reason: "", date: "2026-03-12", time: "06:15" });
   store.close();
 });
+
+test("po wymianie bazy urządzenie ze starą kopią zaczyna od migawki, a nowe i aktualne — nie", () => {
+  const dir = tempDir();
+  let store = new Store(dir);
+  let engine = new Engine(store);
+  engine.dispatch([created(), ev("work.updated", { workId: "w1", title: "Próba druga" }), ev("work.updated", { workId: "w1", title: "Próba trzecia" })], true);
+  // Zwykły dziennik: liczy się tylko numer, którego serwer nie ma.
+  assert.equal(engine.isForeign(0), false);
+  assert.equal(engine.isForeign(2), false);
+  assert.equal(engine.isForeign(3), false);
+  assert.equal(engine.isForeign(4), true);
+
+  assert.equal(store.markReplaced(), 3);
+  store.close();
+  store = new Store(dir);
+  engine = new Engine(store);
+  assert.equal(store.replacedAt(), 3);
+  assert.equal(engine.isForeign(0), false, "nowe urządzenie bierze cały dziennik");
+  assert.equal(engine.isForeign(2), true, "kopia sprzed wymiany");
+  assert.equal(engine.isForeign(3), false, "urządzenie po świeżej migawce");
+  engine.dispatch([ev("work.updated", { workId: "w1", title: "Próba czwarta" })], true);
+  assert.equal(engine.isForeign(3), false);
+  assert.equal(engine.isForeign(4), false);
+  store.close();
+});
