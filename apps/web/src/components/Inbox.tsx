@@ -61,18 +61,28 @@ const KIND = {
   audio: { label: "Nagranie", icon: Mic },
 } as const;
 
-/** Data i godzina zapisane przez autora na kartce, słowami. */
+/** Kiedy powstał wpis: data i godzina odczytane z kartki albo zapisane w pliku nagrania. */
+function whenOf(capture: Capture): { date: string | null; time: string | null } {
+  const suggestion = capture.suggestion;
+  if (suggestion && (suggestion.date || suggestion.time)) return { date: suggestion.date, time: suggestion.time };
+  return capture.recorded ?? { date: null, time: null };
+}
+
+/** Ta sama data i godzina słowami. */
 function writtenLabel(capture: Capture): string {
-  const { date = null, time = null } = capture.suggestion ?? {};
+  const { date, time } = whenOf(capture);
   return [date ? formatDay(`${date}T12:00:00`) : "", time ?? ""].filter(Boolean).join(", ");
 }
+
+/** Skąd pochodzi data: z kartki czy z nagrania. */
+const whenSource = (capture: Capture) => (capture.kind === "audio" ? "nagrane" : "na kartce");
 
 /**
  * Robi z zapisku nowy tekst w zbiorze. Datę i godzinę z kartki dostaje tylko
  * wpis dziennika; to, co autor zapisał na kartce, zostaje też w opisie pierwszej wersji.
  */
 function fileAsNew(capture: Capture, shelves: ShelfView[], draft: { text: string; title: string; shelf: string; date: string }): string | null {
-  const writtenTime = capture.suggestion?.time ?? null;
+  const writtenTime = whenOf(capture).time;
   const s = sync();
   const kind = shelves.find((x) => x.name === draft.shelf)?.kind;
   if (kind === undefined && !createShelf(draft.shelf, "collection")) return null;
@@ -88,7 +98,7 @@ function fileAsNew(capture: Capture, shelves: ShelfView[], draft: { text: string
       text: draft.text.trim(),
       origin: "capture",
       ...(kind === "journal" && writtenTime ? { time: writtenTime } : {}),
-      note: `Z zapisku (${KIND[capture.kind].label.toLowerCase()})${written ? `, na kartce: ${written}` : ""}`,
+      note: `Z zapisku (${KIND[capture.kind].label.toLowerCase()})${written ? `, ${whenSource(capture)}: ${written}` : ""}`,
     }) ?? s.dispatch("capture.filed", { captureId: capture.id, workId });
   if (reason) {
     s.notify(reason);
@@ -221,7 +231,7 @@ function CaptureCard({ capture }: { capture: Capture }) {
         aria-label="Treść zapisku"
       />
 
-      {suggestion && (suggested || written) && (
+      {(suggested || written) && (
         <div className="flex items-start gap-2 rounded-lg bg-primary-soft px-3 py-2 text-sm" data-testid="capture-suggestion">
           <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
           <div className="min-w-0">
@@ -229,13 +239,13 @@ function CaptureCard({ capture }: { capture: Capture }) {
               {suggested && (
                 <>
                   Pasuje do: <strong className="font-semibold">{suggested.name}</strong> ({KIND_META[suggested.kind].label.toLowerCase()})
-                  {suggestion.title && <> jako „{suggestion.title}”</>}
+                  {suggestion?.title && <> jako „{suggestion.title}”</>}
                   {written && ". "}
                 </>
               )}
-              {written && <>Na kartce: {written}.</>}
+              {written && <>{capture.kind === "audio" ? "Nagrane" : "Na kartce"}: {written}.</>}
             </p>
-            {suggested && suggestion.reason && <p className="text-xs text-muted-foreground">{suggestion.reason}</p>}
+            {suggested && suggestion?.reason && <p className="text-xs text-muted-foreground">{suggestion.reason}</p>}
           </div>
         </div>
       )}
@@ -249,7 +259,7 @@ function CaptureCard({ capture }: { capture: Capture }) {
               disabled={!text.trim()}
               onClick={() => {
                 saveText();
-                fileAsNew(capture, shelves, { text, title: suggestion.title, shelf: suggested.name, date: suggestion.date ?? capture.at.slice(0, 10) });
+                fileAsNew(capture, shelves, { text, title: suggestion.title, shelf: suggested.name, date: whenOf(capture).date ?? capture.at.slice(0, 10) });
               }}
             >
               <Sparkles className="size-4" aria-hidden /> Odłóż do: {suggested.name}
@@ -288,7 +298,7 @@ function NewWorkForm({ capture, text, onCancel }: { capture: Capture; text: stri
     const pick = (name: string | null | undefined) => shelves.find((s) => s.name === name)?.name;
     return pick(suggestion?.shelf) ?? pick(last) ?? shelves.find((s) => s.kind === "collection")?.name ?? shelves[0]?.name ?? FALLBACK_SHELF;
   });
-  const [date, setDate] = useState(suggestion?.date ?? (capture.at.slice(0, 10) || today()));
+  const [date, setDate] = useState(whenOf(capture).date ?? (capture.at.slice(0, 10) || today()));
   const kind: ShelfKind = shelves.find((s) => s.name === shelf)?.kind ?? "collection";
 
   return (

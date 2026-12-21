@@ -1,7 +1,8 @@
 import { Camera, FileAudio, Mic, Square, Type } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { type BlobRef, type CaptureKind, MAX_BLOB_BYTES, newId } from "@skryba/core";
-import { AUDIO_ACCEPT, type Recording, audioMime, canRecord, extensionFor, sha256Hex, startRecording } from "../lib/media.ts";
+import { formatDay } from "../lib/history.ts";
+import { AUDIO_ACCEPT, type Recording, audioMime, canRecord, extensionFor, localStamp, mp4CreationTime, sha256Hex, startRecording } from "../lib/media.ts";
 import { go } from "../lib/router.ts";
 import { sync, useSync } from "../sync.ts";
 import { PhotoCapture } from "./PhotoCapture.tsx";
@@ -26,8 +27,8 @@ async function attach(blob: Blob, name: string): Promise<Attachment> {
   return { ref: { sha, mime: blob.type, size: blob.size, name }, url: URL.createObjectURL(blob) };
 }
 
-function addCapture(kind: CaptureKind, text: string, blobs: BlobRef[]): boolean {
-  const reason = sync().dispatch("capture.added", { captureId: newId(), kind, text, blobs });
+function addCapture(kind: CaptureKind, text: string, blobs: BlobRef[], recorded?: { date: string; time: string | null } | null): boolean {
+  const reason = sync().dispatch("capture.added", { captureId: newId(), kind, text, blobs, ...(recorded ? { recorded } : {}) });
   if (reason) sync().notify(reason);
   return !reason;
 }
@@ -94,6 +95,8 @@ function AudioCapture({ onDone }: { onDone(): void }) {
   const [clip, setClip] = useState<Attachment | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
+  /** Kiedy powstało wybrane nagranie, jeśli plik to mówi. */
+  const [recorded, setRecorded] = useState<{ date: string; time: string } | null>(null);
   const active = useRef<Recording | null>(null);
 
   useEffect(() => {
@@ -109,6 +112,7 @@ function AudioCapture({ onDone }: { onDone(): void }) {
   const start = async () => {
     setError(null);
     setClip(null);
+    setRecorded(null);
     setSeconds(0);
     try {
       const next = await startRecording();
@@ -149,6 +153,7 @@ function AudioCapture({ onDone }: { onDone(): void }) {
     if (!file) return;
     setError(null);
     setClip(null);
+    setRecorded(null);
     const mime = audioMime(file.name, file.type);
     if (!mime) {
       setError("To nie wygląda na nagranie. Skryba przyjmuje pliki dźwiękowe, między innymi M4A, MP3 i WAV.");
@@ -158,7 +163,16 @@ function AudioCapture({ onDone }: { onDone(): void }) {
     try {
       // Kopia w pamięci z ustalonym rodzajem: plik z aplikacji Pliki albo z chmury bywa dostępny
       // tylko przez chwilę po wybraniu, a wysyłka na serwer może nastąpić dużo później.
-      await keep(new Blob([await file.arrayBuffer()], { type: mime }), file.name);
+      const data = await file.arrayBuffer();
+      await keep(new Blob([data], { type: mime }), file.name);
+      // Chwila nagrania z metadanych pliku: propozycja daty i godziny wpisu.
+      let moment: Date | null = null;
+      try {
+        moment = mp4CreationTime(data);
+      } catch {
+        // Plik w innym formacie albo uszkodzony nagłówek: nagranie zostaje, tylko bez daty.
+      }
+      setRecorded(moment ? localStamp(moment) : null);
     } catch {
       setError("Nie udało się wczytać tego pliku. Jeśli leży w chmurze, pobierz go najpierw na urządzenie i wybierz ponownie.");
     } finally {
@@ -205,11 +219,16 @@ function AudioCapture({ onDone }: { onDone(): void }) {
         <>
           {/* biome-ignore lint/a11y/useMediaCaption: nagranie własnego głosu autora, tekst powstaje z transkrypcji */}
           <audio controls src={clip.url} className="w-full" />
+          {recorded && (
+            <Hint>
+              Nagrane: {formatDay(`${recorded.date}T12:00:00`)}, {recorded.time}. Ta data i godzina będą propozycją przy odkładaniu zapisku.
+            </Hint>
+          )}
           <button
             type="button"
             className="btn-primary w-full"
             onClick={() => {
-              if (addCapture("audio", "", [clip.ref])) onDone();
+              if (addCapture("audio", "", [clip.ref], recorded)) onDone();
             }}
           >
             Zapisz w Zebranych

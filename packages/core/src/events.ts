@@ -118,6 +118,8 @@ export interface EventPayloads {
     split?: boolean;
     /** Serwer: zapisek wydzielony z serii zdjęć innego zapisku; przychodzi już przepisany. */
     from?: string;
+    /** Kiedy powstało nagranie wybrane z pliku: z jego metadanych, w czasie urządzenia autora. */
+    recorded?: { date: string; time: string | null };
   };
   "capture.text-set": { captureId: string; text: string };
   /** Serwer: rozpoczęto przepisywanie zdjęcia lub nagrania. */

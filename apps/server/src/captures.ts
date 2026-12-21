@@ -118,7 +118,7 @@ export class CaptureProcessor {
           this.engine.emit("capture.transcribed", { captureId: id, text: entry.text, engine: engineName });
           parts.push({ id, entry });
         }
-        for (const part of parts) await this.suggest(part.id, part.entry.text, part.entry.date, part.entry.time);
+        for (const part of parts) await this.suggest(part.id, part.entry.text, part.entry.date, part.entry.time, "kartka");
         return;
       }
       if (!this.whisperCommand) {
@@ -137,7 +137,8 @@ export class CaptureProcessor {
         }
       }
       this.engine.emit("capture.transcribed", { captureId, text, engine: engineName });
-      await this.suggest(captureId, text, null, null);
+      // Data i godzina z metadanych pliku stają się propozycją, tak jak data zapisana na kartce.
+      await this.suggest(captureId, text, capture.recorded?.date ?? null, capture.recorded?.time ?? null, "nagranie");
     } catch (error) {
       const message = error instanceof AiError ? error.message : "Przepisywanie nie powiodło się. Spróbuj ponownie.";
       if (!(error instanceof AiError)) console.error("Błąd przepisywania zapisku:", error);
@@ -146,15 +147,15 @@ export class CaptureProcessor {
   }
 
   /**
-   * Dokłada do zapisku propozycję: datę i godzinę z kartki oraz zbiór i tytuł dobrane
+   * Dokłada do zapisku propozycję: datę i godzinę z kartki albo z pliku nagrania oraz zbiór i tytuł dobrane
    * do treści. Nieudana podpowiedź niczego nie psuje — zapisek jest już przepisany.
    */
-  private async suggest(captureId: string, text: string, date: string | null, time: string | null): Promise<void> {
+  private async suggest(captureId: string, text: string, date: string | null, time: string | null, source: "kartka" | "nagranie"): Promise<void> {
     let filing = { shelf: null as string | null, title: "", reason: "" };
     if (text.trim() && this.ai.available) {
       try {
         const { shelves, examples } = filingContext(this.engine.state);
-        filing = await this.ai.suggestFiling(text, shelves, examples, { date });
+        filing = await this.ai.suggestFiling(text, shelves, examples, { date, source });
       } catch (error) {
         console.error("Podpowiedź miejsca dla zapisku nie powiodła się:", error);
       }

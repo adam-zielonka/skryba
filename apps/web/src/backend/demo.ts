@@ -390,12 +390,13 @@ export function createDemoBackend(): Backend {
   const transcribed = (captureId: string, photo: boolean, text = PRZEPISANE, daysAgo = 2) => {
     emit("capture.transcribed", { captureId, text, engine: "przykład" });
     const written = new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000);
+    const recorded = library.captures[captureId]?.recorded;
     emit("capture.suggested", {
       captureId,
       shelf: "Pomysły",
       title: text === PRZEPISANE ? "Schody w latarni" : "Latarnik liczy stopnie",
-      date: photo ? `${written.getFullYear()}-${String(written.getMonth() + 1).padStart(2, "0")}-${String(written.getDate()).padStart(2, "0")}` : null,
-      time: photo ? (text === PRZEPISANE ? "21:40" : "06:30") : null,
+      date: photo ? `${written.getFullYear()}-${String(written.getMonth() + 1).padStart(2, "0")}-${String(written.getDate()).padStart(2, "0")}` : (recorded?.date ?? null),
+      time: photo ? (text === PRZEPISANE ? "21:40" : "06:30") : (recorded?.time ?? null),
       reason: "Luźna obserwacja do sprawdzenia, jak inne zapiski, które odkładasz do Pomysłów.",
     });
   };

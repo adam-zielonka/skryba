@@ -138,6 +138,55 @@ export function audioMime(name: string, type: string): string | null {
   return mime === "video/mp4" || mime === "video/webm" ? mime : null;
 }
 
+/** Sekundy między początkiem czasu MP4 (1904) a początkiem czasu uniksowego (1970). */
+const MP4_EPOCH_OFFSET = 2_082_844_800;
+
+/**
+ * Moment utworzenia zapisany w pliku MP4 lub QuickTime (M4A, QTA, 3GP…) albo null, gdy go nie ma.
+ * Dyktafon w telefonie zapisuje tam chwilę nagrania; data samego pliku zmienia się przy kopiowaniu
+ * i pobieraniu, więc nie jest brana pod uwagę.
+ */
+export function mp4CreationTime(data: ArrayBuffer): Date | null {
+  const view = new DataView(data);
+  /** Szuka atomu o danej nazwie między `start` a `end`; zwraca granice jego zawartości. */
+  const find = (start: number, end: number, type: string): [number, number] | null => {
+    let at = start;
+    while (at + 8 <= end) {
+      let size = view.getUint32(at);
+      let header = 8;
+      if (size === 1) {
+        if (at + 16 > end) return null;
+        size = Number(view.getBigUint64(at + 8));
+        header = 16;
+      } else if (size === 0) {
+        size = end - at;
+      }
+      if (size < header || at + size > end) return null;
+      const name = String.fromCharCode(view.getUint8(at + 4), view.getUint8(at + 5), view.getUint8(at + 6), view.getUint8(at + 7));
+      if (name === type) return [at + header, at + size];
+      at += size;
+    }
+    return null;
+  };
+  const moov = find(0, view.byteLength, "moov");
+  const mvhd = moov && find(moov[0], moov[1], "mvhd");
+  if (!mvhd || mvhd[1] - mvhd[0] < 12) return null;
+  const seconds = view.getUint8(mvhd[0]) === 1 ? Number(view.getBigUint64(mvhd[0] + 4)) : view.getUint32(mvhd[0] + 4);
+  const time = (seconds - MP4_EPOCH_OFFSET) * 1000;
+  // Zero i daty spoza rozsądku to plik bez tej informacji, nie nagranie sprzed stu lat.
+  if (seconds === 0 || time < Date.UTC(1990, 0, 1) || time > Date.now() + 24 * 60 * 60 * 1000) return null;
+  return new Date(time);
+}
+
+/** Dzień i godzina w czasie tego urządzenia, w postaci zapisywanej przy zapisku. */
+export function localStamp(moment: Date): { date: string; time: string } {
+  const two = (value: number) => String(value).padStart(2, "0");
+  return {
+    date: `${moment.getFullYear()}-${two(moment.getMonth() + 1)}-${two(moment.getDate())}`,
+    time: `${two(moment.getHours())}:${two(moment.getMinutes())}`,
+  };
+}
+
 export function extensionFor(mime: string): string {
   if (mime.includes("jpeg")) return "jpg";
   if (mime.includes("png")) return "png";

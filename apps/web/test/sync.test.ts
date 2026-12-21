@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { type AnyDraftEvent, type Library, type ServerMessage, type StoredEvent, apply, emptyLibrary } from "@skryba/core";
 import { type Backend, BackendError, type LinkStatus } from "../src/backend/types.ts";
-import { audioMime } from "../src/lib/media.ts";
+import { audioMime, localStamp, mp4CreationTime } from "../src/lib/media.ts";
 import { Sync } from "../src/sync.ts";
 
 /** Serwer na niby: dziennik w pamięci i kanał, którym test sam podaje komunikaty. */
@@ -152,4 +152,52 @@ test("nagranie z telefonu: rodzaj pliku z przeglądarki albo z rozszerzenia, gdy
   expect(audioMime("nagranie.webm", "video/webm;codecs=opus")).toBe("video/webm");
   expect(audioMime("kartka.jpg", "image/jpeg")).toBeNull();
   expect(audioMime("bez-rozszerzenia", "")).toBeNull();
+});
+
+/** Składa atom MP4: długość, nazwa, zawartość. */
+function atom(name: string, ...parts: Uint8Array[]): Uint8Array {
+  const size = 8 + parts.reduce((sum, part) => sum + part.length, 0);
+  const out = new Uint8Array(size);
+  new DataView(out.buffer).setUint32(0, size);
+  out.set([...name].map((char) => char.charCodeAt(0)), 4);
+  let at = 8;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+/** Plik M4A w miniaturze: nagłówek, dane dźwięku i atom z chwilą utworzenia (wersja 0 albo 1). */
+function tinyM4a(created: Date | null, version: 0 | 1 = 0): ArrayBuffer {
+  const seconds = created ? Math.round(created.getTime() / 1000) + 2_082_844_800 : 0;
+  const mvhd = new Uint8Array(version === 1 ? 32 : 24);
+  const view = new DataView(mvhd.buffer);
+  view.setUint8(0, version);
+  if (version === 1) view.setBigUint64(4, BigInt(seconds));
+  else view.setUint32(4, seconds);
+  const file = [atom("ftyp", new Uint8Array([77, 52, 65, 32])), atom("mdat", new Uint8Array(64)), atom("moov", atom("mvhd", mvhd), atom("trak", new Uint8Array(16)))];
+  const out = new Uint8Array(file.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of file) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out.buffer;
+}
+
+test("nagranie z dyktafonu: chwila nagrania z metadanych pliku, w czasie urządzenia", () => {
+  const moment = new Date("2026-10-21T00:56:21.000Z");
+  expect(mp4CreationTime(tinyM4a(moment))?.toISOString()).toBe("2026-10-21T00:56:21.000Z");
+  expect(mp4CreationTime(tinyM4a(moment, 1))?.toISOString()).toBe("2026-10-21T00:56:21.000Z");
+  // plik bez tej informacji, plik z przyszłości i coś, co nie jest MP4
+  expect(mp4CreationTime(tinyM4a(null))).toBeNull();
+  expect(mp4CreationTime(tinyM4a(new Date(Date.now() + 5 * 24 * 60 * 60 * 1000)))).toBeNull();
+  expect(mp4CreationTime(new TextEncoder().encode("RIFF....WAVEfmt to nie jest plik MP4, tylko zwykły tekst").buffer as ArrayBuffer)).toBeNull();
+  expect(mp4CreationTime(new ArrayBuffer(3))).toBeNull();
+  // urwany plik: atom deklaruje więcej, niż jest
+  expect(mp4CreationTime(tinyM4a(moment).slice(0, 90))).toBeNull();
+
+  const local = new Date(2026, 9, 21, 2, 56, 21);
+  expect(localStamp(local)).toEqual({ date: "2026-10-21", time: "02:56" });
 });

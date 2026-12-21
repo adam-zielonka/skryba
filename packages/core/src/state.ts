@@ -54,6 +54,8 @@ export interface Capture {
   split?: boolean;
   /** Zapisek, z którego serii zdjęć ten został wydzielony. */
   from?: string;
+  /** Kiedy powstało nagranie (RRRR-MM-DD i GG:MM), jeśli plik to mówi; propozycja daty wpisu. */
+  recorded?: { date: string; time: string | null };
   at: string;
   device: string;
 }
@@ -261,6 +263,10 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       if (!Array.isArray(p.blobs) || p.blobs.some((b) => !/^[0-9a-f]{64}$/.test(b.sha))) return "Złe załączniki.";
       if (p.split !== undefined && typeof p.split !== "boolean") return "Zły znacznik podziału serii.";
       if (p.from !== undefined && (fromClient || !lib.captures[p.from])) return "Zapisek można wydzielić tylko z istniejącej serii, po stronie serwera.";
+      if (p.recorded !== undefined) {
+        const r = p.recorded as { date?: unknown; time?: unknown } | null;
+        if (!r || typeof r.date !== "string" || !isIsoDate(r.date) || (r.time !== null && (typeof r.time !== "string" || !isClockTime(r.time)))) return "Zła data nagrania.";
+      }
       return null;
     }
     case "capture.filed":
@@ -410,6 +416,7 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         status: p.kind === "text" ? "ready" : "new",
         ...(p.split ? { split: true } : {}),
         ...(p.from ? { from: p.from } : {}),
+        ...(p.recorded ? { recorded: { date: p.recorded.date, time: p.recorded.time } } : {}),
         at: event.at,
         // Wydzielony zapisek pochodzi z tego samego urządzenia co seria, nie „z serwera”.
         device: (p.from && lib.captures[p.from]?.device) || event.device,

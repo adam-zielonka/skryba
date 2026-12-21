@@ -195,6 +195,44 @@ test("zdjęcie kartki: po przepisaniu serwer dokłada datę i godzinę z kartki 
   store.close();
 });
 
+test("nagranie z pliku: data i godzina z metadanych stają się propozycją po przepisaniu", async () => {
+  const dir = tempDir();
+  const store = new Store(dir);
+  const engine = new Engine(store);
+  const blob = store.putBlob(Buffer.from("dźwięk"), "audio/mp4", "Sen.m4a");
+  const asked: { date: string | null; source?: string }[] = [];
+  const ai = {
+    available: true,
+    model: "próbny",
+    choice: () => ({ model: "próbny", effort: "low" }),
+    tidyDictation: async (raw: string) => `${raw}.`,
+    suggestFiling: async (_text: string, _shelves: unknown[], _examples: unknown[], written: { date: string | null; source?: string }) => {
+      asked.push(written);
+      return { shelf: null, title: "", reason: "" };
+    },
+  } as unknown as Ai;
+  // polecenie „Whispera” na niby: wypisuje stały tekst
+  new CaptureProcessor(engine, store, ai, "echo Śnił mi się kuter {file}");
+  const settled = async (id: string) => {
+    for (let i = 0; i < 400 && engine.state.captures[id]?.status !== "ready"; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    return engine.state.captures[id];
+  };
+
+  assert.deepEqual(engine.dispatch([ev("capture.added", { captureId: "n1", kind: "audio", text: "", blobs: [blob], recorded: { date: "2026-10-21", time: "02:56" } })], true).rejected, []);
+  const first = await settled("n1");
+  assert.equal(first?.engine, "Whisper + Claude");
+  assert.deepEqual(first?.suggestion, { shelf: null, title: "", reason: "", date: "2026-10-21", time: "02:56" });
+  assert.deepEqual(asked, [{ date: "2026-10-21", source: "nagranie" }]);
+
+  // nagranie zrobione w aplikacji nie ma daty z pliku, więc i propozycji daty nie ma
+  engine.dispatch([ev("capture.added", { captureId: "n2", kind: "audio", text: "", blobs: [blob] })], true);
+  const second = await settled("n2");
+  assert.equal(second?.status, "ready");
+  assert.equal(second?.suggestion, undefined);
+  store.close();
+});
+
 test("podłączone urządzenie dostaje zdarzenia zapisku ze zdjęciem po kolei, a błąd jednego słuchacza nie zatrzymuje reszty", async () => {
   const store = new Store(tempDir());
   const engine = new Engine(store);

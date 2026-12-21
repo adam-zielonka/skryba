@@ -14,6 +14,22 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.10.0 — 2026-12-21
+
+### Nowe
+
+- **Data nagrania jako propozycja daty wpisu.** Nagranie wybrane z pliku (na przykład z dyktafonu
+  telefonu) ma zwykle zapisaną chwilę, w której powstało. Skryba odczytuje ją przy wyborze pliku,
+  pokazuje pod odtwarzaczem i po przepisaniu proponuje jako datę i godzinę wpisu — tak samo jak
+  datę zapisaną na kartce przy zdjęciach. Wszystko da się zmienić przed odłożeniem zapisku.
+  Odczyt działa dla plików M4A, MP4, QTA i 3GP; nagranie zrobione w samej aplikacji dostaje
+  po prostu chwilę zapisu, jak dotąd.
+
+### Dla prowadzących serwer
+
+- Nowe pole opcjonalne `recorded` w zdarzeniu `capture.added`. Cofnięcie do 0.9.0 nie psuje
+  danych: starszy serwer pomija to pole i nie proponuje daty nagrania.
+
 ## 0.9.0 — 2026-12-21
 
 ### Nowe

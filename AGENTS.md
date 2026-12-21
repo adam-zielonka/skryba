@@ -33,6 +33,9 @@ Interfejs i komunikaty są po polsku.
   datę i godzinę zapisane na kartce oraz zbiór i tytuł. Podpowiedź uczy się autora
   z kontekstu, nie z treningu: `filingContext` w `apps/server/src/captures.ts` podaje
   Claude zbiory i ostatnie decyzje autora razem z poprawkami jego propozycji.
+- Nagranie wybrane z pliku niesie w `capture.added` pole `recorded`: chwilę nagrania odczytaną
+  w przeglądarce z metadanych MP4 (`mp4CreationTime` w `lib/media.ts`), w czasie urządzenia autora.
+  Serwer oddaje ją jako datę i godzinę w `capture.suggested`, tak jak datę z kartki.
 - Seria zdjęć (`components/PhotoCapture.tsx`): kartki ułożone w grupy, każda grupa to jedno
   `capture.added`. Z `split: true` serwer prosi Claude o podział na wpisy z własną datą
   (`transcribePhotos` w `apps/server/src/ai.ts`, paczki po kilka zdjęć) i dla każdego wpisu

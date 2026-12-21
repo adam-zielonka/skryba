@@ -93,6 +93,22 @@ test("seria zdjęć: prośba o podział zostaje przy zapisku, a wydzielony zapis
   assert.deepEqual([lib.captures.c2?.from, lib.captures.c2?.device, lib.captures.c2?.split], ["c1", "iPhone", undefined]);
 });
 
+test("nagranie z pliku pamięta, kiedy powstało; zła data jest odrzucana", () => {
+  const blob = { sha: "b".repeat(64), mime: "audio/mp4", size: 1, name: "Sen.m4a" };
+  const added = ev("capture.added", { captureId: "n1", kind: "audio", text: "", blobs: [blob], recorded: { date: "2026-10-21", time: "02:56" } });
+  assert.equal(validate(emptyLibrary(), added, true), null);
+  const lib = apply(emptyLibrary(), added);
+  assert.deepEqual(lib.captures.n1?.recorded, { date: "2026-10-21", time: "02:56" });
+  // sama data, bez godziny, też jest w porządku
+  assert.equal(validate(lib, ev("capture.added", { captureId: "n2", kind: "audio", text: "", blobs: [blob], recorded: { date: "2026-10-21", time: null } }), true), null);
+  for (const recorded of [{ date: "21.10.2026", time: "02:56" }, { date: "2026-10-21", time: "2:56" }, { date: "2026-10-21" }, null]) {
+    const bad = ev("capture.added", { captureId: "n3", kind: "audio", text: "", blobs: [blob], recorded } as never);
+    assert.match(validate(lib, bad, true) ?? "", /Zła data nagrania/);
+  }
+  // zapisek bez tej informacji wygląda jak dotąd
+  assert.equal("recorded" in (apply(lib, ev("capture.added", { captureId: "n4", kind: "audio", text: "", blobs: [blob] })).captures.n4 ?? {}), false);
+});
+
 test("zapisek ze zdjęcia przechodzi przez przepisanie do odłożenia na półkę", () => {
   let lib = apply(
     emptyLibrary(),

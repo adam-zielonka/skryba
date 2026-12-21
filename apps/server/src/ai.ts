@@ -484,7 +484,7 @@ Czego na kartce nie ma albo nie da się pewnie odczytać, zwróć jako null — 
    * Proponuje zbiór i tytuł dla świeżego zapisku. Uczy się autora z jego biblioteki
    * i z wcześniejszych decyzji: dokąd odkładał podobne zapiski i gdzie poprawiał propozycje.
    */
-  async suggestFiling(text: string, shelves: ShelfBrief[], examples: FilingExample[], written: { date: string | null }): Promise<{ shelf: string | null; title: string; reason: string }> {
+  async suggestFiling(text: string, shelves: ShelfBrief[], examples: FilingExample[], written: { date: string | null; source?: "kartka" | "nagranie" }): Promise<{ shelf: string | null; title: string; reason: string }> {
     const library = shelves
       .map((shelf) => {
         const titles = shelf.recentTitles.map((title) => `„${title || "(bez tytułu)"}”`).join(", ");
@@ -523,7 +523,7 @@ W „reason” napisz jedno krótkie zdanie po polsku, zwracając się do autora
           type: "text",
           text: `Zbiory autora:\n${library || "(biblioteka jest jeszcze pusta)"}\n\nWcześniejsze decyzje autora, od najnowszej:\n${history || "(jeszcze żadnych)"}`,
         },
-        { type: "text", text: `${written.date ? `Data zapisana na kartce: ${written.date}\n\n` : ""}<zapisek>\n${text}\n</zapisek>` },
+        { type: "text", text: `${written.date ? `${written.source === "nagranie" ? "Data nagrania" : "Data zapisana na kartce"}: ${written.date}\n\n` : ""}<zapisek>\n${text}\n</zapisek>` },
       ],
     });
     const shelf = shelves.find((candidate) => candidate.name === result.shelf)?.name ?? null;
