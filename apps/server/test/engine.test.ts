@@ -193,6 +193,29 @@ test("zdjęcie kartki: po przepisaniu serwer dokłada datę i godzinę z kartki 
   store.close();
 });
 
+test("podłączone urządzenie dostaje zdarzenia zapisku ze zdjęciem po kolei, a błąd jednego słuchacza nie zatrzymuje reszty", async () => {
+  const store = new Store(tempDir());
+  const engine = new Engine(store);
+  const blob = store.putBlob(Buffer.from("zdjęcie"), "image/jpeg", "kartka.jpg");
+  const ai = {
+    available: false,
+    model: "próbny",
+    transcribePhotos: async () => ({ text: "Przepisana kartka.", date: null, time: null }),
+  } as unknown as Ai;
+  // Kolejność jak na serwerze: najpierw przepisywanie zapisków, potem urządzenia.
+  new CaptureProcessor(engine, store, ai, null);
+  engine.subscribe(() => {
+    throw new Error("zerwane połączenie");
+  });
+  const seen: string[] = [];
+  engine.subscribe((event) => seen.push(`${event.seq} ${event.type}`));
+
+  engine.dispatch([ev("capture.added", { captureId: "c1", kind: "photo", text: "", blobs: [blob] })], true);
+  for (let i = 0; i < 200 && engine.state.captures.c1?.status !== "ready"; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(seen, ["1 capture.added", "2 capture.processing", "3 capture.transcribed"]);
+  store.close();
+});
+
 test("po wymianie bazy urządzenie ze starą kopią zaczyna od migawki, a nowe i aktualne — nie", () => {
   const dir = tempDir();
   let store = new Store(dir);

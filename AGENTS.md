@@ -39,6 +39,10 @@ Interfejs i komunikaty są po polsku.
   czas lokalny dopiero tam. Import liczy się tam pod własną datą tekstu (`Work.date`),
   a dopiero bez niej w dniu wgrania. Nowe pole wyliczane z historii wymaga świeżej migawki
   u klientów ze starszą kopią — patrz `stale` w `apps/web/src/sync.ts`.
+- Urządzenia dostają zdarzenia w kolejności numerów: `Engine.deliver` kolejkuje to, co słuchacz
+  dopisze w trakcie rozsyłania (np. „przepisuję” zaraz po nowym zapisku). Kopia w przeglądarce
+  składa je tylko po kolei; numer przed czasem czeka, a zgubioną zmianę naprawia migawka
+  (`resync` w `apps/web/src/sync.ts`).
 - Ustawienia są dwojakie: wspólne dla urządzeń (zdarzenie `prefs.set`, np. dzienny cel)
   i lokalne dla urządzenia (`apps/web/src/lib/prefs.ts`: paleta, skład tekstu w edytorze).
 - Kolory serii na wykresach (`--chart-*`, `--heat-*` w `styles.css`) są sprawdzone pod

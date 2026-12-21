@@ -7,6 +7,7 @@ import {
   type Library,
   type ServerInfo,
   type ServerMessage,
+  type StoredEvent,
   apply,
   emptyLibrary,
   newId,
@@ -46,6 +47,9 @@ const blobKey = (sha: string) => `skryba.blob.${sha}`;
 /** Jak długo kolejne autozapisy tego samego utworu sklejają się w kolejce w jedną wersję. */
 const COALESCE_MS = 5 * 60 * 1000;
 
+/** Ile czekać na brakujące zdarzenie, zanim kopia zostanie odświeżona z migawki serwera. */
+const GAP_MS = 3000;
+
 export class Sync {
   private base: Library = emptyLibrary();
   private seq = 0;
@@ -65,6 +69,9 @@ export class Sync {
   private flushing = false;
   /** Lokalna kopia pochodzi ze starszej wersji aplikacji i czeka na świeżą migawkę. */
   private stale = false;
+  /** Zdarzenia, które przyszły przed swoją kolejnością i czekają na brakujące numery. */
+  private ahead = new Map<number, StoredEvent>();
+  private gapTimer: ReturnType<typeof setTimeout> | undefined;
   readonly backend: Backend;
   private readonly persist: boolean;
 
@@ -124,12 +131,38 @@ export class Sync {
       // Zdarzenie, które przyszło kanałem na żywo w trakcie pobierania, jest nowsze niż migawka: zostajemy przy nim.
       if (this.stale && this.state.ready && snapshot.seq < this.seq) return;
       this.stale = false;
-      this.base = { ...emptyLibrary(), ...snapshot.library };
-      this.seq = snapshot.seq;
+      this.adopt(snapshot);
       this.publish({ ready: true, needsNetwork: false });
       this.schedulePersist();
     } catch {
       if (!this.state.ready) this.publish({ needsNetwork: true });
+    }
+  }
+
+  private adopt(snapshot: { library: Library; seq: number }): void {
+    this.base = { ...emptyLibrary(), ...snapshot.library };
+    this.seq = snapshot.seq;
+    this.ahead.clear();
+    clearTimeout(this.gapTimer);
+  }
+
+  /**
+   * Naprawia kopię, która rozjechała się z serwerem: bierze jego migawkę i zdejmuje z kolejki
+   * zmiany, które serwer już ma. Bez tego zmiana przyjęta, ale nieobecna w kopii, wisiałaby
+   * w kolejce bez końca, a jej skutki (np. zapisek) nigdy nie dostałyby dalszego ciągu.
+   */
+  private async resync(accepted: string[] = []): Promise<void> {
+    try {
+      const snapshot = await this.backend.snapshot();
+      if (snapshot.seq < this.seq) return;
+      this.adopt(snapshot);
+      const settled = new Set(accepted);
+      this.pending = this.pending.filter((event) => !settled.has(event.id));
+      for (const id of accepted) this.inFlight.delete(id);
+      this.publish();
+      this.schedulePersist();
+    } catch {
+      /* bez sieci kopia zostaje, jaka jest; naprawi ją następne połączenie */
     }
   }
 
@@ -150,19 +183,40 @@ export class Sync {
       return;
     }
     if (message.t === "hello") {
+      // Kanał dogonił serwer: wszystko, co serwer przyjął wcześniej, już tu dotarło.
+      // Reszta kolejki idzie jeszcze raz; serwer rozpoznaje powtórki po identyfikatorze.
+      this.inFlight.clear();
       void this.flush();
       return;
     }
     const event = message.event;
-    if (event.seq <= this.seq) return;
-    this.base = apply(this.base, event);
-    this.seq = event.seq;
-    if (this.pending.some((p) => p.id === event.id)) {
-      this.pending = this.pending.filter((p) => p.id !== event.id);
-      this.inFlight.delete(event.id);
+    if (event.seq > this.seq + 1) {
+      // Numer nie po kolei: zdarzenie czeka na poprzednie, żeby żadna zmiana nie przepadła.
+      this.ahead.set(event.seq, event);
+      clearTimeout(this.gapTimer);
+      this.gapTimer = setTimeout(() => void this.resync(), GAP_MS);
+      return;
+    }
+    if (event.seq <= this.seq) {
+      this.settle(event.id);
+    } else {
+      for (let next: StoredEvent | undefined = event; next; next = this.ahead.get(this.seq + 1)) {
+        this.ahead.delete(next.seq);
+        this.base = apply(this.base, next);
+        this.seq = next.seq;
+        this.settle(next.id);
+      }
+      if (this.ahead.size === 0) clearTimeout(this.gapTimer);
     }
     this.publish();
     this.schedulePersist();
+  }
+
+  /** Zmiana wróciła z serwera: jest już w potwierdzonym stanie, więc schodzi z kolejki. */
+  private settle(id: string): void {
+    if (!this.pending.some((p) => p.id === id)) return;
+    this.pending = this.pending.filter((p) => p.id !== id);
+    this.inFlight.delete(id);
   }
 
   /**
@@ -229,6 +283,10 @@ export class Sync {
         this.publish({ notice: `Serwer odrzucił zmianę: ${result.rejected[0]?.reason}` });
         this.schedulePersist();
       }
+      // Serwer ma zmianę i nie jest dalej niż ta kopia, a zmiana wciąż czeka w kolejce:
+      // kopia ją zgubiła. Zdarzenia przychodzą po kolei, więc w zdrowej kopii to niemożliwe.
+      const lost = result.accepted.filter((id) => this.pending.some((event) => event.id === id));
+      if (lost.length > 0 && result.seq <= this.seq) await this.resync(lost);
     } catch {
       for (const event of this.pending) this.inFlight.delete(event.id);
     } finally {

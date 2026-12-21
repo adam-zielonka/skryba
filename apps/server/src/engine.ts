@@ -22,6 +22,8 @@ export class Engine {
   private library: Library = emptyLibrary();
   private seq = 0;
   private readonly listeners = new Set<Listener>();
+  private readonly outbox: StoredEvent[] = [];
+  private delivering = false;
   private readonly store: Store;
 
   constructor(store: Store) {
@@ -88,11 +90,35 @@ export class Engine {
       for (const stored of this.store.append(batch)) {
         this.library = apply(this.library, stored);
         this.seq = stored.seq;
-        for (const listener of this.listeners) listener(stored);
+        this.deliver(stored);
       }
       accepted.push(event.id);
     }
     return { accepted, rejected, seq: this.seq };
+  }
+
+  /**
+   * Rozsyła zdarzenia słuchaczom w kolejności numerów. Słuchacz może w odpowiedzi sam coś
+   * dopisać (zapisek ze zdjęciem od razu dostaje „przepisuję”): takie zdarzenie czeka, aż
+   * wszyscy dostaną poprzednie. Urządzenie, które zobaczy numery nie po kolei, gubi zmianę.
+   */
+  private deliver(event: StoredEvent): void {
+    this.outbox.push(event);
+    if (this.delivering) return;
+    this.delivering = true;
+    try {
+      for (let next = this.outbox.shift(); next !== undefined; next = this.outbox.shift()) {
+        for (const listener of this.listeners) {
+          try {
+            listener(next);
+          } catch (error) {
+            console.error(`Słuchacz nie przyjął zdarzenia nr ${next.seq}:`, error);
+          }
+        }
+      }
+    } finally {
+      this.delivering = false;
+    }
   }
 
   /** Zdarzenie tworzone przez sam serwer (przepisanie zdjęcia, zużycie API). */

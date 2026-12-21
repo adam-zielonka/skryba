@@ -343,13 +343,7 @@ export function WorkView({ work }: { work: Work }) {
                 }}
               />
               {(shelf?.kind === "journal" || work.date) && (
-                <input
-                  type="date"
-                  aria-label="Data wpisu"
-                  className="h-8 shrink-0 rounded-md bg-transparent px-2 text-sm text-muted-foreground hover:bg-muted focus:bg-muted focus:outline-none"
-                  value={work.date ?? ""}
-                  onChange={(event) => update({ date: event.target.value || null })}
-                />
+                <EntryDate value={work.date} onCommit={(date) => update({ date })} />
               )}
               {(work.time || work.place) && (
                 <button type="button" className="hidden max-w-56 shrink-0 truncate rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-muted sm:block" onClick={() => setDialog("details")} title="Godzina i miejsce pisania — kliknij, żeby zmienić">
@@ -515,6 +509,29 @@ function placeOf(library: Parameters<typeof manuscript>[0], shelf: ShelfView | u
 }
 
 const ROLES: WorkRole[] = ["manuscript", "note", "cut"];
+
+/**
+ * Data wpisu w nagłówku. Przy wpisywaniu roku z klawiatury przeglądarka podaje po drodze
+ * daty z roku 2, 20 i 201; zapisuje się dopiero pełny rok, żeby historia nie zbierała pomyłek.
+ */
+function EntryDate({ value, onCommit }: { value: string | null; onCommit(date: string | null): void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      type="date"
+      aria-label="Data wpisu"
+      className="h-8 shrink-0 rounded-md bg-transparent px-2 text-sm text-muted-foreground hover:bg-muted focus:bg-muted focus:outline-none"
+      value={draft ?? value ?? ""}
+      onChange={(event) => {
+        const next = event.target.value;
+        if (next !== "" && next < "1000") return setDraft(next);
+        setDraft(null);
+        if (next !== (value ?? "")) onCommit(next || null);
+      }}
+      onBlur={() => setDraft(null)}
+    />
+  );
+}
 
 function DetailsDialog({ work, shelf, onClose }: { work: Work; shelf: ShelfView | undefined; onClose(): void }) {
   const [synopsis, setSynopsis] = useState(work.synopsis ?? "");

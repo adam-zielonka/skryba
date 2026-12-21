@@ -218,6 +218,14 @@ test("wpis dziennika pokazuje godzinę i miejsce pisania, a szczegóły tekstu p
   await submit(document.querySelector<HTMLInputElement>("#work-place")?.form);
   expect(library().works.pod1?.place).toBe("Rozewie, klif");
   expect(library().works.pod1?.time).toBeUndefined();
+
+  // Rok wpisywany z klawiatury: przeglądarka podaje po drodze 0002, 0020, 0201 — zapisuje się dopiero 2012.
+  const dated = library().works.pod1?.updatedAt;
+  const field = () => host.querySelector('input[aria-label="Data wpisu"]');
+  for (const partial of ["0002-01-01", "0020-01-01", "0201-01-01"]) await type(field(), partial);
+  expect(library().works.pod1?.updatedAt).toBe(dated);
+  await type(field(), "2012-01-01");
+  expect(library().works.pod1?.date).toBe("2012-01-01");
 });
 
 test("nowy dziennik zakłada się z paska bocznego i od razu otwiera", async () => {

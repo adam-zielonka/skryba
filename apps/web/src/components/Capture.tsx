@@ -2,6 +2,7 @@ import { Camera, FileAudio, Images, Mic, Square, Type } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { type BlobRef, type CaptureKind, newId } from "@skryba/core";
 import { type Recording, canRecord, extensionFor, sha256Hex, shrinkImage, startRecording } from "../lib/media.ts";
+import { plural } from "../lib/history.ts";
 import { go } from "../lib/router.ts";
 import { sync, useSync } from "../sync.ts";
 import { ErrorNote, Hint, Modal, Spinner, errorMessage } from "./ui.tsx";
@@ -146,7 +147,7 @@ function PhotoCapture({ onDone }: { onDone(): void }) {
           if (addCapture("photo", "", pages.map((p) => p.ref))) onDone();
         }}
       >
-        Wyślij do przepisania{pages.length > 1 ? ` (${pages.length} kartki)` : ""}
+        Wyślij do przepisania{pages.length > 1 ? ` (${plural(pages.length, "kartka", "kartki", "kartek")})` : ""}
       </button>
     </div>
   );
