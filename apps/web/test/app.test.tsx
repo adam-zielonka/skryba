@@ -4,12 +4,13 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { App } from "../src/App.tsx";
 import { createDemoBackend } from "../src/backend/demo.ts";
 import { strFromU8, unzipSync } from "fflate";
-import { DEFAULT_COMPILE, epubFiles, manuscript, shelfView, writingStats } from "@skryba/core";
+import { DEFAULT_COMPILE, daysBetween, epubFiles, manuscript, shelfView, shiftDay, writingStats } from "@skryba/core";
 import { locate } from "../src/components/AiPanels.tsx";
 import { groupSessions } from "../src/lib/history.ts";
 import { DEFAULT_PREFS, setPrefs } from "../src/lib/prefs.ts";
 import { type Sync, initSync } from "../src/sync.ts";
 import { bookSource, fileName, zip } from "../src/views/Compile.tsx";
+import { buckets } from "../src/views/Stats.tsx";
 
 let root: Root;
 let host: HTMLElement;
@@ -433,4 +434,16 @@ test("groupSessions: autozapisy z jednego urządzenia łączą się, nazwane wer
     rev("z", "2026-12-19T23:55:00", { device: "iPhone" }),
   ]);
   expect(sessions.map((s) => s.revisions.map((r) => r.id))).toEqual([["d", "c"], ["b"], ["a"], ["z"]]);
+});
+
+test("statystyki: kolumny wykresu rosną z zakresem — od dni po lata", () => {
+  const span = (count: number) => daysBetween("2000-01-01", shiftDay("2000-01-01", count - 1)).map((day) => ({ day }));
+  expect(buckets(span(30)).unit).toBe("day");
+  expect(buckets(span(365)).unit).toBe("week");
+  expect(buckets(span(4700)).unit).toBe("month");
+  const years = buckets(span(9852));
+  expect(years.unit).toBe("year");
+  expect(years.list.slice(0, 2).map((bucket) => bucket.tick)).toEqual(["2000", "2001"]);
+  expect(years.list.at(-1)?.label).toBe("2026");
+  expect(years.list.reduce((sum, bucket) => sum + bucket.days.length, 0)).toBe(9852);
 });

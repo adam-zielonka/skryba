@@ -65,21 +65,32 @@ interface Bucket<T> {
   days: T[];
 }
 
-/** Dni zebrane w kolumny wykresu: dzień, tydzień (od poniedziałku) albo miesiąc — zależnie od długości zakresu. */
-function buckets<T extends { day: string }>(days: T[]): { unit: "day" | "week" | "month"; list: Bucket<T>[] } {
-  const unit = days.length <= 92 ? "day" : days.length <= 400 ? "week" : "month";
+type Unit = "day" | "week" | "month" | "year";
+
+const UNITS: Record<Unit, { name: string; each: string }> = {
+  day: { name: "Dzień", each: "dzień po dniu" },
+  week: { name: "Tydzień", each: "tydzień po tygodniu" },
+  month: { name: "Miesiąc", each: "miesiąc po miesiącu" },
+  year: { name: "Rok", each: "rok po roku" },
+};
+
+/** Dni zebrane w kolumny wykresu: dzień, tydzień (od poniedziałku), miesiąc albo — powyżej piętnastu lat — rok. */
+export function buckets<T extends { day: string }>(days: T[]): { unit: Unit; list: Bucket<T>[] } {
+  const unit: Unit = days.length <= 92 ? "day" : days.length <= 400 ? "week" : days.length <= 5490 ? "month" : "year";
   const map = new Map<string, Bucket<T>>();
   for (const day of days) {
     let key = day.day;
     if (unit === "week") key = shiftDay(day.day, -weekdayOf(day.day));
     if (unit === "month") key = `${day.day.slice(0, 7)}-01`;
+    if (unit === "year") key = `${day.day.slice(0, 4)}-01-01`;
     let bucket = map.get(key);
     if (!bucket) {
       const date = at(key);
+      const year = key.slice(0, 4);
       bucket = {
         key,
-        label: unit === "day" ? dayFull.format(date) : unit === "week" ? `tydzień od ${dayShort.format(date)}` : monthFull.format(date),
-        tick: unit === "month" ? monthTick.format(date) : dayShort.format(date),
+        label: unit === "day" ? dayFull.format(date) : unit === "week" ? `tydzień od ${dayShort.format(date)}` : unit === "month" ? monthFull.format(date) : year,
+        tick: unit === "year" ? year : unit === "month" ? monthTick.format(date) : dayShort.format(date),
         days: [],
       };
       map.set(key, bucket);
@@ -120,6 +131,9 @@ export function StatsView({ library, shelves, onClose }: { library: Library; she
   const now = today();
   const run = useMemo(() => streaks(library, now), [library, now]);
   const from = range === "all" ? (run.firstDay ?? now) : shiftDay(now, 1 - Number(range));
+  // Zużycie Claude zaczyna się zwykle dużo później niż pisanie: „Całość” liczy je od pierwszego miesiąca z zapytaniem.
+  const firstAiMonth = useMemo(() => Object.keys(library.aiLog).sort()[0], [library.aiLog]);
+  const aiFrom = range === "all" ? (firstAiMonth ? `${firstAiMonth}-01` : now) : from;
   const devices = useMemo(() => writingDevices(library), [library]);
   const rangeLong = RANGES.find((r) => r.id === range)?.long ?? "";
 
@@ -200,7 +214,7 @@ export function StatsView({ library, shelves, onClose }: { library: Library; she
           {mode === "writing" ? (
             <Writing library={library} from={from} to={now} shelf={shelf} device={device} rangeLong={rangeLong} run={run} />
           ) : (
-            <Claude library={library} from={from} to={now} rangeLong={rangeLong} />
+            <Claude library={library} from={aiFrom} to={now} rangeLong={rangeLong} />
           )}
         </div>
       </div>
@@ -252,7 +266,7 @@ function Writing({
   const average = stats.activeDays > 0 ? Math.round(stats.total / stats.activeDays) : 0;
   const top = stats.shelves.slice(0, 5);
   const rest = stats.shelves.slice(5);
-  const perUnit = unit === "day" ? "dzień po dniu" : unit === "week" ? "tydzień po tygodniu" : "miesiąc po miesiącu";
+  const perUnit = UNITS[unit].each;
 
   return (
     <>
@@ -379,7 +393,7 @@ function Writing({
             options={[
               { id: "shelf", label: "Zbiór" },
               { id: "work", label: "Tekst" },
-              { id: "day", label: unit === "day" ? "Dzień" : unit === "week" ? "Tydzień" : "Miesiąc" },
+              { id: "day", label: UNITS[unit].name },
             ]}
             label="Podział zestawienia"
           />
@@ -417,7 +431,7 @@ function Writing({
           {breakdown === "day" && (
             <Table
               numeric={1}
-              head={[unit === "day" ? "Dzień" : unit === "week" ? "Tydzień" : "Miesiąc", "Książki", "Dzienniki", "Teczki", "Słowa"]}
+              head={[UNITS[unit].name, "Książki", "Dzienniki", "Teczki", "Słowa"]}
               rows={[...list]
                 .reverse()
                 .map((bucket) => ({ bucket, sum: (pick: (day: DayStat) => number) => bucket.days.reduce((total, day) => total + pick(day), 0) }))
@@ -477,7 +491,7 @@ function Claude({ library, from, to, rangeLong }: { library: Library; from: stri
   const [breakdown, setBreakdown] = useState<"kind" | "model" | "day">("kind");
   const stats = useMemo(() => aiStats(library, from, to), [library, from, to]);
   const { unit, list } = useMemo(() => buckets(stats.days), [stats.days]);
-  const perUnit = unit === "day" ? "dzień po dniu" : unit === "week" ? "tydzień po tygodniu" : "miesiąc po miesiącu";
+  const perUnit = UNITS[unit].each;
   const money = (value: number) => (value > 0 && value < 0.01 ? usdFine.format(value) : usd.format(value));
   const capital = (name: string) => name.charAt(0).toLocaleUpperCase("pl") + name.slice(1);
   const groupRows = (groups: AiGroup[], rename = (name: string) => name) =>
@@ -544,7 +558,7 @@ function Claude({ library, from, to, rangeLong }: { library: Library; from: stri
             options={[
               { id: "kind", label: "Rodzaj pomocy" },
               { id: "model", label: "Model" },
-              { id: "day", label: unit === "day" ? "Dzień" : unit === "week" ? "Tydzień" : "Miesiąc" },
+              { id: "day", label: UNITS[unit].name },
             ]}
             label="Podział zestawienia"
           />
@@ -556,7 +570,7 @@ function Claude({ library, from, to, rangeLong }: { library: Library; from: stri
           {breakdown === "day" && (
             <Table
               numeric={1}
-              head={[unit === "day" ? "Dzień" : unit === "week" ? "Tydzień" : "Miesiąc", "Zapytania", "Koszt"]}
+              head={[UNITS[unit].name, "Zapytania", "Koszt"]}
               rows={[...list]
                 .reverse()
                 .map((bucket) => ({ bucket, calls: bucket.days.reduce((sum, day) => sum + day.calls, 0), cost: bucket.days.reduce((sum, day) => sum + day.costUsd, 0) }))

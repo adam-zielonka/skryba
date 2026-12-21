@@ -123,3 +123,42 @@ test("zużycie Claude: dzień po dniu, według rodzaju pomocy i modelu", () => {
   // miesięczne podsumowanie nadal działa
   assert.equal(lib.usage["2026-03"]?.calls, 3);
 });
+
+test("całość biblioteki starszej niż jedenaście lat liczy także najnowsze teksty", () => {
+  const lib = fold([
+    created("dawny", "Sennik", 100, "2013-05-04T10:00:00.000Z", { origin: "import" }),
+    created("nowy", "Sennik", 40, "2026-11-30T10:00:00.000Z"),
+  ]);
+  const all = writingStats(lib, { from: streaks(lib, "2026-12-21").firstDay ?? "", to: "2026-12-21" });
+  assert.equal(all.total, 140);
+  assert.equal(all.activeDays, 2);
+  assert.equal(all.days.at(-1)?.day, "2026-12-21");
+});
+
+test("import liczy się pod własną datą tekstu, a bez daty w dniu wgrania", () => {
+  const lib = fold([
+    ev("shelf.set", { shelf: "Sennik", kind: "journal" }, "2020-07-10T08:00:00.000Z"),
+    // stary dziennik wgrany hurtem jednego dnia, potem poprawiony w źródle
+    created("sen1", "Sennik", 100, "2020-07-10T09:00:00.000Z", { origin: "import", date: "2015-03-02" }),
+    created("sen2", "Sennik", 60, "2020-07-10T09:00:00.000Z", { origin: "import", date: "2016-11-20" }),
+    ev("work.revised", { workId: "sen1", revisionId: "sen1-2", baseRevisionId: null, text: words(110), origin: "import" }, "2020-09-01T09:00:00.000Z"),
+    created("szkic", "Powieść", 50, "2020-07-10T09:00:00.000Z", { origin: "import" }),
+    // dopisek w aplikacji zostaje w dniu, w którym powstał
+    revised("sen2", 80, "2026-03-05T09:00:00.000Z"),
+  ]);
+  const all = writingStats(lib, { from: streaks(lib, "2026-03-05").firstDay ?? "", to: "2026-03-05" });
+  const day = (key: string) => all.days.find((entry) => entry.day === key)?.words ?? 0;
+  assert.equal(all.days[0]?.day, "2015-03-02");
+  assert.equal(day("2015-03-02"), 110);
+  assert.equal(day("2016-11-20"), 60);
+  assert.equal(day("2020-07-10"), 50);
+  assert.equal(day("2020-09-01"), 0);
+  assert.equal(day("2026-03-05"), 20);
+  assert.equal(all.total, 240);
+
+  // zmiana daty wpisu przenosi jego słowa
+  const moved = apply(lib, ev("work.updated", { workId: "sen1", date: "2015-03-03" }, "2026-03-06T09:00:00.000Z"));
+  const after = writingStats(moved, { from: "2015-03-01", to: "2015-03-31" });
+  assert.equal(after.days.find((entry) => entry.day === "2015-03-03")?.words, 110);
+  assert.equal(after.days.find((entry) => entry.day === "2015-03-02")?.words, 0);
+});

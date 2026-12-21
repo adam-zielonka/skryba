@@ -36,7 +36,8 @@ Interfejs i komunikaty są po polsku.
 - Statystyki powstają ze śladu pisania (`Library.activity`): `apply` dopisuje do niego
   zmianę liczby słów przy każdym zapisie, w podziale na godzinę (czas uniwersalny), tekst,
   urządzenie i źródło. Liczy je `packages/core/src/stats.ts`; dni i godziny przelicza na
-  czas lokalny dopiero tam. Nowe pole wyliczane z historii wymaga świeżej migawki
+  czas lokalny dopiero tam. Import liczy się tam pod własną datą tekstu (`Work.date`),
+  a dopiero bez niej w dniu wgrania. Nowe pole wyliczane z historii wymaga świeżej migawki
   u klientów ze starszą kopią — patrz `stale` w `apps/web/src/sync.ts`.
 - Ustawienia są dwojakie: wspólne dla urządzeń (zdarzenie `prefs.set`, np. dzienny cel)
   i lokalne dla urządzenia (`apps/web/src/lib/prefs.ts`: paleta, skład tekstu w edytorze).

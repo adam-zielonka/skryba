@@ -1,6 +1,7 @@
 import type { ShelfKind } from "./events.ts";
 import { resolveKind } from "./shelves.ts";
 import type { ActivityEntry, AiEntry, Library, Work } from "./state.ts";
+import { isIsoDate } from "./text.ts";
 
 /**
  * Statystyki pisania liczone ze śladu w bibliotece (`Library.activity`).
@@ -84,9 +85,12 @@ export function shiftDay(day: string, delta: number): string {
   return dayKey(date);
 }
 
+/** Najdłuższy zakres statystyk: sto lat. Chroni przed nieskończoną pętlą przy zepsutej dacie, nie przycina biblioteki. */
+const MAX_DAYS = 36_600;
+
 export function daysBetween(from: string, to: string): string[] {
   const days: string[] = [];
-  for (let day = from; day <= to && days.length < 4000; day = shiftDay(day, 1)) days.push(day);
+  for (let day = from; day <= to && days.length < MAX_DAYS; day = shiftDay(day, 1)) days.push(day);
   return days;
 }
 
@@ -100,21 +104,30 @@ interface LocalEntry extends ActivityEntry {
   localHour: number;
 }
 
-const localCache = new WeakMap<object, LocalEntry[]>();
+const localCache = new WeakMap<object, { works: Library["works"]; list: LocalEntry[] }>();
 
-/** Ślad pisania z dniem i godziną w czasie lokalnym. */
+/** Własny dzień tekstu z datą (wpis dziennika, datowany szkic). */
+function ownDay(work: Work | undefined): string | null {
+  return work && isIsoDate(work.date) ? dayKey(new Date(`${work.date}T12:00:00`)) : null;
+}
+
+/**
+ * Ślad pisania z dniem i godziną w czasie lokalnym. Import liczy się pod własną datą
+ * tekstu, jeśli tekst ją ma: wgranie starego dziennika nie jest dniem jego pisania.
+ */
 function localEntries(lib: Library): LocalEntry[] {
   const cached = localCache.get(lib.activity);
-  if (cached) return cached;
+  if (cached && cached.works === lib.works) return cached.list;
   const list: LocalEntry[] = [];
   for (const bucket of Object.values(lib.activity)) {
     for (const entry of Object.values(bucket)) {
       const date = new Date(`${entry.hour}:00:00.000Z`);
       if (Number.isNaN(date.getTime())) continue;
-      list.push({ ...entry, day: dayKey(date), localHour: date.getHours() });
+      const own = entry.origin === "import" ? ownDay(lib.works[entry.workId]) : null;
+      list.push({ ...entry, day: own ?? dayKey(date), localHour: date.getHours() });
     }
   }
-  localCache.set(lib.activity, list);
+  localCache.set(lib.activity, { works: lib.works, list });
   return list;
 }
 
@@ -223,7 +236,7 @@ export function writingStats(lib: Library, filter: StatsFilter): WritingStats {
   const active = days.filter((day) => day.words > 0);
   const created = Object.values(lib.works).filter((work) => {
     if (filter.shelf && work.shelf !== filter.shelf) return false;
-    const day = dayKey(new Date(work.createdAt));
+    const day = (work.source ? ownDay(work) : null) ?? dayKey(new Date(work.createdAt));
     return day >= filter.from && day <= filter.to;
   }).length;
 
