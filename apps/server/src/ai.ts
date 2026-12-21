@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
+import { type AiEffort, type AiTask, aiChoice } from "@skryba/core";
 import type {
   AskResult,
   CoherenceResult,
@@ -149,9 +150,16 @@ interface CallOptions<S extends z.ZodType> {
   schema: S;
   system: Anthropic.Beta.BetaTextBlockParam[];
   content: Anthropic.Beta.BetaContentBlockParam[];
-  effort: "low" | "medium" | "high";
+  /** Grupa zadań z ustawień autora: z niej wynika model i głębokość rozumowania. */
+  task: AiTask;
   workId?: string;
 }
+
+/**
+ * Limit odpowiedzi razem z rozumowaniem. Głębszy namysł zużywa z niego więcej,
+ * więc dostaje większy zapas, żeby wynik nie urwał się w połowie.
+ */
+const MAX_TOKENS: Record<AiEffort, number> = { low: 16000, medium: 16000, high: 32000, xhigh: 64000, max: 64000 };
 
 export class Ai {
   private readonly client: Anthropic | null;
@@ -171,21 +179,31 @@ export class Ai {
     return this.client !== null;
   }
 
+  /** Model i namysł dla zadania: wybór autora z ustawień, a bez niego model serwera i namysł zadania. */
+  choice(task: AiTask): { model: string; effort: AiEffort } {
+    return aiChoice(this.engine.state.prefs.ai, task, this.model);
+  }
+
   private async call<S extends z.ZodType>(options: CallOptions<S>): Promise<z.infer<S>> {
     if (!this.client) {
       throw new AiError("Brak klucza API Anthropic na serwerze, więc funkcje Claude są wyłączone.", 503);
     }
+    const { model, effort } = this.choice(options.task);
     let response;
     try {
-      response = await this.client.beta.messages.parse({
-        model: this.model,
-        max_tokens: 16000,
-        betas: [FALLBACK_BETA],
-        fallbacks: "default",
-        output_config: { effort: options.effort, format: betaZodOutputFormat(options.schema) },
-        system: options.system,
-        messages: [{ role: "user", content: options.content }],
-      });
+      // Strumień zamiast jednej odpowiedzi: przy głębokim namyśle zapytanie trwa minuty,
+      // a połączenie bez ruchu potrafi w tym czasie zostać zerwane.
+      response = await this.client.beta.messages
+        .stream({
+          model,
+          max_tokens: MAX_TOKENS[effort],
+          betas: [FALLBACK_BETA],
+          fallbacks: "default",
+          output_config: { effort, format: betaZodOutputFormat(options.schema) },
+          system: options.system,
+          messages: [{ role: "user", content: options.content }],
+        })
+        .finalMessage();
     } catch (error) {
       if (error instanceof Anthropic.AuthenticationError) {
         throw new AiError("Klucz API Anthropic został odrzucony. Sprawdź go w konfiguracji serwera.", 503);
@@ -203,7 +221,7 @@ export class Ai {
       throw new AiError("Claude odmówił przetworzenia tego fragmentu.", 422);
     }
     if (response.stop_reason === "max_tokens") {
-      throw new AiError("Odpowiedź nie zmieściła się w limicie. Zaznacz krótszy fragment i spróbuj ponownie.", 422);
+      throw new AiError("Odpowiedź nie zmieściła się w limicie. Zaznacz krótszy fragment albo wybierz płytsze rozumowanie i spróbuj ponownie.", 422);
     }
     if (response.parsed_output === null || response.parsed_output === undefined) {
       throw new AiError("Claude zwrócił odpowiedź w nieoczekiwanym formacie.");
@@ -235,7 +253,7 @@ export class Ai {
     return this.call({
       kind: "korekta",
       schema: Suggestions,
-      effort: "medium",
+      task: "proofread",
       workId: work.id,
       system: [
         {
@@ -262,7 +280,7 @@ w których nic się nie zmienia. W „summary” napisz w jednym–dwóch zdania
     return this.call({
       kind: "słownik",
       schema: Definition,
-      effort: "low",
+      task: "define",
       system: [
         {
           type: "text",
@@ -312,7 +330,7 @@ czy całość się trzyma. Jeśli nie ma zastrzeżeń, zwróć pustą listę i p
     return this.call({
       kind: "spójność",
       schema: Coherence,
-      effort: "high",
+      task: "coherence",
       workId: work.id,
       system,
       content: [
@@ -327,7 +345,7 @@ czy całość się trzyma. Jeśli nie ma zastrzeżeń, zwróć pustą listę i p
     const result = await this.call({
       kind: "pytanie",
       schema: z.object({ answer: z.string() }),
-      effort: "medium",
+      task: "ask",
       workId: work.id,
       system: [
         {
@@ -375,7 +393,7 @@ zamiast gotowego akapitu, chyba że wprost poprosi o propozycję zdań.`,
       const result = await this.call({
         kind: "zdjęcie",
         schema: PhotoTranscript,
-        effort: "medium",
+        task: "photo",
         system: [
           {
             type: "text",
@@ -452,7 +470,7 @@ Czego na kartce nie ma albo nie da się pewnie odczytać, zwróć jako null — 
     const result = await this.call({
       kind: "podpowiedź",
       schema: Filing,
-      effort: "low",
+      task: "filing",
       system: [
         {
           type: "text",
@@ -486,7 +504,7 @@ W „reason” napisz jedno krótkie zdanie po polsku, zwracając się do autora
     const result = await this.call({
       kind: "dyktowanie",
       schema: Transcript,
-      effort: "low",
+      task: "filing",
       system: [
         {
           type: "text",

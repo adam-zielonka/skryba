@@ -406,7 +406,7 @@ export function createDemoBackend(): Backend {
     demo: true,
     info: async () => ({
       user: "wersja pokazowa",
-      ai: { available: true, model: "przykładowe odpowiedzi" },
+      ai: { available: true, model: "claude-opus-5-5" },
       transcription: { available: true, engine: "przykładowe" },
     }),
     snapshot: async () => ({ library, seq: log.length }),

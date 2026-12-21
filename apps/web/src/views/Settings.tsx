@@ -21,10 +21,27 @@ import {
   Undo2,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { type Library, type ShelfView, fold, wordsOf } from "@skryba/core";
+import {
+  AI_EFFORTS,
+  AI_EFFORT_LABEL,
+  AI_MODELS,
+  AI_TASKS,
+  AI_TASK_META,
+  type AiChoice,
+  type AiEffort,
+  type AiPrefs,
+  type AiTask,
+  type Library,
+  type ShelfView,
+  aiChoice,
+  cleanAiPrefs,
+  fold,
+  wordsOf,
+} from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Kbd } from "@/components/ui/kbd";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -56,7 +73,7 @@ const SECTIONS: SectionMeta[] = [
   { id: "pisanie", label: "Pisanie", icon: Type, group: "Aplikacja", keywords: "krój pisma czcionka font rozmiar tekstu szerokość kolumny interlinia pisownia dzienny cel słów" },
   { id: "urzadzenie", label: "To urządzenie", icon: MonitorSmartphone, group: "Aplikacja", keywords: "nazwa urządzenia synchronizacja połączenie niewysłane zmiany offline" },
   { id: "biblioteka", label: "Biblioteka", icon: LibraryBig, group: "Warsztat", keywords: "zbiory książki dzienniki teczki liczba tekstów słów rodzaj zbioru" },
-  { id: "claude", label: "Claude i dyktowanie", icon: Sparkles, group: "Warsztat", keywords: "claude api klucz model korekta słownik przepisywanie nagrań whisper zużycie koszt logowanie konto" },
+  { id: "claude", label: "Claude i dyktowanie", icon: Sparkles, group: "Warsztat", keywords: "claude api klucz model rozumowanie namysł haiku sonnet opus fable korekta słownik spójność zdjęcia przepisywanie nagrań whisper zużycie koszt logowanie konto" },
   { id: "kosz", label: "Kosz", icon: Trash, group: "Warsztat", keywords: "usunięte teksty przywróć" },
   { id: "o-projekcie", label: "O projekcie", icon: Info, group: "Skryba", keywords: "wersja licencja kod źródłowy github błąd pomysł wersja pokazowa" },
 ];
@@ -201,7 +218,7 @@ function Group({ title, action, children, plain }: { title: string; action?: Rea
 function Row({ title, hint, children, stack }: { title: string; hint?: ReactNode; children?: ReactNode; stack?: boolean }) {
   return (
     <div className={cn("flex gap-x-6 gap-y-2.5 px-4 py-3.5", stack ? "flex-col" : "flex-wrap items-center justify-between")}>
-      <div className="min-w-0 flex-1 basis-56">
+      <div className={cn("min-w-0", !stack && "flex-1 basis-56")}>
         <p className="text-sm font-medium">{title}</p>
         {hint && <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-muted-foreground">{hint}</p>}
       </div>
@@ -510,13 +527,14 @@ function Claude({ library }: { library: Library }) {
   return (
     <>
       <Group title="Pomoc w pisaniu">
-        <Row title="Korekta, słownik, spójność, zdjęcia rękopisów" hint={info.ai.available ? `Model ${info.ai.model}.` : "Wyłączone: na serwerze nie ma klucza API Anthropic."}>
+        <Row title="Korekta, słownik, spójność, zdjęcia rękopisów" hint={info.ai.available ? modelSummary(library.prefs.ai, info.ai.model) : "Wyłączone: na serwerze nie ma klucza API Anthropic."}>
           <Status on={info.ai.available} />
         </Row>
         <Row title="Przepisywanie nagrań" hint={info.transcription.available ? `Silnik: ${info.transcription.engine}.` : "Nie skonfigurowano programu do przepisywania."}>
           <Status on={info.transcription.available} />
         </Row>
       </Group>
+      <AiSettings prefs={library.prefs.ai ?? {}} serverModel={info.ai.model} />
       <Group title="Zużycie">
         <Row
           title="Ten miesiąc"
@@ -536,6 +554,119 @@ function Claude({ library }: { library: Library }) {
         </Row>
       </Group>
     </>
+  );
+}
+
+const modelName = (id: string) => AI_MODELS.find((model) => model.id === id)?.name ?? id;
+
+/** Jedno zdanie o tym, czym Claude teraz pracuje: wspólny model albo wyliczenie różnych. */
+function modelSummary(prefs: AiPrefs | undefined, serverModel: string): string {
+  const order = (id: string) => AI_MODELS.findIndex((model) => model.id === id);
+  const models = [...new Set(AI_TASKS.map((task) => aiChoice(prefs, task, serverModel).model))].sort((a, b) => order(a) - order(b));
+  return models.length === 1 ? `Model ${modelName(models[0] ?? serverModel)}.` : `Modele dobrane do zadań: ${models.map(modelName).join(", ")}.`;
+}
+
+const DEFAULT_CHOICE = "default";
+
+/** Dwie listy: model i głębokość rozumowania. Pozycja „domyślnie” zostawia wybór serwerowi i zadaniu. */
+function ChoiceSelects({ label, choice, serverModel, taskEffort, onChange }: { label: string; choice: AiChoice; serverModel: string; taskEffort?: AiEffort; onChange: (next: AiChoice) => void }) {
+  const set = (model: string | undefined, effort: AiEffort | undefined) => onChange({ ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+  return (
+    <div className="flex flex-wrap gap-2 max-sm:grid max-sm:w-full max-sm:grid-cols-1">
+      <Select value={choice.model ?? DEFAULT_CHOICE} onValueChange={(value) => set(value === DEFAULT_CHOICE ? undefined : value, choice.effort)}>
+        <SelectTrigger size="sm" className="w-[11.5rem] max-sm:w-full max-sm:min-w-0" aria-label={`Model: ${label}`}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={DEFAULT_CHOICE}>{modelName(serverModel).replace(/^Claude /, "")} (domyślny)</SelectItem>
+          {AI_MODELS.map((model) => (
+            <SelectItem key={model.id} value={model.id}>
+              {model.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Select value={choice.effort ?? DEFAULT_CHOICE} onValueChange={(value) => set(choice.model, value === DEFAULT_CHOICE ? undefined : (value as AiEffort))}>
+        <SelectTrigger size="sm" className="w-[11.5rem] max-sm:w-full max-sm:min-w-0" aria-label={`Rozumowanie: ${label}`}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={DEFAULT_CHOICE}>{taskEffort ? `${AI_EFFORT_LABEL[taskEffort]} (domyślne)` : "Dobrane do zadania"}</SelectItem>
+          {AI_EFFORTS.map((effort) => (
+            <SelectItem key={effort} value={effort}>
+              {AI_EFFORT_LABEL[effort]}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+/** Którym modelem i z jakim namysłem pracuje Claude: raz dla wszystkich zadań albo osobno dla każdego. */
+function AiSettings({ prefs, serverModel }: { prefs: AiPrefs; serverModel: string }) {
+  const save = (next: AiPrefs) => {
+    const clean = cleanAiPrefs(next);
+    act("prefs.set", { ai: Object.keys(clean).length > 0 ? clean : null });
+  };
+  const all = prefs.all ?? {};
+  const setMode = (perTask: boolean) => {
+    if (!perTask) return save({ ...prefs, perTask: false });
+    // Pierwsze przejście na „osobno” zaczyna od wspólnego wyboru, żeby nic się nie zmieniło bez decyzji autora.
+    const tasks = prefs.tasks ?? Object.fromEntries(AI_TASKS.map((task) => [task, all]));
+    save({ ...prefs, perTask: true, tasks });
+  };
+  const setTask = (task: AiTask, choice: AiChoice) => save({ ...prefs, tasks: { ...prefs.tasks, [task]: choice } });
+  const changed = Object.keys(prefs).length > 0;
+  // Na telefonie dwie listy nie mieszczą się obok opisu: idą pod nim, na całą szerokość.
+  const mobile = useIsMobile();
+  return (
+    <Group
+      title="Model i rozumowanie"
+      action={
+        changed ? (
+          <Button variant="ghost" size="sm" onClick={() => act("prefs.set", { ai: null })}>
+            <RotateCcw /> Przywróć domyślne
+          </Button>
+        ) : undefined
+      }
+    >
+      <Row title="Zakres" hint="Ten sam model i namysł do wszystkiego albo osobny wybór dla każdego zadania. Ustawienie jest wspólne dla Twoich urządzeń.">
+        <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={prefs.perTask ? "tasks" : "all"} onValueChange={(value) => value && setMode(value === "tasks")} aria-label="Zakres wyboru modelu">
+          <ToggleGroupItem value="all">Jeden dla wszystkich</ToggleGroupItem>
+          <ToggleGroupItem value="tasks">Osobno dla zadań</ToggleGroupItem>
+        </ToggleGroup>
+      </Row>
+      {prefs.perTask ? (
+        AI_TASKS.map((task) => (
+          <Row key={task} stack={mobile} title={AI_TASK_META[task].label} hint={AI_TASK_META[task].hint}>
+            <ChoiceSelects label={AI_TASK_META[task].label} choice={prefs.tasks?.[task] ?? {}} serverModel={serverModel} taskEffort={AI_TASK_META[task].effort} onChange={(choice) => setTask(task, choice)} />
+          </Row>
+        ))
+      ) : (
+        <Row stack={mobile} title="Wszystkie zadania" hint="Korekta, słownik, spójność, pytania do tekstu, zdjęcia rękopisów i porządkowanie zapisków.">
+          <ChoiceSelects label="Wszystkie zadania" choice={all} serverModel={serverModel} onChange={(choice) => save({ ...prefs, all: choice })} />
+        </Row>
+      )}
+      <Row
+        stack
+        title="Jak wybrać"
+        hint={
+          <>
+            {AI_MODELS.map((model) => (
+              <span key={model.id} className="block">
+                <span className="text-foreground">{model.name.replace(/^Claude /, "")}</span> — {model.note}.
+              </span>
+            ))}
+            <span className="mt-1.5 block">
+              Głębsze rozumowanie daje staranniejszą odpowiedź, ale trwa dłużej i kosztuje więcej; „Najgłębsze” potrafi zająć kilka minut. Bez wyboru każde zadanie ma namysł
+              dobrany do siebie: słownik szybki, spójność wnikliwy.
+            </span>
+            {__DEMO__ && <span className="mt-1.5 block">W wersji pokazowej odpowiedzi są przykładowe, więc wybór niczego w nich nie zmienia.</span>}
+          </>
+        }
+      />
+    </Group>
   );
 }
 

@@ -35,6 +35,52 @@ const STATIC_TYPES: Record<string, string> = {
   ".txt": "text/plain; charset=utf-8",
 };
 
+const HEARTBEAT_MS = 15_000;
+
+/**
+ * Odpowiedź na zapytanie, które może trwać minuty (głębokie rozumowanie Claude). Pośrednik przed
+ * serwerem zrywa połączenie, na którym długo nic się nie dzieje, więc co kilkanaście sekund idzie
+ * pusty wiersz, a ostatni wiersz niesie wynik. Kod HTTP jest wtedy dawno wysłany, dlatego błąd
+ * wraca w treści jako `{ error, status }`.
+ */
+export function slowJson<T>(work: () => Promise<T>, heartbeatMs = HEARTBEAT_MS): Response {
+  const encoder = new TextEncoder();
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const write = (text: string) => {
+        try {
+          controller.enqueue(encoder.encode(text));
+        } catch {
+          // Przeglądarka już się rozłączyła; wynik i tak jest zapisany w zużyciu.
+        }
+      };
+      const finish = (line: unknown) => {
+        clearInterval(timer);
+        write(`${JSON.stringify(line)}\n`);
+        try {
+          controller.close();
+        } catch {
+          /* strumień zamknięty przez odbiorcę */
+        }
+      };
+      write("\n");
+      timer = setInterval(() => write("\n"), heartbeatMs);
+      work().then(finish, (error: unknown) => {
+        if (error instanceof AiError) return finish({ error: error.message, status: error.status });
+        console.error(error);
+        finish({ error: "Błąd serwera.", status: 500 });
+      });
+    },
+    cancel() {
+      clearInterval(timer);
+    },
+  });
+  return new Response(body, {
+    headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store", "X-Accel-Buffering": "no" },
+  });
+}
+
 export interface AppDeps {
   engine: Engine;
   store: Store;
@@ -158,7 +204,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
 
   app.post("/api/ai/proofread", async (c) => {
     const { work, text } = workFrom(await c.req.json());
-    return c.json(await ai.proofread(work, text));
+    return slowJson(() => ai.proofread(work, text));
   });
 
   app.post("/api/ai/define", async (c) => {
@@ -166,7 +212,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const word = typeof body.word === "string" ? body.word.trim().slice(0, 200) : "";
     if (!word) return c.json({ error: "Zaznacz słowo, którego znaczenie chcesz sprawdzić." }, 400);
     const context = typeof body.context === "string" ? body.context.slice(0, 1000) : "";
-    return c.json(await ai.define(word, context));
+    return slowJson(() => ai.define(word, context));
   });
 
   app.post("/api/ai/coherence", async (c) => {
@@ -185,7 +231,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
         context.push(other);
       }
     }
-    return c.json(await ai.coherence(work, text, focus, context));
+    return slowJson(() => ai.coherence(work, text, focus, context));
   });
 
   app.post("/api/ai/ask", async (c) => {
@@ -193,7 +239,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const { work, text } = workFrom(body);
     const question = typeof body.question === "string" ? body.question.trim().slice(0, 4000) : "";
     if (!question) return c.json({ error: "Wpisz pytanie." }, 400);
-    return c.json(await ai.ask(work, text, question));
+    return slowJson(() => ai.ask(work, text, question));
   });
 
   // Adres do ponownego logowania: nawigacja tutaj omija pamięć podręczną aplikacji,

@@ -1,4 +1,5 @@
 import type { AnyDraftEvent, BlobRef, CaptureKind, EventType, Origin, OutlineItem, ShelfGoal, ShelfKind, WorkRole, WorkStatus } from "./events.ts";
+import { type AiPrefs, aiPrefsError, cleanAiPrefs } from "./assistant.ts";
 import { CLIENT_EVENT_TYPES } from "./events.ts";
 import { countWords, isClockTime, isIsoDate, rememberWords, wordsOf } from "./text.ts";
 
@@ -104,6 +105,8 @@ export interface AiEntry {
 /** Ustawienia autora wspólne dla wszystkich urządzeń. */
 export interface Prefs {
   dailyGoal?: number;
+  /** Wybór modelu i namysłu Claude; brak oznacza ustawienia domyślne. */
+  ai?: AiPrefs;
 }
 
 export interface Library {
@@ -279,6 +282,8 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
     case "prefs.set": {
       const goal = event.payload.dailyGoal;
       if (goal !== undefined && goal !== null && (!Number.isInteger(goal) || goal < 1 || goal > 100_000)) return "Dzienny cel to liczba słów od 1 do 100 000.";
+      const ai = event.payload.ai;
+      if (ai !== undefined && ai !== null) return aiPrefsError(ai);
       return null;
     }
     case "ai.used":
@@ -449,6 +454,12 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
       const goal = event.payload.dailyGoal;
       if (goal === null) delete prefs.dailyGoal;
       else if (goal !== undefined) prefs.dailyGoal = goal;
+      const ai = event.payload.ai;
+      if (ai !== undefined) {
+        const next = ai === null ? {} : cleanAiPrefs(ai);
+        if (Object.keys(next).length > 0) prefs.ai = next;
+        else delete prefs.ai;
+      }
       return { ...lib, prefs };
     }
     case "ai.used": {

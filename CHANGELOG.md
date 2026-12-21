@@ -14,6 +14,29 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.8.0 — 2026-12-21
+
+### Nowe
+
+- **Wybór modelu Claude i głębokości rozumowania** w Ustawieniach → Claude i dyktowanie.
+  Jeden wybór dla wszystkich zadań albo osobny dla każdego: korekty, słownika, spójności,
+  pytań do tekstu, zdjęć rękopisów i porządkowania zapisków. Do wyboru Haiku 5.5,
+  Sonnet 5.5, Opus 5.5 i Fable 5.2 oraz pięć poziomów namysłu, od szybkiego po najgłębszy.
+  Ustawienie jest wspólne dla wszystkich urządzeń; bez wyboru działa model z konfiguracji
+  serwera i namysł dobrany do zadania, jak dotąd.
+
+### Poprawione
+
+- Długie zapytania do Claude nie urywają się po drodze: serwer odbiera odpowiedź strumieniem
+  i podtrzymuje połączenie z przeglądarką, gdy namysł trwa minuty.
+- Głębszy namysł dostaje większy limit odpowiedzi, żeby wynik nie kończył się w połowie.
+
+### Dla prowadzących serwer
+
+- Nowe pole opcjonalne `ai` w zdarzeniu `prefs.set`. Cofnięcie do 0.7.0 nie psuje danych:
+  starszy serwer pomija wybór i wraca do modelu z `SKRYBA_MODEL`.
+- `SKRYBA_MODEL` pozostaje modelem domyślnym, gdy autor niczego nie wybrał.
+
 ## 0.7.0 — 2026-12-21
 
 ### Nowe

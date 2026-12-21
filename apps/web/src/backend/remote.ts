@@ -17,7 +17,7 @@ export class AuthExpired extends BackendError {
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function send(path: string, init: RequestInit = {}): Promise<Response> {
   let response: Response;
   try {
     // redirect: "manual" pozwala odróżnić przekierowanie do logowania od braku sieci.
@@ -36,7 +36,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
     throw new BackendError(message, response.status);
   }
-  return (await response.json()) as T;
+  return response;
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return (await (await send(path, init)).json()) as T;
 }
 
 function post<T>(path: string, body: unknown): Promise<T> {
@@ -45,6 +49,31 @@ function post<T>(path: string, body: unknown): Promise<T> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+}
+
+/**
+ * Zapytanie do Claude. Serwer podtrzymuje połączenie pustymi wierszami, a wynik przysyła
+ * w ostatnim; błąd, który wyszedł już po wysłaniu nagłówków, ma tam postać `{ error, status }`.
+ */
+async function postSlow<T>(path: string, body: unknown): Promise<T> {
+  const response = await send(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  let text: string;
+  try {
+    text = await response.text();
+  } catch {
+    throw new BackendError("Połączenie urwało się, zanim Claude skończył. Spróbuj ponownie.", 0);
+  }
+  let answer: unknown;
+  try {
+    answer = JSON.parse(text.trim().split("\n").at(-1) ?? "");
+  } catch {
+    throw new BackendError("Serwer nie dokończył odpowiedzi. Spróbuj ponownie.", 502);
+  }
+  if (answer && typeof answer === "object" && typeof (answer as { error?: unknown }).error === "string" && typeof (answer as { status?: unknown }).status === "number") {
+    const failure = answer as { error: string; status: number };
+    throw new BackendError(failure.error, failure.status);
+  }
+  return answer as T;
 }
 
 export const remoteBackend: Backend = {
@@ -124,10 +153,10 @@ export const remoteBackend: Backend = {
   async processCapture(captureId) {
     await post(`/api/captures/${captureId}/process`, {});
   },
-  proofread: (workId, text) => post("/api/ai/proofread", { workId, text }),
-  define: (word, context) => post("/api/ai/define", { word, context }),
-  coherence: (workId, text, focus, withShelf) => post("/api/ai/coherence", { workId, text, focus, withShelf }),
-  ask: (workId, text, question) => post("/api/ai/ask", { workId, text, question }),
+  proofread: (workId, text) => postSlow("/api/ai/proofread", { workId, text }),
+  define: (word, context) => postSlow("/api/ai/define", { word, context }),
+  coherence: (workId, text, focus, withShelf) => postSlow("/api/ai/coherence", { workId, text, focus, withShelf }),
+  ask: (workId, text, question) => postSlow("/api/ai/ask", { workId, text, question }),
 };
 
 export type { LinkStatus };

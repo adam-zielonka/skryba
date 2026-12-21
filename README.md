@@ -80,11 +80,14 @@ Wszystkie zmienne z opisem są w [.env.example](.env.example). Najważniejsze:
 | --- | --- |
 | `SKRYBA_DATA_DIR` | Katalog z bazą i załącznikami. To jego kopie zapasowe chronią Twoje teksty. |
 | `ANTHROPIC_API_KEY` | Klucz API Claude. Bez niego działa wszystko poza funkcjami Claude. |
-| `SKRYBA_MODEL` | Model Claude (domyślnie `claude-opus-5-5`). |
+| `SKRYBA_MODEL` | Model Claude, gdy autor nie wybrał innego w ustawieniach aplikacji (domyślnie `claude-opus-5-5`). |
 | `SKRYBA_AUTHOR_NOTE` | Kilka zdań o Tobie i Twoim pisaniu, dołączanych do próśb do Claude. |
 | `SKRYBA_WHISPER_CMD` | Polecenie przepisujące nagrania; `{file}` to ścieżka pliku, tekst na standardowe wyjście. |
 
-Koszt każdego wywołania Claude jest zapisywany; sumę z miesiąca widać w Ustawieniach.
+Model i głębokość rozumowania zmienia się w aplikacji (Ustawienia → Claude i dyktowanie):
+raz dla wszystkich zadań albo osobno dla korekty, słownika, spójności, pytań do tekstu,
+zdjęć rękopisów i porządkowania zapisków. Koszt każdego wywołania Claude jest zapisywany;
+sumę z miesiąca widać w Ustawieniach.
 
 Claude nie przyjmuje nagrań dźwiękowych, dlatego dyktowanie wymaga osobnego
 programu. Bez niego nadal można dyktować klawiaturą telefonu — tekst trafia

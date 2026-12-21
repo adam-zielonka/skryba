@@ -7,6 +7,8 @@
  * jego zdarzenia `work.created` i `work.revised`.
  */
 
+import type { AiPrefs } from "./assistant.ts";
+
 /** Skąd wzięła się dana wersja tekstu. */
 export type Origin = "editor" | "import" | "capture" | "ai" | "restore";
 
@@ -142,6 +144,11 @@ export interface EventPayloads {
   "prefs.set": {
     /** Ile słów dziennie autor chce pisać; null wyłącza cel. */
     dailyGoal?: number | null;
+    /**
+     * Model i głębokość rozumowania Claude. Całość zastępuje poprzedni wybór;
+     * null wraca do modelu z konfiguracji serwera i namysłu dobranego do zadania.
+     */
+    ai?: AiPrefs | null;
   };
   /** Serwer: zużycie kredytów API przez jedną operację. */
   "ai.used": {

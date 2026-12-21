@@ -105,7 +105,7 @@ export class CaptureProcessor {
       if (capture.kind === "photo") {
         const images = files.map((f) => ({ mime: f.ref.mime, data: fs.readFileSync(f.path) }));
         const reading = await this.ai.transcribePhotos(images, localToday(), capture.split === true);
-        const engineName = `Claude (${this.ai.model})`;
+        const engineName = `Claude (${this.ai.choice("photo").model})`;
         const [first, ...rest] = reading.entries;
         if (!first) throw new AiError("Claude nie zwrócił żadnego tekstu.");
         this.engine.emit("capture.transcribed", { captureId, text: first.text, engine: engineName });

@@ -5,3 +5,4 @@ export * from "./text.ts";
 export * from "./manuscript.ts";
 export * from "./stats.ts";
 export * from "./api.ts";
+export * from "./assistant.ts";

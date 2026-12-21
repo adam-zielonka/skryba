@@ -165,6 +165,7 @@ test("zdjęcie kartki: po przepisaniu serwer dokłada datę i godzinę z kartki 
   const ai = {
     available: true,
     model: "próbny",
+    choice: () => ({ model: "próbny", effort: "medium" }),
     transcribePhotos: async () => ({ entries: [{ text: "Znów latarnia, tym razem zgaszona.", date: "2026-03-12", time: "06:15", pages: [1] }] }),
     suggestFiling: async (text: string, shelves: unknown[], examples: unknown[], written: { date: string | null }) => {
       asked.push({ text, shelves: shelves.length, examples: examples.length, date: written.date });
@@ -201,6 +202,7 @@ test("podłączone urządzenie dostaje zdarzenia zapisku ze zdjęciem po kolei, 
   const ai = {
     available: false,
     model: "próbny",
+    choice: () => ({ model: "próbny", effort: "medium" }),
     transcribePhotos: async () => ({ entries: [{ text: "Przepisana kartka.", date: null, time: null, pages: [1] }] }),
   } as unknown as Ai;
   // Kolejność jak na serwerze: najpierw przepisywanie zapisków, potem urządzenia.
@@ -225,6 +227,7 @@ test("seria zdjęć: każdy wpis z własną datą staje się osobnym zapiskiem z
   const ai = {
     available: true,
     model: "próbny",
+    choice: () => ({ model: "próbny", effort: "medium" }),
     transcribePhotos: async (_images: unknown[], _today: string, split: boolean) => {
       asked.push(split);
       return {

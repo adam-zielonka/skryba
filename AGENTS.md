@@ -47,6 +47,11 @@ Interfejs i komunikaty są po polsku.
   dopisze w trakcie rozsyłania (np. „przepisuję” zaraz po nowym zapisku). Kopia w przeglądarce
   składa je tylko po kolei; numer przed czasem czeka, a zgubioną zmianę naprawia migawka
   (`resync` w `apps/web/src/sync.ts`).
+- Model i głębokość rozumowania Claude wybiera autor (`prefs.set` z polem `ai`, raz dla wszystkich
+  zadań albo osobno dla każdej grupy z `AI_TASKS`). Lista modeli, grup i domyślnych poziomów jest
+  w `packages/core/src/assistant.ts`; serwer pyta o nie przy każdym wywołaniu (`Ai.choice`).
+  Nowe wywołanie Claude podaje `task`, nie własny poziom namysłu. Odpowiedzi narzędzi wracają
+  przez `slowJson` w `apps/server/src/http.ts`, bo pośrednik przed serwerem zrywa ciche połączenia.
 - Ustawienia są dwojakie: wspólne dla urządzeń (zdarzenie `prefs.set`, np. dzienny cel)
   i lokalne dla urządzenia (`apps/web/src/lib/prefs.ts`: paleta, skład tekstu w edytorze).
 - Kolory serii na wykresach (`--chart-*`, `--heat-*` w `styles.css`) są sprawdzone pod
