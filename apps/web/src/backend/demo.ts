@@ -138,17 +138,17 @@ const NOTATKA_ZASADY = `- Wspomnienia nie da się skopiować: sprzedane znika u 
 
 const ODLOZONE = `Tramwaj numer sześć jeździł tylko we wspomnieniach. Kto chciał nim pojechać, musiał najpierw kupić cudzą podróż.`;
 
-const DZIENNIK: { id: string; shelf: string; title: string; daysAgo?: number; yearsAgo?: number; text: string }[] = [
+const DZIENNIK: { id: string; shelf: string; title: string; daysAgo?: number; yearsAgo?: number; time?: string; place?: string; text: string }[] = [
   { id: "sen1", shelf: "Sennik", title: "Miasto bez godziny", daysAgo: 3, text: SEN_1 },
   { id: "sen2", shelf: "Sennik", title: "Dodatkowe piętro", daysAgo: 12, text: SEN_2 },
   { id: "sen3", shelf: "Sennik", title: "Rzeka pod podłogą", daysAgo: 41, text: `06:50\n\nPod deskami w kuchni płynęła rzeka. Wszyscy o niej wiedzieli i nikt nie uważał, że to dziwne. Mama podnosiła jedną deskę i łowiła łyżki.` },
   { id: "sen4", shelf: "Sennik", title: "Egzamin z ciszy", yearsAgo: 1, text: `08:05\n\nZdawałem egzamin z ciszy. Komisja siedziała za stołem i słuchała, czy milczę wystarczająco głośno.` },
   { id: "sen5", shelf: "Sennik", title: "Pociąg do środy", yearsAgo: 3, text: `05:30\n\nNa dworcu zapowiadali pociąg do środy. Peron był pełen ludzi z walizkami, w których tykały budziki.` },
-  { id: "pod1", shelf: "Podróże", title: "Rozewie, latarnia", daysAgo: 6, text: `Wiatr taki, że notes trzeba trzymać oburącz. Latarnik (prawdziwy!) powiedział, że mgła przychodzi tu „jak sąsiadka — bez pukania”.\n\nSchodów jest więcej, niż się wydaje z dołu.` },
-  { id: "pod2", shelf: "Podróże", title: "Pociąg nocny", daysAgo: 7, text: `Przedział na sześć osób i jedna lampka. Pani naprzeciwko obiera jabłko tak, żeby skórka się nie urwała. Udaje jej się aż do Bydgoszczy.` },
-  { id: "pod3", shelf: "Podróże", title: "Stary port", daysAgo: 220, text: `Liny grubsze od ramienia, a węzły zawiązane tak, jakby ktoś chciał coś powiedzieć na zawsze.` },
+  { id: "pod1", shelf: "Podróże", title: "Rozewie, latarnia", daysAgo: 6, time: "16:10", place: "Rozewie, pod latarnią", text: `Wiatr taki, że notes trzeba trzymać oburącz. Latarnik (prawdziwy!) powiedział, że mgła przychodzi tu „jak sąsiadka — bez pukania”.\n\nSchodów jest więcej, niż się wydaje z dołu.` },
+  { id: "pod2", shelf: "Podróże", title: "Pociąg nocny", daysAgo: 7, time: "23:40", place: "pociąg nocny do Gdyni", text: `Przedział na sześć osób i jedna lampka. Pani naprzeciwko obiera jabłko tak, żeby skórka się nie urwała. Udaje jej się aż do Bydgoszczy.` },
+  { id: "pod3", shelf: "Podróże", title: "Stary port", daysAgo: 220, place: "Hel, stary port", text: `Liny grubsze od ramienia, a węzły zawiązane tak, jakby ktoś chciał coś powiedzieć na zawsze.` },
   { id: "pod4", shelf: "Podróże", title: "Schronisko pod przełęczą", yearsAgo: 2, text: `Herbata z termosu smakuje tu jak nagroda. Na ścianie wisi mapa, na której ktoś ołówkiem dorysował ścieżkę „tylko dla upartych”.` },
-  { id: "cod1", shelf: "Codziennik", title: "", daysAgo: 0, text: `Dwie strony przed śniadaniem. Rozdział czwarty wreszcie ruszył, kiedy przestałem tłumaczyć, a zacząłem pokazywać.` },
+  { id: "cod1", shelf: "Codziennik", title: "", daysAgo: 0, time: "07:15", text: `Dwie strony przed śniadaniem. Rozdział czwarty wreszcie ruszył, kiedy przestałem tłumaczyć, a zacząłem pokazywać.` },
   { id: "cod2", shelf: "Codziennik", title: "Dzień bez pisania", daysAgo: 1, text: `Nic nie napisałem i nie mam z tego powodu wyrzutów. Za to długi spacer i jedno zdanie zapisane na paragonie.` },
   { id: "cod3", shelf: "Codziennik", title: "Wdzięczność", daysAgo: 30, text: `Za ciszę w czytelni. Za ołówek, który nie skrzypi. Za to, że ktoś oddał mój zgubiony notes.` },
 ];
@@ -311,7 +311,7 @@ function seed(): AnyDraftEvent[] {
   for (const entry of DZIENNIK) {
     const date = dateOf(entry.daysAgo ?? 0, entry.yearsAgo ?? 0);
     const at = entry.yearsAgo ? `${date}T08:30:00.000Z` : ago((entry.daysAgo ?? 0) * DAY + 90);
-    events.push(event(at, "iPhone", "work.created", { workId: entry.id, revisionId: `${entry.id}-1`, title: entry.title, shelf: entry.shelf, date, text: entry.text, origin: "editor" }));
+    events.push(event(at, "iPhone", "work.created", { workId: entry.id, revisionId: `${entry.id}-1`, title: entry.title, shelf: entry.shelf, date, text: entry.text, origin: "editor", ...(entry.time ? { time: entry.time } : {}), ...(entry.place ? { place: entry.place } : {}) }));
   }
 
   // „Poranne strony”: prawie codzienny wpis z ostatnich trzech miesięcy.

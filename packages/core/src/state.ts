@@ -1,6 +1,6 @@
 import type { AnyDraftEvent, BlobRef, CaptureKind, EventType, Origin, OutlineItem, ShelfGoal, ShelfKind, WorkRole, WorkStatus } from "./events.ts";
 import { CLIENT_EVENT_TYPES } from "./events.ts";
-import { countWords, isIsoDate, rememberWords, wordsOf } from "./text.ts";
+import { countWords, isClockTime, isIsoDate, rememberWords, wordsOf } from "./text.ts";
 
 export interface Work {
   id: string;
@@ -20,6 +20,10 @@ export interface Work {
   synopsis?: string;
   /** Miejsce w książce; brak oznacza rękopis. */
   role?: WorkRole;
+  /** Godzina pisania, GG:MM. */
+  time?: string;
+  /** Miejsce pisania. */
+  place?: string;
   /** Ustawione, gdy dwa urządzenia zapisały różne wersje z tej samej podstawy. */
   conflict?: { revisionId: string; otherRevisionId: string };
 }
@@ -173,6 +177,8 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       if (p.date !== null && !isIsoDate(p.date)) return "Zła data utworu.";
       if (p.status !== undefined && !STATUSES.includes(p.status)) return "Nieznany etap pracy.";
       if (p.role !== undefined && !ROLES.includes(p.role)) return "Nieznane miejsce w książce.";
+      if (p.time !== undefined && !isClockTime(p.time)) return "Godzina ma postać GG:MM.";
+      if (p.place !== undefined && (typeof p.place !== "string" || p.place.length > MAX_TITLE)) return "Za długa nazwa miejsca.";
       return null;
     }
     case "work.revised": {
@@ -193,6 +199,8 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       if (p.status !== undefined && p.status !== null && !STATUSES.includes(p.status)) return "Nieznany etap pracy.";
       if (p.synopsis !== undefined && (typeof p.synopsis !== "string" || p.synopsis.length > MAX_NOTE)) return "Za długie streszczenie.";
       if (p.role !== undefined && !ROLES.includes(p.role)) return "Nieznane miejsce w książce.";
+      if (p.time !== undefined && p.time !== null && !isClockTime(p.time)) return "Godzina ma postać GG:MM.";
+      if (p.place !== undefined && p.place !== null && (typeof p.place !== "string" || p.place.length > MAX_TITLE)) return "Za długa nazwa miejsca.";
       return null;
     }
     case "shelf.set": {
@@ -259,7 +267,7 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       const p = event.payload;
       if (!lib.captures[p.captureId]) return "Nie ma takiego zapisku.";
       if (p.date !== null && !isIsoDate(p.date)) return "Data z zapisku ma postać RRRR-MM-DD.";
-      if (p.time !== null && !/^([01]\d|2[0-3]):[0-5]\d$/.test(p.time)) return "Godzina z zapisku ma postać GG:MM.";
+      if (p.time !== null && !isClockTime(p.time)) return "Godzina z zapisku ma postać GG:MM.";
       return null;
     }
     case "prefs.set": {
@@ -298,6 +306,8 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         ...(p.source ? { source: p.source } : {}),
         ...(p.status ? { status: p.status } : {}),
         ...(p.role && p.role !== "manuscript" ? { role: p.role } : {}),
+        ...(p.time ? { time: p.time } : {}),
+        ...(p.place?.trim() ? { place: p.place.trim() } : {}),
       };
       const count = countWords(p.text);
       rememberWords(work, count);
@@ -329,6 +339,8 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         ...(p.synopsis !== undefined ? { synopsis: p.synopsis } : {}),
         ...(p.status !== undefined ? { status: p.status ?? undefined } : {}),
         ...(p.role !== undefined ? { role: p.role === "manuscript" ? undefined : p.role } : {}),
+        ...(p.time !== undefined ? { time: p.time ?? undefined } : {}),
+        ...(p.place !== undefined ? { place: p.place?.trim() || undefined } : {}),
       }));
     }
     case "shelf.set": {

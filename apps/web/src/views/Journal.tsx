@@ -1,6 +1,6 @@
 import { CalendarDays, CalendarRange, Check, ChevronLeft, ChevronRight, ListChecks, Plus, Rows3, Search } from "lucide-react";
 import { useMemo, useState } from "react";
-import { type ShelfView, type Work, excerpt, fold, onThisDay, wordsOf } from "@skryba/core";
+import { type ShelfView, type Work, byEntryTime, excerpt, fold, onThisDay, wordsOf } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -25,7 +25,7 @@ const WEEKDAYS = ["pon", "wt", "śr", "czw", "pt", "sob", "nd"];
 /** Od najnowszego wpisu; wpisy bez daty na końcu. */
 function byDate(a: Work, b: Work): number {
   if (a.date === null || b.date === null) return a.date === b.date ? b.createdAt.localeCompare(a.createdAt) : a.date === null ? 1 : -1;
-  return b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt);
+  return byEntryTime(b, a);
 }
 
 function matches(work: Work, query: string): boolean {
@@ -83,8 +83,7 @@ function EntryRow({ work, tint, journal, selection }: { work: Work; tint: string
         <span className="block truncate font-serif text-[1.0625rem] leading-snug font-semibold">{titleOf(work)}</span>
         <span className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">{excerpt(work.text, 190) || "Pusty wpis."}</span>
         <span className="mt-0.5 block text-xs text-ink-3">
-          {journal && `${journal} · `}
-          {formatNumber(wordsOf(work))} sł.
+          {[journal, work.time, work.place, `${formatNumber(wordsOf(work))} sł.`].filter(Boolean).join(" · ")}
         </span>
       </span>
     </>

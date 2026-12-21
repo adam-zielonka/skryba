@@ -127,6 +127,15 @@ export function goalProgress(goal: ShelfGoal, written: number, today: string): G
   return { percent, remaining, daysLeft, perDay: daysLeft > 0 && remaining > 0 ? Math.ceil(remaining / daysLeft) : null };
 }
 
+/**
+ * Kolejność wpisów dziennika: według daty, w obrębie dnia według godziny pisania,
+ * a gdy któryś wpis jej nie ma — według chwili utworzenia. Wpisy bez daty idą na koniec.
+ */
+export function byEntryTime(a: Work, b: Work): number {
+  if (a.date === null || b.date === null) return a.date === b.date ? byCreation(a, b) : a.date === null ? 1 : -1;
+  return a.date.localeCompare(b.date) || (a.time && b.time ? a.time.localeCompare(b.time) : 0) || byCreation(a, b);
+}
+
 /** Wpisy z tego samego dnia i miesiąca w poprzednich latach, od najnowszego. */
 export function onThisDay(works: Iterable<Work>, today: string): Work[] {
   const day = today.slice(5);

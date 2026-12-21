@@ -26,6 +26,8 @@ Interfejs i komunikaty są po polsku.
   (rękopis, notatka, odłożony), etap pracy i streszczenie. Składanie do plików robi
   `packages/core/src/manuscript.ts` — bez zależności, więc działa też w przeglądarce.
 - Dziennik: wpisy mają datę (`date`); widoki liczą się z niej, nie z daty utworzenia.
+  Tekst może mieć też godzinę i miejsce pisania (`time`, `place`); wpisy jednego dnia
+  układa godzina, a gdy jej brak — chwila utworzenia (`byEntryTime`).
 - Zapisek (`Capture`) czeka w „Zebranych”, aż stanie się tekstem albo dopiskiem.
   Po przepisaniu zdjęcia lub nagrania serwer dokłada propozycję (`capture.suggested`):
   datę i godzinę zapisane na kartce oraz zbiór i tytuł. Podpowiedź uczy się autora

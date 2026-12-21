@@ -52,6 +52,10 @@ export interface EventPayloads {
     source?: string;
     status?: WorkStatus;
     role?: WorkRole;
+    /** Godzina pisania, GG:MM — z kartki, z importu albo wpisana przez autora. */
+    time?: string;
+    /** Miejsce pisania, własnymi słowami autora (np. „Kraków, Planty”). */
+    place?: string;
   };
   "work.revised": {
     workId: string;
@@ -72,6 +76,10 @@ export interface EventPayloads {
     /** Streszczenie w jednym–dwóch zdaniach: fiszka rozdziału. */
     synopsis?: string;
     role?: WorkRole;
+    /** Godzina pisania, GG:MM; null ją usuwa. */
+    time?: string | null;
+    /** Miejsce pisania; null albo pusty tekst je usuwa. */
+    place?: string | null;
   };
   "work.trashed": { workId: string };
   "work.untrashed": { workId: string };

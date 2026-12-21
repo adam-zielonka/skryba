@@ -7,7 +7,8 @@ papierze, głosem i na klawiaturze, w jedno miejsce — i pamięta każdą wersj
   konspekt z częściami, streszczeniami i etapami pracy, fiszki, czytanie całości,
   notatki obok rękopisu, cel słów z terminem i składanie do EPUB, DOCX, PDF
   lub Markdown. Dziennik porządkuje wpisy w czasie — oś miesięcy, kalendarz,
-  „tego dnia” — i można prowadzić ich kilka. Teczka zbiera luźne teksty.
+  „tego dnia” — i można prowadzić ich kilka; wpis pamięta też godzinę i miejsce
+  pisania. Teczka zbiera luźne teksty.
 - **Statystyki.** Ile słów powstaje dzień po dniu, w których zbiorach, o jakiej
   porze i na czym; kalendarz pisania, serie dni, dzienny cel i zużycie Claude.
 - **Komputer i telefon.** Aplikacja WWW, którą można zainstalować na ekranie

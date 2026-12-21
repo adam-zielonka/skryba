@@ -202,6 +202,23 @@ test("dziennik: wpisy z kilku dzienników na osi czasu, hurtowe przeniesienie do
   expect(page()).toContain("Przeniesiono 2 teksty do „Kolej”.");
 });
 
+test("wpis dziennika pokazuje godzinę i miejsce pisania, a szczegóły tekstu pozwalają je zmienić", async () => {
+  await visit("#/dziennik");
+  const row = [...host.querySelectorAll("main a")].find((a) => a.textContent?.includes("Rozewie, latarnia"));
+  expect(row?.textContent).toContain("16:10 · Rozewie, pod latarnią");
+  // Wpis z tego samego dnia o wcześniejszej godzinie stoi niżej: oś czasu biegnie od najnowszego.
+  expect(library().works.pod1?.time).toBe("16:10");
+
+  await open("pod1");
+  await click(button(/16:10 · Rozewie/));
+  expect(document.body.textContent).toContain("Szczegóły tekstu");
+  await type(document.querySelector("#work-place"), "Rozewie, klif");
+  await type(document.querySelector("#work-time"), "");
+  await submit(document.querySelector<HTMLInputElement>("#work-place")?.form);
+  expect(library().works.pod1?.place).toBe("Rozewie, klif");
+  expect(library().works.pod1?.time).toBeUndefined();
+});
+
 test("nowy dziennik zakłada się z paska bocznego i od razu otwiera", async () => {
   await click(button("Dodaj: dziennik"));
   expect(page()).toContain("Nowy zbiór");

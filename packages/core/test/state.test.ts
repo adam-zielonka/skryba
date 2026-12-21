@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  byEntryTime,
   type AnyDraftEvent,
   apply,
   countWords,
@@ -159,4 +160,30 @@ test("propozycja dla zapisku: zbiór, tytuł oraz data i godzina z kartki; zosta
   lib = apply(lib, created());
   lib = apply(lib, ev("capture.filed", { captureId: "c1", workId: "w1" }));
   assert.equal(lib.captures.c1?.suggestion?.shelf, "Sennik");
+});
+
+test("godzina i miejsce pisania: przy tworzeniu, zmiana i usunięcie; kolejność wpisów jednego dnia", () => {
+  const base = { revisionId: "r", shelf: "Dziennik", date: "2026-03-12", text: "Wpis", origin: "editor" as const };
+  const evening = ev("work.created", { ...base, workId: "wieczor", title: "Wieczór", time: "21:40", place: "  Kraków, Planty " });
+  assert.equal(validate(emptyLibrary(), evening, true), null);
+  assert.match(validate(emptyLibrary(), ev("work.created", { ...base, workId: "x", title: "", time: "9:5" }), true) ?? "", /GG:MM/);
+  assert.match(validate(emptyLibrary(), ev("work.created", { ...base, workId: "x", title: "", place: "a".repeat(301) }), true) ?? "", /miejsca/);
+
+  let lib = apply(emptyLibrary(), evening);
+  assert.equal(lib.works.wieczor?.time, "21:40");
+  assert.equal(lib.works.wieczor?.place, "Kraków, Planty");
+  // Wpis poranny dopisany później niż wieczorny i tak stoi przed nim, bo liczy się godzina pisania.
+  lib = apply(lib, ev("work.created", { ...base, workId: "rano", title: "Rano", time: "06:15" }, "2099-01-01T00:00:00.000Z"));
+  lib = apply(lib, ev("work.created", { ...base, workId: "bez-daty", title: "Luźny", date: null }));
+  assert.deepEqual(Object.values(lib.works).sort(byEntryTime).map((w) => w.id), ["rano", "wieczor", "bez-daty"]);
+
+  assert.match(validate(lib, ev("work.updated", { workId: "rano", time: "24:00" }), true) ?? "", /GG:MM/);
+  lib = apply(lib, ev("work.updated", { workId: "rano", time: null, place: "Gdynia" }));
+  assert.equal(lib.works.rano?.time, undefined);
+  assert.equal(lib.works.rano?.place, "Gdynia");
+  lib = apply(lib, ev("work.updated", { workId: "rano", place: " " }));
+  assert.equal(lib.works.rano?.place, undefined);
+  // Zmiana innych pól nie rusza godziny ani miejsca.
+  lib = apply(lib, ev("work.updated", { workId: "wieczor", title: "Późny wieczór" }));
+  assert.equal(lib.works.wieczor?.time, "21:40");
 });

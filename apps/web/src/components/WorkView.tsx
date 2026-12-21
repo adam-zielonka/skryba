@@ -19,7 +19,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type Origin, type ShelfView, type Work, type WorkRole, countWords, manuscript, newId, shelfViews } from "@skryba/core";
+import { type Origin, type ShelfView, type Work, type WorkRole, byEntryTime, countWords, manuscript, newId, shelfViews } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -351,6 +351,11 @@ export function WorkView({ work }: { work: Work }) {
                   onChange={(event) => update({ date: event.target.value || null })}
                 />
               )}
+              {(work.time || work.place) && (
+                <button type="button" className="hidden max-w-56 shrink-0 truncate rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-muted sm:block" onClick={() => setDialog("details")} title="Godzina i miejsce pisania — kliknij, żeby zmienić">
+                  {[work.time, work.place].filter(Boolean).join(" · ")}
+                </button>
+              )}
             </div>
             <nav className="flex gap-0.5 overflow-x-auto px-2 pt-1 pb-2 md:px-4" aria-label="Narzędzia">
               {TOOLS.map((tool) => (
@@ -502,7 +507,7 @@ function placeOf(library: Parameters<typeof manuscript>[0], shelf: ShelfView | u
     return { ...none, chapters: book.chapters, items: book.items, number: index + 1, siblings: true, previous: book.chapters[index - 1], next: book.chapters[index + 1], previousLabel: "Poprzedni rozdział", nextLabel: "Następny rozdział" };
   }
   if (shelf.kind === "journal" && work.date) {
-    const dated = shelf.works.filter((w) => w.date !== null).sort((a, b) => (a.date as string).localeCompare(b.date as string) || a.createdAt.localeCompare(b.createdAt));
+    const dated = shelf.works.filter((w) => w.date !== null).sort(byEntryTime);
     const index = dated.findIndex((w) => w.id === work.id);
     return { ...none, siblings: dated.length > 1, previous: dated[index - 1], next: dated[index + 1], previousLabel: "Wcześniejszy wpis", nextLabel: "Późniejszy wpis" };
   }
@@ -515,6 +520,8 @@ function DetailsDialog({ work, shelf, onClose }: { work: Work; shelf: ShelfView 
   const [synopsis, setSynopsis] = useState(work.synopsis ?? "");
   const [tags, setTags] = useState(work.tags.join(", "));
   const [date, setDate] = useState(work.date ?? "");
+  const [time, setTime] = useState(work.time ?? "");
+  const [place, setPlace] = useState(work.place ?? "");
   const [role, setRole] = useState<WorkRole>(work.role ?? "manuscript");
 
   const save = (event: FormEvent) => {
@@ -525,6 +532,8 @@ function DetailsDialog({ work, shelf, onClose }: { work: Work; shelf: ShelfView 
       ...(synopsis.trim() !== (work.synopsis ?? "") ? { synopsis: synopsis.trim() } : {}),
       ...(nextTags.join("\n") !== work.tags.join("\n") ? { tags: nextTags } : {}),
       ...((date || null) !== work.date ? { date: date || null } : {}),
+      ...(time !== (work.time ?? "") ? { time: time || null } : {}),
+      ...(place.trim() !== (work.place ?? "") ? { place: place.trim() || null } : {}),
       ...(role !== (work.role ?? "manuscript") ? { role } : {}),
     });
     if (ok) onClose();
@@ -546,6 +555,14 @@ function DetailsDialog({ work, shelf, onClose }: { work: Work; shelf: ShelfView 
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="work-date">Data</Label>
             <Input id="work-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="work-time">Godzina</Label>
+            <Input id="work-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+          </div>
+          <div className="flex flex-col gap-1.5 sm:col-span-2">
+            <Label htmlFor="work-place">Miejsce</Label>
+            <Input id="work-place" value={place} onChange={(e) => setPlace(e.target.value)} placeholder="np. Kraków, Planty" maxLength={300} />
           </div>
           {shelf?.kind === "book" && (
             <div className="flex flex-col gap-1.5">

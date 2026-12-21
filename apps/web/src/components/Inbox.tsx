@@ -68,10 +68,11 @@ function writtenLabel(capture: Capture): string {
 }
 
 /**
- * Robi z zapisku nowy tekst w zbiorze. Datę dostaje tylko wpis dziennika;
- * to, co autor zapisał na kartce, zostaje w opisie pierwszej wersji.
+ * Robi z zapisku nowy tekst w zbiorze. Datę i godzinę z kartki dostaje tylko
+ * wpis dziennika; to, co autor zapisał na kartce, zostaje też w opisie pierwszej wersji.
  */
 function fileAsNew(capture: Capture, shelves: ShelfView[], draft: { text: string; title: string; shelf: string; date: string }): string | null {
+  const writtenTime = capture.suggestion?.time ?? null;
   const s = sync();
   const kind = shelves.find((x) => x.name === draft.shelf)?.kind;
   if (kind === undefined && !createShelf(draft.shelf, "collection")) return null;
@@ -86,6 +87,7 @@ function fileAsNew(capture: Capture, shelves: ShelfView[], draft: { text: string
       date: kind === "journal" ? draft.date || null : null,
       text: draft.text.trim(),
       origin: "capture",
+      ...(kind === "journal" && writtenTime ? { time: writtenTime } : {}),
       note: `Z zapisku (${KIND[capture.kind].label.toLowerCase()})${written ? `, na kartce: ${written}` : ""}`,
     }) ?? s.dispatch("capture.filed", { captureId: capture.id, workId });
   if (reason) {
