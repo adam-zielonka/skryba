@@ -80,6 +80,19 @@ test("zdarzeń serwera nie da się wysłać z przeglądarki", () => {
   assert.equal(validate(lib, transcribed, false), null);
 });
 
+test("seria zdjęć: prośba o podział zostaje przy zapisku, a wydzielony zapisek pamięta, skąd pochodzi", () => {
+  const blob = { sha: "a".repeat(64), mime: "image/jpeg", size: 1, name: "k.jpg" };
+  let lib = apply(emptyLibrary(), { ...ev("capture.added", { captureId: "c1", kind: "photo", text: "", blobs: [blob], split: true }), device: "iPhone" });
+  assert.equal(lib.captures.c1?.split, true);
+  const part = { ...ev("capture.added", { captureId: "c2", kind: "photo", text: "", blobs: [blob], from: "c1" }), device: "serwer" };
+  assert.match(validate(lib, part, true) ?? "", /po stronie serwera/);
+  assert.equal(validate(lib, part, false), null);
+  const orphan = ev("capture.added", { captureId: "c3", kind: "photo", text: "", blobs: [blob], from: "nie-ma" });
+  assert.match(validate(lib, orphan, false) ?? "", /istniejącej serii/);
+  lib = apply(lib, part);
+  assert.deepEqual([lib.captures.c2?.from, lib.captures.c2?.device, lib.captures.c2?.split], ["c1", "iPhone", undefined]);
+});
+
 test("zapisek ze zdjęcia przechodzi przez przepisanie do odłożenia na półkę", () => {
   let lib = apply(
     emptyLibrary(),

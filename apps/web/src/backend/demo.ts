@@ -159,6 +159,8 @@ const PRZEPISANE = `Schody w latarni skrzypią tylko wtedy, gdy ktoś schodzi. W
 
 Sprawdzić, czy to prawda [?] — zapytać w Rozewiu.`;
 
+const PRZEPISANE_DALEJ = `Rano policzyłem stopnie jeszcze raz. Latarnik mówi, że jest ich sto siedemdziesiąt trzy, ale schodząc zawsze gubi jeden.`;
+
 const TYPOS: Suggestion[] = [
   { original: "Mówił że mgła to morze które zapomniało gdzie", replacement: "Mówił, że mgła to morze, które zapomniało, gdzie", category: "interpunkcja", explanation: "Przed „że”, „które” i „gdzie” wprowadzającymi zdanie podrzędne stawiamy przecinek." },
   { original: "i wogóle nie wyglądała", replacement: "i w ogóle nie wyglądała", category: "ortografia", explanation: "„W ogóle” piszemy zawsze rozdzielnie." },
@@ -385,15 +387,15 @@ export function createDemoBackend(): Backend {
   const emit = <T extends AnyDraftEvent["type"]>(type: T, payload: Extract<AnyDraftEvent, { type: T }>["payload"]) =>
     append({ id: newId(), at: new Date().toISOString(), device: "serwer", type, payload } as AnyDraftEvent);
   /** Udaje serwer: przepisany zapisek i propozycja, dokąd go odłożyć (ze zdjęcia także data i godzina z kartki). */
-  const transcribed = (captureId: string, photo: boolean) => {
-    emit("capture.transcribed", { captureId, text: PRZEPISANE, engine: "przykład" });
-    const written = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+  const transcribed = (captureId: string, photo: boolean, text = PRZEPISANE, daysAgo = 2) => {
+    emit("capture.transcribed", { captureId, text, engine: "przykład" });
+    const written = new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000);
     emit("capture.suggested", {
       captureId,
       shelf: "Pomysły",
-      title: "Schody w latarni",
+      title: text === PRZEPISANE ? "Schody w latarni" : "Latarnik liczy stopnie",
       date: photo ? `${written.getFullYear()}-${String(written.getMonth() + 1).padStart(2, "0")}-${String(written.getDate()).padStart(2, "0")}` : null,
-      time: photo ? "21:40" : null,
+      time: photo ? (text === PRZEPISANE ? "21:40" : "06:30") : null,
       reason: "Luźna obserwacja do sprawdzenia, jak inne zapiski, które odkładasz do Pomysłów.",
     });
   };
@@ -426,9 +428,17 @@ export function createDemoBackend(): Backend {
         append(event);
         accepted.push(event.id);
         if (event.type === "capture.added" && event.payload.kind !== "text") {
-          const captureId = event.payload.captureId;
+          const { captureId, blobs, split } = event.payload;
           emit("capture.processing", { captureId });
-          setTimeout(() => transcribed(captureId, event.payload.kind === "photo"), 2500);
+          setTimeout(() => {
+            transcribed(captureId, event.payload.kind === "photo");
+            // Seria z prośbą o podział: druga połowa kartek udaje wpis z następnego dnia.
+            if (split && blobs.length > 1) {
+              const second = newId();
+              emit("capture.added", { captureId: second, kind: "photo", text: "", blobs: blobs.slice(Math.ceil(blobs.length / 2)), from: captureId });
+              transcribed(second, true, PRZEPISANE_DALEJ, 1);
+            }
+          }, 2500);
         }
       }
       return { accepted, rejected, seq: log.length };

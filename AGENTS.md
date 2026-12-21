@@ -33,11 +33,15 @@ Interfejs i komunikaty są po polsku.
   datę i godzinę zapisane na kartce oraz zbiór i tytuł. Podpowiedź uczy się autora
   z kontekstu, nie z treningu: `filingContext` w `apps/server/src/captures.ts` podaje
   Claude zbiory i ostatnie decyzje autora razem z poprawkami jego propozycji.
+- Seria zdjęć (`components/PhotoCapture.tsx`): kartki ułożone w grupy, każda grupa to jedno
+  `capture.added`. Z `split: true` serwer prosi Claude o podział na wpisy z własną datą
+  (`transcribePhotos` w `apps/server/src/ai.ts`, paczki po kilka zdjęć) i dla każdego wpisu
+  poza pierwszym sam dopisuje zapisek z `from` wskazującym serię. Klient nie może wysłać `from`.
 - Statystyki powstają ze śladu pisania (`Library.activity`): `apply` dopisuje do niego
   zmianę liczby słów przy każdym zapisie, w podziale na godzinę (czas uniwersalny), tekst,
   urządzenie i źródło. Liczy je `packages/core/src/stats.ts`; dni i godziny przelicza na
-  czas lokalny dopiero tam. Import liczy się tam pod własną datą tekstu (`Work.date`),
-  a dopiero bez niej w dniu wgrania. Nowe pole wyliczane z historii wymaga świeżej migawki
+  czas lokalny dopiero tam. Import liczy się tam pod własną datą i godziną tekstu
+  (`Work.date`, `Work.time`); bez daty zostaje dzień ze źródła, bez godziny — żadna. Nowe pole wyliczane z historii wymaga świeżej migawki
   u klientów ze starszą kopią — patrz `stale` w `apps/web/src/sync.ts`.
 - Urządzenia dostają zdarzenia w kolejności numerów: `Engine.deliver` kolejkuje to, co słuchacz
   dopisze w trakcie rozsyłania (np. „przepisuję” zaraz po nowym zapisku). Kopia w przeglądarce
@@ -73,8 +77,19 @@ Procedury z pułapkami, które już raz kosztowały czas, są w `.agents/skills/
 - `skryba-import` — wgrywanie tekstów z Gita, Dziennika Apple i OneNote: przegląd
   źródła, próba na kopii bazy, import przy zatrzymanym serwerze.
 - `skryba-deploy` — wdrożenie na własnym serwerze, próba na kopii danych, cofanie.
+- `skryba-release` — numer wersji: kiedy rośnie druga, a kiedy trzecia liczba, wpis
+  w `CHANGELOG.md`, znacznik po scaleniu.
 - `skryba-new-event` — nowy typ zdarzenia, nowe pole albo wartość liczona z historii.
 - `skryba-visual-check` — zrzuty wersji pokazowej na komputerze i telefonie po zmianie interfejsu.
+
+## Wersja
+
+Repozytorium ma jeden numer `0.DRUGA.TRZECIA` (główny `package.json`, powtórzony
+w pakietach). Każda zmiana zachowania aplikacji dostaje numer i wpis w `CHANGELOG.md`
+przed scaleniem: nowa funkcja albo nowe zdarzenie lub pole — druga liczba, poprawka —
+trzecia; dokumentacja, testy i skille numeru nie zmieniają. Numer ustawia
+`node scripts/version.mjs <x.y.z>`, a `pnpm check` pilnuje zgodności pakietów
+z historią zmian. Po scaleniu `main` dostaje znacznik `vX.Y.Z`.
 
 ## Sprawdzenie przed oddaniem
 

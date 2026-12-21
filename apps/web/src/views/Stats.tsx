@@ -336,7 +336,7 @@ function Writing({
       </Panel>
 
       <div className="grid gap-4 md:grid-cols-2">
-        <Panel title="Pora dnia" hint="Słowa pisane i dyktowane według godziny. Import nie ma prawdziwej godziny, więc tu się nie liczy.">
+        <Panel title="Pora dnia" hint="Słowa pisane i dyktowane według godziny. Tekst z importu liczy się tu, gdy ma zapisaną godzinę pisania.">
           <ColumnChart
             height={140}
             columns={stats.hours.map((value, hour) => ({

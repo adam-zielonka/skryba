@@ -155,6 +155,10 @@ test("import liczy się pod własną datą tekstu, a bez daty w dniu wgrania", (
   assert.equal(day("2020-09-01"), 0);
   assert.equal(day("2026-03-05"), 20);
   assert.equal(all.total, 240);
+  // godzina: tylko własna godzina wpisu, nigdy chwila wgrania
+  assert.equal(all.hours.reduce((sum, value) => sum + value, 0), 20);
+  const timed = writingStats(apply(lib, ev("work.updated", { workId: "sen2", time: "06:15" }, "2026-03-06T09:00:00.000Z")), { from: "2015-01-01", to: "2026-03-05" });
+  assert.equal(timed.hours[6], 60);
 
   // zmiana daty wpisu przenosi jego słowa
   const moved = apply(lib, ev("work.updated", { workId: "sen1", date: "2015-03-03" }, "2026-03-06T09:00:00.000Z"));

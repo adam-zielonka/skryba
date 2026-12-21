@@ -5,7 +5,8 @@ description: Deploy a Skryba release on the machine that hosts it with scripts/d
 
 # Deploying Skryba on its host
 
-Deployment replaces the running server, so it needs the owner's go-ahead for
+Deploy what is on `main` with its version number set and tagged
+(`skryba-release`). Deployment replaces the running server, so it needs the owner's go-ahead for
 this release; approval of an earlier one does not carry over. The procedure is
 the same for every release:
 
@@ -14,7 +15,7 @@ pnpm check && pnpm build && bash scripts/deploy-local.sh
 ```
 
 The script copies the built server and web app into a new directory under
-`/opt/skryba/releases/<time>-<commit>`, switches the `current` link, installs
+`/opt/skryba/releases/<time>-v<version>-<commit>`, switches the `current` link, installs
 `deploy/skryba.service`, restarts the service and waits for `/healthz`. Data
 (`SKRYBA_DATA_DIR`, by default `/var/lib/skryba`) and the environment file
 (`/etc/skryba/skryba.env`) are not touched. Never print the environment file.

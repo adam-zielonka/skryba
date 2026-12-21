@@ -9,6 +9,7 @@ import { locate } from "../src/components/AiPanels.tsx";
 import { groupSessions } from "../src/lib/history.ts";
 import { DEFAULT_PREFS, setPrefs } from "../src/lib/prefs.ts";
 import { type Sync, initSync } from "../src/sync.ts";
+import { groupPages, movePage, removePage } from "../src/components/PhotoCapture.tsx";
 import { bookSource, fileName, zip } from "../src/views/Compile.tsx";
 import { buckets } from "../src/views/Stats.tsx";
 
@@ -338,6 +339,34 @@ test("zdjęcie kartki: propozycja zbioru i tytułu, data z kartki, odłożenie j
   expect(revisions[0]?.note).toMatch(/^Z zapisku \(zdjęcie\), na kartce: .*21:40$/);
 });
 
+test("seria zdjęć: kartki dzielą się na zapiski, a wpis z innego dnia trafia do Zebranych osobno", async () => {
+  // układanie kartek w oknie dodawania
+  const pages = ["a", "b", "c", "d"].map((name, i) => ({ name, startsNew: i === 2 }));
+  const names = (list: { name: string }[][]) => list.map((group) => group.map((page) => page.name).join(""));
+  expect(names(groupPages(pages))).toEqual(["ab", "cd"]);
+  // przesunięcie kartki nie rusza granicy zapisków, a usunięcie pierwszej kartki zapisku oddaje granicę następnej
+  expect(names(groupPages(movePage(pages, 1, 1)))).toEqual(["ac", "bd"]);
+  expect(names(groupPages(removePage(pages, 2)))).toEqual(["ab", "d"]);
+  expect(names(groupPages(removePage(pages, 0)))).toEqual(["b", "cd"]);
+  expect(movePage(pages, 0, -1)).toBe(pages);
+
+  await visit("#/zebrane");
+  const blob = (name: string) => ({ sha: name.repeat(64).slice(0, 64), mime: "image/jpeg", size: 1, name: `${name}.jpg` });
+  await act(async () => {
+    sync.dispatch("capture.added", { captureId: "seria", kind: "photo", text: "", blobs: [blob("a"), blob("b"), blob("c")], split: true });
+  });
+  const parts = () => Object.values(library().captures).filter((capture) => capture.id === "seria" || capture.from === "seria");
+  await until(() => parts().length === 2 && parts().every((capture) => capture.suggestion), "dwa zapiski z jednej serii", 8000);
+  const second = parts().find((capture) => capture.from === "seria");
+  expect(second?.status).toBe("ready");
+  expect(second?.blobs.map((b) => b.name)).toEqual(["c.jpg"]);
+  expect(second?.text).toContain("Latarnik");
+  expect(second?.suggestion?.time).toBe("06:30");
+  expect(page()).toContain("z tej samej serii zdjęć");
+  // przeglądarka nie może sama podać się za zapisek wydzielony z serii
+  expect(sync.dispatch("capture.added", { captureId: "lewy", kind: "photo", text: "", blobs: [], from: "seria" })).toMatch(/po stronie serwera/);
+});
+
 test("ustawienia: sekcje w oknie nad widokiem, wyszukiwarka i informacje o projekcie", async () => {
   await visit("#/z/Sennik");
   await visit("#/ustawienia");
@@ -359,7 +388,7 @@ test("ustawienia: sekcje w oknie nad widokiem, wyszukiwarka i informacje o proje
   expect(about()?.textContent).toContain("MIT");
   const links = [...(about()?.querySelectorAll("a") ?? [])].map((a) => a.getAttribute("href"));
   // wersja pokazowa nie odsyła sama do siebie
-  expect(links).toEqual(["https://example.org/skryba", "https://example.org/skryba/issues"]);
+  expect(links).toEqual(["https://example.org/skryba", "https://example.org/skryba/blob/main/CHANGELOG.md", "https://example.org/skryba/issues"]);
 
   await click(button("Zamknij"));
   expect(location.hash).toBe("#/z/Sennik");

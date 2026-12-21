@@ -186,6 +186,7 @@ function CaptureCard({ capture }: { capture: Capture }) {
         <span>
           {formatRelative(capture.at)} · {capture.device}
         </span>
+        {capture.from && <span>· z tej samej serii zdjęć</span>}
         {capture.engine && <span className="text-ink-3">· przepisał {capture.engine}</span>}
       </header>
 

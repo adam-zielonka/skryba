@@ -32,6 +32,23 @@ export async function shrinkImage(file: Blob, maxSide = 2200): Promise<Blob> {
   });
 }
 
+/** Obraca zdjęcie o ćwierć obrotu w prawo: kartka sfotografowana bokiem wraca do pionu. */
+export async function rotateImage(file: Blob): Promise<Blob> {
+  const bitmap = await createImageBitmap(file);
+  const canvas = document.createElement("canvas");
+  canvas.width = bitmap.height;
+  canvas.height = bitmap.width;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Przeglądarka nie pozwoliła przetworzyć zdjęcia.");
+  context.translate(canvas.width, 0);
+  context.rotate(Math.PI / 2);
+  context.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Nie udało się zapisać zdjęcia."))), "image/jpeg", 0.9);
+  });
+}
+
 const AUDIO_TYPES = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm", "audio/ogg;codecs=opus"];
 
 export function canRecord(): boolean {

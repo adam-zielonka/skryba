@@ -5,6 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import type { AnyDraftEvent, StoredEvent } from "@skryba/core";
 import type { Ai } from "../src/ai.ts";
+import { photoBatches } from "../src/ai.ts";
 import { CaptureProcessor, filingContext } from "../src/captures.ts";
 import { Engine } from "../src/engine.ts";
 import { Store } from "../src/store.ts";
@@ -164,7 +165,7 @@ test("zdjęcie kartki: po przepisaniu serwer dokłada datę i godzinę z kartki 
   const ai = {
     available: true,
     model: "próbny",
-    transcribePhotos: async () => ({ text: "Znów latarnia, tym razem zgaszona.", date: "2026-03-12", time: "06:15" }),
+    transcribePhotos: async () => ({ entries: [{ text: "Znów latarnia, tym razem zgaszona.", date: "2026-03-12", time: "06:15", pages: [1] }] }),
     suggestFiling: async (text: string, shelves: unknown[], examples: unknown[], written: { date: string | null }) => {
       asked.push({ text, shelves: shelves.length, examples: examples.length, date: written.date });
       if (fail) throw new Error("brak sieci");
@@ -200,7 +201,7 @@ test("podłączone urządzenie dostaje zdarzenia zapisku ze zdjęciem po kolei, 
   const ai = {
     available: false,
     model: "próbny",
-    transcribePhotos: async () => ({ text: "Przepisana kartka.", date: null, time: null }),
+    transcribePhotos: async () => ({ entries: [{ text: "Przepisana kartka.", date: null, time: null, pages: [1] }] }),
   } as unknown as Ai;
   // Kolejność jak na serwerze: najpierw przepisywanie zapisków, potem urządzenia.
   new CaptureProcessor(engine, store, ai, null);
@@ -214,6 +215,56 @@ test("podłączone urządzenie dostaje zdarzenia zapisku ze zdjęciem po kolei, 
   for (let i = 0; i < 200 && engine.state.captures.c1?.status !== "ready"; i++) await new Promise((resolve) => setTimeout(resolve, 5));
   assert.deepEqual(seen, ["1 capture.added", "2 capture.processing", "3 capture.transcribed"]);
   store.close();
+});
+
+test("seria zdjęć: każdy wpis z własną datą staje się osobnym zapiskiem ze swoimi kartkami", async () => {
+  const store = new Store(tempDir());
+  const engine = new Engine(store);
+  const pages = ["pierwsza", "druga", "trzecia"].map((name) => store.putBlob(Buffer.from(name), "image/jpeg", `${name}.jpg`));
+  const asked: boolean[] = [];
+  const ai = {
+    available: true,
+    model: "próbny",
+    transcribePhotos: async (_images: unknown[], _today: string, split: boolean) => {
+      asked.push(split);
+      return {
+        entries: [
+          { text: "Wpis z poniedziałku.", date: "2026-07-20", time: "20:38", pages: [1, 2] },
+          { text: "Wpis z wtorku.", date: "2026-07-21", time: "06:33", pages: [2, 3] },
+        ],
+      };
+    },
+    suggestFiling: async () => ({ shelf: null, title: "", reason: "" }),
+  } as unknown as Ai;
+  new CaptureProcessor(engine, store, ai, null);
+  const seen: string[] = [];
+  engine.subscribe((event) => seen.push(`${event.seq} ${event.type}`));
+
+  engine.dispatch([{ ...ev("capture.added", { captureId: "c1", kind: "photo", text: "", blobs: pages, split: true }), device: "iPhone" }], true);
+  for (let i = 0; i < 200 && Object.values(engine.state.captures).filter((c) => c.suggestion).length < 2; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+  await new Promise((resolve) => setTimeout(resolve, 30));
+
+  const [first, second] = Object.values(engine.state.captures).sort((a, b) => (a.from ? 1 : 0) - (b.from ? 1 : 0));
+  assert.deepEqual([first?.status, first?.text, first?.suggestion?.date, first?.suggestion?.time], ["ready", "Wpis z poniedziałku.", "2026-07-20", "20:38"]);
+  assert.deepEqual([second?.status, second?.text, second?.suggestion?.date, second?.suggestion?.time], ["ready", "Wpis z wtorku.", "2026-07-21", "06:33"]);
+  assert.equal(second?.from, "c1");
+  assert.equal(second?.device, "iPhone");
+  assert.deepEqual(second?.blobs.map((blob) => blob.name), ["druga.jpg", "trzecia.jpg"]);
+  // Wydzielony zapisek nie jest czytany drugi raz, a urządzenia dostają wszystko po kolei.
+  assert.deepEqual(asked, [true]);
+  assert.deepEqual(seen, ["1 capture.added", "2 capture.processing", "3 capture.transcribed", "4 capture.added", "5 capture.transcribed", "6 capture.suggested", "7 capture.suggested"]);
+  // Przeglądarka nie może sama podać się za wydzielony zapisek.
+  assert.equal(engine.dispatch([ev("capture.added", { captureId: "c9", kind: "photo", text: "", blobs: pages, from: "c1" })], true).rejected.length, 1);
+  store.close();
+});
+
+test("długa seria zdjęć idzie do Claude w częściach mieszczących się w limicie zapytania", () => {
+  const image = (bytes: number) => ({ data: { length: bytes } });
+  const small = photoBatches(Array.from({ length: 19 }, () => image(1_500_000)));
+  assert.deepEqual(small.map((batch) => [batch.first, batch.images.length]), [[0, 8], [8, 8], [16, 3]]);
+  const heavy = photoBatches(Array.from({ length: 5 }, () => image(7_000_000)));
+  assert.deepEqual(heavy.map((batch) => [batch.first, batch.images.length]), [[0, 2], [2, 2], [4, 1]]);
+  assert.deepEqual(photoBatches([]), []);
 });
 
 test("po wymianie bazy urządzenie ze starą kopią zaczyna od migawki, a nowe i aktualne — nie", () => {

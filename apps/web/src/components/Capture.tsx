@@ -1,10 +1,10 @@
-import { Camera, FileAudio, Images, Mic, Square, Type } from "lucide-react";
+import { Camera, FileAudio, Mic, Square, Type } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { type BlobRef, type CaptureKind, newId } from "@skryba/core";
-import { type Recording, canRecord, extensionFor, sha256Hex, shrinkImage, startRecording } from "../lib/media.ts";
-import { plural } from "../lib/history.ts";
+import { type Recording, canRecord, extensionFor, sha256Hex, startRecording } from "../lib/media.ts";
 import { go } from "../lib/router.ts";
 import { sync, useSync } from "../sync.ts";
+import { PhotoCapture } from "./PhotoCapture.tsx";
 import { ErrorNote, Hint, Modal, Spinner, errorMessage } from "./ui.tsx";
 
 type Tab = "text" | "photo" | "audio";
@@ -79,77 +79,6 @@ function TextCapture({ onDone }: { onDone(): void }) {
         Zapisz w Zebranych
       </button>
     </form>
-  );
-}
-
-function PhotoCapture({ onDone }: { onDone(): void }) {
-  const { info } = useSync();
-  const [pages, setPages] = useState<Attachment[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const add = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const added: Attachment[] = [];
-      for (const file of files) {
-        const jpeg = await shrinkImage(file);
-        added.push(await attach(jpeg, `${file.name.replace(/\.[^.]+$/, "") || "kartka"}.jpg`));
-      }
-      setPages((list) => [...list, ...added]);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="space-y-3">
-      <Hint>
-        Sfotografuj kartki po kolei. Claude przepisze pismo na tekst, a zdjęcia zostaną przy zapisku, żebyś mógł porównać.
-      </Hint>
-      {info && !info.ai.available && (
-        <Hint>Na serwerze nie ma teraz klucza API, więc zdjęcia zostaną zachowane, a przepisanie poczeka.</Hint>
-      )}
-      <div className="grid grid-cols-2 gap-2">
-        <label className="btn cursor-pointer">
-          <Camera className="size-4" aria-hidden /> Zrób zdjęcie
-          <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={(e) => { void add(e.target.files); e.target.value = ""; }} />
-        </label>
-        <label className="btn cursor-pointer">
-          <Images className="size-4" aria-hidden /> Wybierz z galerii
-          <input type="file" accept="image/*" multiple className="sr-only" onChange={(e) => { void add(e.target.files); e.target.value = ""; }} />
-        </label>
-      </div>
-      {busy && <Spinner label="Przygotowuję zdjęcie…" />}
-      {error && <ErrorNote>{error}</ErrorNote>}
-      {pages.length > 0 && (
-        <ol className="grid grid-cols-3 gap-2">
-          {pages.map((page, index) => (
-            <li key={page.ref.sha} className="relative">
-              <img src={page.url} alt={`Kartka ${index + 1}`} className="aspect-[3/4] w-full rounded-lg border border-line object-cover" />
-              <span className="absolute top-1 left-1 rounded bg-ink/80 px-1.5 text-xs font-semibold text-paper">{index + 1}</span>
-              <button type="button" className="absolute top-1 right-1 rounded bg-ink/80 px-1.5 text-xs font-semibold text-paper" onClick={() => setPages((list) => list.filter((p) => p !== page))}>
-                usuń
-              </button>
-            </li>
-          ))}
-        </ol>
-      )}
-      <button
-        type="button"
-        className="btn-primary w-full"
-        disabled={pages.length === 0 || busy}
-        onClick={() => {
-          if (addCapture("photo", "", pages.map((p) => p.ref))) onDone();
-        }}
-      >
-        Wyślij do przepisania{pages.length > 1 ? ` (${plural(pages.length, "kartka", "kartki", "kartek")})` : ""}
-      </button>
-    </div>
   );
 }
 

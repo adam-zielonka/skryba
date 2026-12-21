@@ -1,6 +1,6 @@
 {
   "name": "skryba",
-  "version": "0.1.0",
+  "version": "0.7.0",
   "description": "Warsztat pisarski z historią wersji: książki, dzienniki i luźne teksty na komputerze i telefonie.",
   "license": "MIT",
   "homepage": "https://adam-zielonka.github.io/skryba/",
@@ -16,7 +16,7 @@
     "build:demo": "pnpm --filter @skryba/web build:demo",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
-    "check": "pnpm typecheck && pnpm test",
+    "check": "node scripts/version.mjs && pnpm typecheck && pnpm test",
     "start": "node apps/server/dist/server.mjs",
     "import": "node apps/server/scripts/import.ts",
     "export": "node apps/server/scripts/export.ts",

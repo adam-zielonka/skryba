@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import { promisify } from "node:util";
-import { type Library, excerpt, shelfViews } from "@skryba/core";
+import { type Library, excerpt, newId, shelfViews } from "@skryba/core";
 import type { Ai, FilingExample, ShelfBrief } from "./ai.ts";
 import { AiError } from "./ai.ts";
 import type { Engine } from "./engine.ts";
@@ -59,7 +59,8 @@ export class CaptureProcessor {
     this.ai = ai;
     this.whisperCommand = whisperCommand;
     engine.subscribe((event) => {
-      if (event.type === "capture.added" && event.payload.kind !== "text") this.enqueue(event.payload.captureId);
+      // Zapisek wydzielony z serii przychodzi już przepisany: nie czyta się go drugi raz.
+      if (event.type === "capture.added" && event.payload.kind !== "text" && !event.payload.from) this.enqueue(event.payload.captureId);
     });
     // Po restarcie dokończ to, co zostało przerwane w połowie.
     for (const capture of Object.values(engine.state.captures)) {
@@ -103,9 +104,21 @@ export class CaptureProcessor {
       });
       if (capture.kind === "photo") {
         const images = files.map((f) => ({ mime: f.ref.mime, data: fs.readFileSync(f.path) }));
-        const reading = await this.ai.transcribePhotos(images, localToday());
-        this.engine.emit("capture.transcribed", { captureId, text: reading.text, engine: `Claude (${this.ai.model})` });
-        await this.suggest(captureId, reading.text, reading.date, reading.time);
+        const reading = await this.ai.transcribePhotos(images, localToday(), capture.split === true);
+        const engineName = `Claude (${this.ai.model})`;
+        const [first, ...rest] = reading.entries;
+        if (!first) throw new AiError("Claude nie zwrócił żadnego tekstu.");
+        this.engine.emit("capture.transcribed", { captureId, text: first.text, engine: engineName });
+        // Kolejne wpisy z tej samej serii stają się osobnymi zapiskami, każdy ze swoimi kartkami.
+        const parts = [{ id: captureId, entry: first }];
+        for (const entry of rest) {
+          const id = newId();
+          const blobs = entry.pages.map((page) => capture.blobs[page - 1]).filter((blob) => blob !== undefined);
+          this.engine.emit("capture.added", { captureId: id, kind: "photo", text: "", blobs: blobs.length > 0 ? blobs : capture.blobs, from: captureId });
+          this.engine.emit("capture.transcribed", { captureId: id, text: entry.text, engine: engineName });
+          parts.push({ id, entry });
+        }
+        for (const part of parts) await this.suggest(part.id, part.entry.text, part.entry.date, part.entry.time);
         return;
       }
       if (!this.whisperCommand) {

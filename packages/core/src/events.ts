@@ -109,6 +109,10 @@ export interface EventPayloads {
     kind: CaptureKind;
     text: string;
     blobs: BlobRef[];
+    /** Seria zdjęć: wpisy z własną datą mają trafić do osobnych zapisków. */
+    split?: boolean;
+    /** Serwer: zapisek wydzielony z serii zdjęć innego zapisku; przychodzi już przepisany. */
+    from?: string;
   };
   "capture.text-set": { captureId: string; text: string };
   /** Serwer: rozpoczęto przepisywanie zdjęcia lub nagrania. */

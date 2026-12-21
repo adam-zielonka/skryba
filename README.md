@@ -17,7 +17,9 @@ papierze, głosem i na klawiaturze, w jedno miejsce — i pamięta każdą wersj
   i przywrócić. Gdy dwa urządzenia zapiszą co innego, zostają obie wersje.
 - **Z papieru i z głosu.** Zdjęcie rękopisu odczytuje Claude; nagranie
   przepisuje wskazany przez Ciebie program (np. Whisper na własnym serwerze).
-  Wszystko trafia najpierw do „Zebranych”, skąd dołączasz to do tekstu. Z kartki
+  Wszystko trafia najpierw do „Zebranych”, skąd dołączasz to do tekstu. Zdjęcia
+  można wrzucić całą serią: kartki układasz w zapiski, a wpisy z różnych dni
+  Claude rozdziela sam. Z kartki
   Claude odczytuje też dzień i godzinę, które na niej zapisałeś, i podpowiada, do
   którego zbioru zapisek pasuje — ucząc się z tego, dokąd odkładałeś poprzednie.
 - **Pomoc w pisaniu.** Korekta ortografii i interpunkcji z poprawkami do
@@ -155,6 +157,12 @@ pnpm check    # typy i testy
 Wdrożenie na tym samym komputerze (użytkownik systemowy, usługa systemd, kolejne
 wydania w `/opt/skryba/releases`): przygotuj `/etc/skryba/skryba.env`, potem
 `pnpm check && pnpm build && sudo scripts/deploy-local.sh`.
+
+## Wersje
+
+Co zmieniło się w kolejnych wersjach i jak nadawane są numery, opisuje
+[CHANGELOG.md](CHANGELOG.md). Numer działającej wersji widać w aplikacji:
+Ustawienia → O projekcie.
 
 ## Licencja
 

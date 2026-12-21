@@ -12,7 +12,7 @@ install -d -m 755 /opt/skryba /opt/skryba/runtime /opt/skryba/releases
 install -d -m 700 -o skryba -g skryba /var/lib/skryba
 install -m 755 "$(node -p process.execPath)" /opt/skryba/runtime/node
 
-release="/opt/skryba/releases/$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short HEAD)"
+release="/opt/skryba/releases/$(date -u +%Y%m%dT%H%M%SZ)-v$(node -p "require('./package.json').version")-$(git rev-parse --short HEAD)"
 mkdir -p "$release/apps/server" "$release/apps/web"
 cp -a apps/server/dist "$release/apps/server/dist"
 cp -a apps/web/dist "$release/apps/web/dist"

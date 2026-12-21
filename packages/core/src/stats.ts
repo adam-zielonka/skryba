@@ -1,7 +1,7 @@
 import type { ShelfKind } from "./events.ts";
 import { resolveKind } from "./shelves.ts";
 import type { ActivityEntry, AiEntry, Library, Work } from "./state.ts";
-import { isIsoDate } from "./text.ts";
+import { isClockTime, isIsoDate } from "./text.ts";
 
 /**
  * Statystyki pisania liczone ze śladu w bibliotece (`Library.activity`).
@@ -101,7 +101,8 @@ export function weekdayOf(day: string): number {
 
 interface LocalEntry extends ActivityEntry {
   day: string;
-  localHour: number;
+  /** Godzina pisania; `null`, gdy tekst z importu nie ma własnej. */
+  localHour: number | null;
 }
 
 const localCache = new WeakMap<object, { works: Library["works"]; list: LocalEntry[] }>();
@@ -113,7 +114,8 @@ function ownDay(work: Work | undefined): string | null {
 
 /**
  * Ślad pisania z dniem i godziną w czasie lokalnym. Import liczy się pod własną datą
- * tekstu, jeśli tekst ją ma: wgranie starego dziennika nie jest dniem jego pisania.
+ * i godziną tekstu: wgranie starego dziennika nie jest chwilą jego pisania. Bez własnej daty
+ * zostaje dzień ze źródła (np. zatwierdzenia w repozytorium), bez własnej godziny — żadna.
  */
 function localEntries(lib: Library): LocalEntry[] {
   const cached = localCache.get(lib.activity);
@@ -123,8 +125,12 @@ function localEntries(lib: Library): LocalEntry[] {
     for (const entry of Object.values(bucket)) {
       const date = new Date(`${entry.hour}:00:00.000Z`);
       if (Number.isNaN(date.getTime())) continue;
-      const own = entry.origin === "import" ? ownDay(lib.works[entry.workId]) : null;
-      list.push({ ...entry, day: own ?? dayKey(date), localHour: date.getHours() });
+      if (entry.origin !== "import") {
+        list.push({ ...entry, day: dayKey(date), localHour: date.getHours() });
+        continue;
+      }
+      const work = lib.works[entry.workId];
+      list.push({ ...entry, day: ownDay(work) ?? dayKey(date), localHour: isClockTime(work?.time) ? Number(work.time.slice(0, 2)) : null });
     }
   }
   localCache.set(lib.activity, { works: lib.works, list });
@@ -228,7 +234,7 @@ export function writingStats(lib: Library, filter: StatsFilter): WritingStats {
     const share = entry.added * cell.factor;
     bySource[source] += share;
     devices.set(entry.device, (devices.get(entry.device) ?? 0) + share);
-    if (source !== "import") hours[entry.localHour] = (hours[entry.localHour] ?? 0) + share;
+    if (entry.localHour !== null) hours[entry.localHour] = (hours[entry.localHour] ?? 0) + share;
   }
 
   const round = (value: number) => Math.round(value);

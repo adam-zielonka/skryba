@@ -49,6 +49,10 @@ export interface Capture {
   engine?: string;
   workId?: string;
   suggestion?: CaptureSuggestion;
+  /** Autor prosił o rozdzielenie wpisów z różnych dni na osobne zapiski. */
+  split?: boolean;
+  /** Zapisek, z którego serii zdjęć ten został wydzielony. */
+  from?: string;
   at: string;
   device: string;
 }
@@ -252,6 +256,8 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       if (lib.captures[p.captureId]) return "Zapisek o tym identyfikatorze już istnieje.";
       if (!["text", "photo", "audio"].includes(p.kind)) return "Nieznany rodzaj zapisku.";
       if (!Array.isArray(p.blobs) || p.blobs.some((b) => !/^[0-9a-f]{64}$/.test(b.sha))) return "Złe załączniki.";
+      if (p.split !== undefined && typeof p.split !== "boolean") return "Zły znacznik podziału serii.";
+      if (p.from !== undefined && (fromClient || !lib.captures[p.from])) return "Zapisek można wydzielić tylko z istniejącej serii, po stronie serwera.";
       return null;
     }
     case "capture.filed":
@@ -397,8 +403,11 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         text: p.text,
         blobs: p.blobs,
         status: p.kind === "text" ? "ready" : "new",
+        ...(p.split ? { split: true } : {}),
+        ...(p.from ? { from: p.from } : {}),
         at: event.at,
-        device: event.device,
+        // Wydzielony zapisek pochodzi z tego samego urządzenia co seria, nie „z serwera”.
+        device: (p.from && lib.captures[p.from]?.device) || event.device,
       };
       return { ...lib, captures: { ...lib.captures, [capture.id]: capture } };
     }

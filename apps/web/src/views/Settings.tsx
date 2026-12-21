@@ -5,6 +5,7 @@ import {
   Check,
   ChevronRight,
   Code,
+  History,
   Info,
   LibraryBig,
   MonitorPlay,
@@ -615,6 +616,11 @@ function About() {
                 </a>
               </Button>
             )}
+            <Button asChild variant="outline" size="sm">
+              <a href={`${repository}/blob/main/CHANGELOG.md`} target="_blank" rel="noreferrer">
+                <History aria-hidden /> Historia zmian
+              </a>
+            </Button>
             <Button asChild variant="outline" size="sm">
               <a href={`${repository}/issues`} target="_blank" rel="noreferrer">
                 <Bug aria-hidden /> Zgłoś błąd lub pomysł

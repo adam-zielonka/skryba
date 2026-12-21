@@ -67,9 +67,15 @@ const Coherence = z.object({
 const Transcript = z.object({ text: z.string() });
 
 const PhotoTranscript = z.object({
-  text: z.string(),
-  writtenDate: z.string().nullable(),
-  writtenTime: z.string().nullable(),
+  entries: z.array(
+    z.object({
+      text: z.string(),
+      writtenDate: z.string().nullable(),
+      writtenTime: z.string().nullable(),
+      pages: z.array(z.number()),
+      continues: z.boolean(),
+    }),
+  ),
 });
 
 const Filing = z.object({
@@ -98,12 +104,41 @@ export interface FilingExample {
   suggested?: string | null;
 }
 
-export interface PhotoReading {
+/** Jeden wpis odczytany z serii zdjęć. */
+export interface PhotoEntry {
   text: string;
   /** Data zapisana przez autora na kartce, RRRR-MM-DD. */
   date: string | null;
   /** Godzina zapisana na kartce, GG:MM. */
   time: string | null;
+  /** Numery zdjęć z serii (od 1), na których jest ten wpis. */
+  pages: number[];
+}
+
+/** Wynik przepisania serii zdjęć: jeden wpis albo kilka, gdy autor prosił o podział. */
+export interface PhotoReading {
+  entries: PhotoEntry[];
+}
+
+/** Najwięcej zdjęć i bajtów w jednej prośbie: całość musi zmieścić się w limicie wielkości zapytania. */
+const BATCH_IMAGES = 8;
+const BATCH_BYTES = 18 * 1024 * 1024;
+
+/** Dzieli serię zdjęć na części wysyłane osobno; `first` to liczba zdjęć przed daną częścią. */
+export function photoBatches<T extends { data: { length: number } }>(images: T[]): { first: number; images: T[] }[] {
+  const batches: { first: number; images: T[] }[] = [];
+  let bytes = 0;
+  for (const [index, image] of images.entries()) {
+    const current = batches.at(-1);
+    if (!current || current.images.length >= BATCH_IMAGES || bytes + image.data.length > BATCH_BYTES) {
+      batches.push({ first: index, images: [image] });
+      bytes = image.data.length;
+    } else {
+      current.images.push(image);
+      bytes += image.data.length;
+    }
+  }
+  return batches;
 }
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -314,49 +349,86 @@ zamiast gotowego akapitu, chyba że wprost poprosi o propozycję zdań.`,
    * Przepisuje zdjęcia rękopisu na tekst i odczytuje datę oraz godzinę, które autor
    * zapisał na kartce. `today` (RRRR-MM-DD) pozwala dopowiedzieć rok, gdy na kartce go nie ma.
    */
-  async transcribePhotos(images: { mime: string; data: Buffer }[], today: string): Promise<PhotoReading> {
-    const content: Anthropic.Beta.BetaContentBlockParam[] = images.map((image) => ({
-      type: "image",
-      source: {
-        type: "base64",
-        media_type: image.mime as "image/jpeg" | "image/png" | "image/webp" | "image/gif",
-        data: image.data.toString("base64"),
-      },
-    }));
-    content.push({
-      type: "text",
-      text: "Przepisz tekst z tych zdjęć w kolejności, w jakiej je podałem.",
-    });
-    const result = await this.call({
-      kind: "zdjęcie",
-      schema: PhotoTranscript,
-      effort: "medium",
-      system: [
-        {
-          type: "text",
-          text: `Przepisujesz na tekst zdjęcia kartek zapisanych przez autora, zwykle odręcznie i po polsku. \
+  async transcribePhotos(images: { mime: string; data: Buffer }[], today: string, split = false): Promise<PhotoReading> {
+    const entries: PhotoEntry[] = [];
+    for (const batch of photoBatches(images)) {
+      const offset = batch.first;
+      const content: Anthropic.Beta.BetaContentBlockParam[] = batch.images.map((image) => ({
+        type: "image",
+        source: {
+          type: "base64",
+          media_type: image.mime as "image/jpeg" | "image/png" | "image/webp" | "image/gif",
+          data: image.data.toString("base64"),
+        },
+      }));
+      const previous = entries.at(-1);
+      content.push({
+        type: "text",
+        text:
+          "Przepisz tekst z tych zdjęć w kolejności, w jakiej je podałem." +
+          (previous
+            ? ` To dalsza część serii. Poprzednia część skończyła się wpisem${previous.date ? ` z datą ${previous.date}` : ""}, ` +
+              `którego ostatnie słowa to: „${previous.text.slice(-160)}”. Jeśli pierwsze zdjęcie zaczyna się od dalszego ciągu ` +
+              "tego wpisu, pierwszy element „entries” oznacz „continues”: true i nie powtarzaj tego, co już przepisane."
+            : ""),
+      });
+      const result = await this.call({
+        kind: "zdjęcie",
+        schema: PhotoTranscript,
+        effort: "medium",
+        system: [
+          {
+            type: "text",
+            text: `Przepisujesz na tekst zdjęcia kartek zapisanych przez autora, zwykle odręcznie i po polsku. \
 Oddaj wiernie to, co napisał: te same słowa, ta sama kolejność, bez streszczania i bez poprawiania stylu. \
 Oczywiste pomyłki pióra i błędy ortograficzne zostaw tak, jak są — autor poprawi je osobno. \
 Łącz wiersze w akapity tak, jak wynika z układu kartki; nagłówki zapisz jako nagłówki Markdown. \
 Skreślenia pomiń, dopiski na marginesie wstaw w miejscu, do którego prowadzi strzałka lub znak. \
 Słowo, którego nie jesteś pewien, oznacz znakiem [?] zaraz po nim, a nieczytelne miejsce jako [nieczytelne]. \
-Jeśli na zdjęciu nie ma tekstu, zwróć pusty tekst.
+Zdjęcie może być obrócone — czytaj je tak, jak biegnie pismo. Jeśli na zdjęciach nie ma tekstu, zwróć jeden wpis z pustym tekstem.
+
+Wynik to lista „entries”. ${
+              split
+                ? `Autor prosi o rozdzielenie wpisów: gdy na kartkach jest kilka osobnych wpisów — każdy zaczyna od własnej daty, \
+często z godziną i dniem tygodnia, zwykle po poziomej kresce albo od nowej strony — zwróć każdy jako osobny element, w kolejności \
+z kartek. Wpis może zaczynać się w połowie strony i ciągnąć przez kilka następnych. Dziel tylko tam, gdzie autor wyraźnie zaczyna \
+nowy wpis; strona tytułowa, motto albo cytat bez własnej daty należą do wpisu, przy którym stoją. W razie wątpliwości nie dziel.`
+                : "Zwróć dokładnie jeden element z całym tekstem."
+            } \
+W „pages” podaj numery zdjęć (pierwsze z podanych ma numer 1), na których jest dany wpis. „continues” ustaw na true tylko wtedy, \
+gdy zostaniesz o to poproszony przy dalszej części serii.
 
 Autor często zapisuje na kartce dzień i godzinę pisania — zwykle u góry strony albo na marginesie. \
 Jeśli je widzisz, podaj datę w „writtenDate” jako RRRR-MM-DD, a godzinę w „writtenTime” jako GG:MM \
 (zegar 24-godzinny); samej linijki z datą i godziną nie powtarzaj wtedy w tekście. Gdy na kartce nie ma roku, \
-przyjmij najbliższą taką datę nie późniejszą niż dzisiejsza (dziś jest ${today}). Gdy kartek jest kilka, \
-weź datę z pierwszej. Daty, o których autor tylko opowiada w treści, to nie data pisania: zostaw je w tekście. \
+przyjmij najbliższą taką datę nie późniejszą niż dzisiejsza (dziś jest ${today}). Gdy godzina jest poprawiona, \
+weź tę nieskreśloną. Daty, o których autor tylko opowiada w treści, to nie data pisania: zostaw je w tekście. \
 Czego na kartce nie ma albo nie da się pewnie odczytać, zwróć jako null — nie zgaduj.`,
-        },
-      ],
-      content,
-    });
-    return {
-      text: result.text.trim(),
-      date: result.writtenDate && ISO_DATE.test(result.writtenDate) && !Number.isNaN(Date.parse(result.writtenDate)) ? result.writtenDate : null,
-      time: result.writtenTime && CLOCK.test(result.writtenTime) ? result.writtenTime : null,
-    };
+          },
+        ],
+        content,
+      });
+      for (const [index, raw] of result.entries.entries()) {
+        const text = raw.text.trim();
+        const pages = [...new Set(raw.pages.filter((page) => Number.isInteger(page) && page >= 1 && page <= batch.images.length).map((page) => page + offset))];
+        const last = entries.at(-1);
+        // Jedna prośba = jeden wpis, chyba że autor chciał podziału; dalszy ciąg dokleja się do poprzedniego.
+        if (last && (!split || (index === 0 && raw.continues))) {
+          if (text) last.text = last.text ? `${last.text}${/[.!?…:"”»)]$/.test(last.text) ? "\n\n" : " "}${text}` : text;
+          last.pages = [...new Set([...last.pages, ...pages])];
+          continue;
+        }
+        if (!text && entries.length > 0) continue;
+        entries.push({
+          text,
+          date: raw.writtenDate && ISO_DATE.test(raw.writtenDate) && !Number.isNaN(Date.parse(raw.writtenDate)) ? raw.writtenDate : null,
+          time: raw.writtenTime && CLOCK.test(raw.writtenTime) ? raw.writtenTime : null,
+          pages,
+        });
+      }
+    }
+    const kept = entries.filter((entry, index) => entry.text || index === 0);
+    return { entries: kept.length > 0 ? kept : [{ text: "", date: null, time: null, pages: [] }] };
   }
 
   /**
