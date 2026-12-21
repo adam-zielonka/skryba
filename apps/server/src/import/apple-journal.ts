@@ -18,7 +18,7 @@ export interface JournalEntry {
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
-function decode(text: string): string {
+export function decode(text: string): string {
   return text.replace(/&(#x?[0-9a-f]+|[a-z]+);/gi, (whole, name: string) => {
     if (name.startsWith("#")) {
       const code = name[1]?.toLowerCase() === "x" ? Number.parseInt(name.slice(2), 16) : Number.parseInt(name.slice(1), 10);
@@ -29,7 +29,7 @@ function decode(text: string): string {
 }
 
 /** Otacza tekst znacznikiem Markdown, zostawiając odstępy na zewnątrz znacznika. */
-function wrap(text: string, mark: string): string {
+export function wrap(text: string, mark: string): string {
   if (!mark || !text.trim()) return text;
   const lead = /^\s*/.exec(text)?.[0] ?? "";
   const trail = /\s*$/.exec(text)?.[0] ?? "";

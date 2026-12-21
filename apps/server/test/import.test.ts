@@ -7,6 +7,7 @@ import { Engine } from "../src/engine.ts";
 import { htmlToMarkdown, parseEntry, planJournalImport } from "../src/import/apple-journal.ts";
 import { type Change, planGitImport } from "../src/import/git-history.ts";
 import { plainForm, sectionUnits, similarity } from "../src/import/markdown.ts";
+import { type NotePage, parseNoteDate, parsePage, planNoteImport } from "../src/import/onenote.ts";
 import { Store } from "../src/store.ts";
 
 function library(dir = fs.mkdtempSync(path.join(os.tmpdir(), "skryba-import-"))): { engine: Engine; store: Store } {
@@ -207,4 +208,100 @@ test("podobieństwo nie zależy od znaczników i wielkości liter", () => {
   assert.equal(plainForm("> **Cisza** – i *nic*."), plainForm("cisza - i nic."));
   assert.equal(similarity("Latarnia świeciła nad wodą", "latarnia ŚWIECIŁA nad wodą"), 1);
   assert.ok(similarity("Latarnia świeciła nad wodą", "Zupełnie inna opowieść o górach") < 0.2);
+});
+
+const NOTE_PAGE = `<!DOCTYPE html><html><head><title>Latarnia</title><style>.title { color: red; }</style></head><body>
+<div class="title" style="left: 48px;"><div class="container-outline"><div class="outline-element"><span style="font-size: 20pt;">Latarnia &amp; mgła</span></div>
+</div><div class="container-outline"><div class="outline-element"><span>30 września 2015</span></div>
+<div class="outline-element"><span>18:28</span></div></div></div>
+<div class="container-outline"><div class="outline-element"><p>Pierwszy akapit z <strong style="font-weight: bold;">mocnym</strong> i <em style="font-style: italic;">cichym</em> słowem.</p></div>
+<div class="outline-element"><p></p></div>
+<ul class="tagged-list"><li class="outline-element"><span><span aria-checked="true" class="note-tag-icon -checkbox" role="checkbox"><svg><title>Checked</title><path d="M0 0"/></svg></span>Zapalić lampę</span>
+<ol class="list-0"><li class="outline-element"><span>Nalać nafty</span></li><li class="outline-element"><span>Przyciąć knot<br>równo</span></li></ol></li>
+<li class="outline-element"><span><span aria-checked="false" class="note-tag-icon -checkbox" role="checkbox"><svg><title>Unchecked</title></svg></span>Zgasić o świcie</span></li></ul>
+<div class="outline-element"><table><tr><td><div class="outline-element"><p>Pora</p></div></td><td><p>Co widać</p></td></tr><tr><td><p>Noc</p></td><td><p>Statek<br>i mgłę</p></td></tr></table></div>
+<div class="outline-element"><p>Zobacz <a href="https://example.org/latarnie">spis latarni</a>.</p></div></div>
+<script>window.parent.postMessage(window.location.href, '*');</script></body></html>`;
+
+test("strona OneNote z one2html: tytuł, data, akapity, listy z polami wyboru, tabela i odnośnik", () => {
+  const page = parsePage(NOTE_PAGE);
+  assert.ok(page);
+  assert.equal(page.title, "Latarnia & mgła");
+  assert.equal(page.date, "2015-09-30");
+  assert.equal(
+    page.text,
+    [
+      "Pierwszy akapit z **mocnym** i *cichym* słowem.",
+      "",
+      "- [x] Zapalić lampę",
+      "  1. Nalać nafty",
+      "  2. Przyciąć knot",
+      "     równo",
+      "- [ ] Zgasić o świcie",
+      "",
+      "| Pora | Co widać |",
+      "| --- | --- |",
+      "| Noc | Statek / i mgłę |",
+      "",
+      "Zobacz [spis latarni](https://example.org/latarnie).",
+    ].join("\n"),
+  );
+  // Spis stron sekcji nie ma nagłówka strony, więc nie jest utworem.
+  assert.equal(parsePage('<html><body><nav><ul><li><a href="a.html">Latarnia</a></li></ul></nav><iframe></iframe></body></html>'), null);
+  assert.deepEqual(
+    ["30 września 2015", "środa, 7 październik 2015 22:59", "Wednesday, September 30, 2015", "3.1.2016", "2016-09-11", "bez daty"].map(parseNoteDate),
+    ["2015-09-30", "2015-10-07", "2015-09-30", "2016-01-03", "2016-09-11", null],
+  );
+});
+
+test("import OneNote: sekcje stają się zbiorami, powtórka i strony już obecne niczego nie dublują", () => {
+  const { engine } = library();
+  engine.dispatch(
+    [
+      { id: "e1", at: "2020-01-01T10:00:00.000Z", device: "test", type: "shelf.set", payload: { shelf: "Dziennik", kind: "journal" } },
+      {
+        id: "e2",
+        at: "2020-01-01T10:00:00.000Z",
+        device: "test",
+        type: "work.created",
+        payload: { workId: "w1", revisionId: "r1", title: "Mgła", shelf: "Dziennik", date: "2016-02-10", text: "Rano mgła stała nad rzeką i nie było widać mostu.", origin: "editor" },
+      },
+    ],
+    false,
+  );
+  const page = (path: string, title: string, date: string | null, text: string): NotePage => ({ path, section: path.slice(0, path.lastIndexOf("/")), title, date, text });
+  const pages = [
+    page("Archiwum/Pamiętnik/Mgła.html", "Mgła", "2016-02-10", "Rano mgła stała nad rzeką i nie było widać mostu. Wróciłem."),
+    page("Archiwum/Pamiętnik/Most.html", "Most", "2016-02-11", "Most było już widać."),
+    page("Archiwum/Pamiętnik/Pusta.html", "Pusta", "2016-02-12", ""),
+    page("Archiwum/Plany/Lista.html", "Lista", "2016-03-01", "- [ ] Kupić naftę"),
+    page("Cele/Pierwsze.html", "Pierwsze", null, "Zapalać lampę przed zmierzchem."),
+    page("Kosz/Stara.html", "Stara", "2016-01-01", "Do wyrzucenia."),
+  ];
+  const options = {
+    sourceId: "Notes",
+    shelfOf: (section: string) => (section === "Kosz" ? null : section === "Archiwum/Pamiętnik" ? "Dziennik" : (section.split("/").pop() ?? section)),
+    kindOf: (shelf: string) => (shelf === "Cele" ? ("collection" as const) : ("journal" as const)),
+    now: "2026-01-01T10:00:00.000Z",
+  };
+  const plan = planNoteImport(pages, engine.state, options);
+  assert.deepEqual([plan.created, plan.present, plan.empty, plan.skipped], [3, 1, 1, 1]);
+  assert.deepEqual(
+    [...plan.shelves].map(([name, s]) => [name, s.kind, s.fresh, s.works, s.from, s.to]),
+    [
+      ["Dziennik", "journal", false, 1, "2016-02-11", "2016-02-11"],
+      ["Plany", "journal", true, 1, "2016-03-01", "2016-03-01"],
+      ["Cele", "collection", true, 1, null, null],
+    ],
+  );
+  const result = engine.dispatch(plan.events, false);
+  assert.equal(result.rejected.length, 0);
+  const works = Object.values(engine.state.works);
+  assert.equal(works.length, 4);
+  assert.equal(engine.state.shelves.Cele?.kind, "collection");
+  const most = works.find((w) => w.title === "Most");
+  assert.deepEqual([most?.shelf, most?.date, most?.source], ["Dziennik", "2016-02-11", "OneNote: Notes/Archiwum/Pamiętnik/Most.html"]);
+
+  const again = planNoteImport(pages, engine.state, options);
+  assert.deepEqual([again.created, again.present, again.events.length], [0, 4, 0]);
 });

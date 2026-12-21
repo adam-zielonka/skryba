@@ -5,12 +5,19 @@
  *        [--split Sennik/ --split "Powieść.md"] [--root-shelf Opowiadania] [--book "Tytuł książki"] [--dry-run]
  *   node apps/server/scripts/import.ts apple-journal <katalog-eksportu> --data <katalog>
  *        [--shelf Dziennik] [--assign] [--dry-run]
+ *   node apps/server/scripts/import.ts onenote <katalog-z-one2html> --data <katalog>
+ *        [--shelf "Sekcja=Zbiór"] [--collection Zbiór] [--skip Sekcja] [--source-id nazwa] [--dry-run]
  *
  * Katalog z plikami staje się zbiorem: dziennikiem (gdy sekcje mają daty), teczką
  * albo — z opcją --book — książką z rozdziałami w kolejności plików. Eksport całego
  * Dziennika Apple nie zawiera podziału na dzienniki; żeby go odtworzyć, wyeksportuj
  * każdy dziennik osobno i zaimportuj z `--shelf <nazwa> --assign`: wpisy już obecne
  * w bibliotece zostaną przeniesione do wskazanego dziennika.
+ *
+ * Notes OneNote trzeba najpierw przerobić na HTML programem one2html. Każda sekcja
+ * (katalog ze stronami) staje się dziennikiem o swojej nazwie; `--shelf` kieruje ją
+ * do innego zbioru (także kilka sekcji do jednego), `--collection` robi ze zbioru
+ * teczkę, a `--skip` pomija sekcję. Sekcję wskazuje pełna ścieżka albo sama nazwa.
  *
  * Serwer musi być na czas importu zatrzymany. Ponowne uruchomienie tego samego
  * importu niczego nie dubluje. `--dry-run` tylko liczy, co zostałoby zapisane.
@@ -22,6 +29,7 @@ import type { AnyDraftEvent } from "@skryba/core";
 import { Engine } from "../src/engine.ts";
 import { type JournalEntry, parseEntry, planJournalImport } from "../src/import/apple-journal.ts";
 import { type Change, type HeadFile, planGitImport } from "../src/import/git-history.ts";
+import { type NotePage, parsePage, planNoteImport } from "../src/import/onenote.ts";
 import { serverIsRunning } from "../src/lock.ts";
 import { Store } from "../src/store.ts";
 
@@ -56,7 +64,7 @@ const [command, source] = positional;
 const dataDir = flags.get("data")?.[0];
 const dryRun = flags.has("dry-run");
 if (!command || !source || !dataDir) {
-  fail("Użycie: import.ts <git|apple-journal> <źródło> --data <katalog danych> [opcje] [--dry-run]");
+  fail("Użycie: import.ts <git|apple-journal|onenote> <źródło> --data <katalog danych> [opcje] [--dry-run]");
 }
 if (!fs.existsSync(source)) fail(`Nie ma takiego źródła: ${source}`);
 if (serverIsRunning(dataDir)) fail("Serwer Skryby korzysta teraz z tego katalogu danych. Zatrzymaj go na czas importu.");
@@ -153,6 +161,49 @@ if (command === "git") {
   console.log(`Już obecne z tą samą treścią: ${plan.unchanged}. Puste wpisy pominięte: ${plan.empty}.`);
   console.log(`Ta sama data i tytuł, ale inna treść (dodane osobno): ${plan.lookalikes}. Zdjęcia: ${images}.`);
   if (plan.moved > 0) console.log(`Przeniesione do „${flags.get("shelf")?.[0] ?? "Dziennik"}”: ${plan.moved}.`);
+  write(plan.events);
+} else if (command === "onenote") {
+  const root = path.resolve(source);
+  const pages: NotePage[] = [];
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".html")) {
+        const page = parsePage(fs.readFileSync(full, "utf8"));
+        const file = path.relative(root, full).split(path.sep).join("/");
+        if (page) pages.push({ ...page, path: file, section: path.posix.dirname(file) });
+      }
+    }
+  };
+  walk(root);
+
+  const named = (values: string[]) => (section: string) => values.find((value) => value === section || value === path.posix.basename(section));
+  const routes = (flags.get("shelf") ?? []).map((value) => {
+    const cut = value.lastIndexOf("=");
+    if (cut <= 0 || cut === value.length - 1) fail(`Opcja --shelf ma postać "Sekcja=Zbiór", a dostała: ${value}`);
+    return { section: value.slice(0, cut), shelf: value.slice(cut + 1) };
+  });
+  const routed = named(routes.map((route) => route.section));
+  const skipped = named(flags.get("skip") ?? []);
+  const collections = new Set(flags.get("collection") ?? []);
+  const plan = planNoteImport(pages, engine.state, {
+    sourceId: flags.get("source-id")?.[0] ?? path.basename(root),
+    shelfOf(section) {
+      if (skipped(section) !== undefined) return null;
+      const key = routed(section);
+      return key === undefined ? path.posix.basename(section === "." ? root : section) : (routes.find((route) => route.section === key)?.shelf ?? null);
+    },
+    kindOf: (shelf) => (collections.has(shelf) ? "collection" : "journal"),
+    now: new Date().toISOString(),
+  });
+  const kinds = { book: "książka", journal: "dziennik", collection: "teczka" };
+  console.log(`Stron w notesie: ${pages.length}. Nowe utwory: ${plan.created}.`);
+  console.log(`Już obecne: ${plan.present}. Puste strony pominięte: ${plan.empty}. Z pominiętych sekcji: ${plan.skipped}.`);
+  for (const [shelf, summary] of plan.shelves) {
+    const span = summary.from ? `, ${summary.from} – ${summary.to}` : "";
+    console.log(`  ${shelf} (${kinds[summary.kind]}, ${summary.fresh ? "nowy" : "istniejący"}): utworów ${summary.works}, słów ${summary.words}${span}`);
+  }
   write(plan.events);
 } else {
   fail(`Nieznane polecenie: ${command}`);

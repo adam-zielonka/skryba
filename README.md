@@ -119,6 +119,12 @@ pnpm run import git ~/teksty --data /var/lib/skryba --subdir src --split Dzienni
 # Eksport z aplikacji Dziennik (Apple Journal): katalog z Entries/ i Resources/.
 pnpm run import apple-journal ~/AppleJournalEntries --data /var/lib/skryba --shelf Dziennik --dry-run
 
+# Notes OneNote, przerobiony wcześniej na HTML programem one2html. Każda sekcja staje się
+# dziennikiem; --shelf kieruje sekcję do innego zbioru, --collection robi ze zbioru teczkę,
+# --skip pomija sekcję. Strony dostają tytuł i datę utworzenia z OneNote.
+one2html -i ~/Notes/"Otwórz notes.onetoc2" -o ~/notes-html
+pnpm run import onenote ~/notes-html/Notes --data /var/lib/skryba --shelf "Pamiętnik 2015=Pamiętnik" --collection Cele --dry-run
+
 # Eksport do plików Markdown (np. do repozytorium z kopią).
 pnpm run export --data /var/lib/skryba --out ~/kopia-tekstow
 ```
