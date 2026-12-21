@@ -1,10 +1,17 @@
-import { ArrowLeft, Camera, FilePlus2, Mic, RefreshCw, TextCursorInput, Trash2, Type } from "lucide-react";
+import { Camera, FilePlus2, Inbox as InboxIcon, Mic, PenLine, RefreshCw, TextCursorInput, Trash2, Type } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { type BlobRef, type Capture, fold, newId, shelves } from "@skryba/core";
-import { formatRelative } from "../lib/history.ts";
+import { type BlobRef, type Capture, type ShelfKind, fold, newId, shelfViews } from "@skryba/core";
+import { Button } from "@/components/ui/button";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { createShelf, today } from "../lib/actions.ts";
+import { formatRelative, plural } from "../lib/history.ts";
+import { KIND_META } from "../lib/meta.ts";
 import { go } from "../lib/router.ts";
+import { useShell } from "../shell/context.ts";
 import { sync, useSync } from "../sync.ts";
-import { today } from "./Library.tsx";
+import { Page, PageHeader } from "./bits.tsx";
+import { KINDS } from "./shelf.tsx";
 import { Chip, ErrorNote, Hint, Spinner } from "./ui.tsx";
 
 /** Adres pliku: najpierw kopia czekająca na tym urządzeniu, potem serwer. */
@@ -56,6 +63,7 @@ const KIND = {
 
 export function Inbox() {
   const { library } = useSync();
+  const shell = useShell();
   const captures = useMemo(
     () =>
       Object.values(library.captures)
@@ -64,26 +72,43 @@ export function Inbox() {
     [library.captures],
   );
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <header className="flex items-center gap-1 border-b border-line px-2 py-2 safe-top min-[900px]:px-6">
-        <button type="button" className="btn-ghost min-[900px]:hidden" onClick={() => go({ name: "library" })} aria-label="Wróć do biblioteki">
-          <ArrowLeft className="size-5" aria-hidden />
-        </button>
-        <h1 className="px-2 font-serif text-xl font-semibold min-[900px]:text-2xl">Skrzynka zapisków</h1>
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-2xl space-y-4 px-4 py-5 pb-28">
-          {captures.length === 0 ? (
-            <Hint>
-              Skrzynka jest pusta. Tu trafia wszystko, co złapiesz w biegu przyciskiem „Zapisek”: tekst, zdjęcia kartek
-              i nagrania. Stąd odkładasz je na półkę jako nowy utwór albo dopisujesz do istniejącego.
-            </Hint>
-          ) : (
-            captures.map((capture) => <CaptureCard key={capture.id} capture={capture} />)
-          )}
+    <Page>
+      <PageHeader
+        title="Zebrane"
+        description={
+          captures.length > 0
+            ? `${plural(captures.length, "zapisek czeka", "zapiski czekają", "zapisków czeka")} na miejsce. Zrób z nich nowy tekst albo dopisz do istniejącego.`
+            : "Wszystko, co złapiesz w biegu: myśl, zdjęcie kartki, nagranie głosu."
+        }
+        actions={
+          <Button onClick={shell.capture} className="max-md:hidden">
+            <PenLine data-icon="inline-start" /> Nowy zapisek
+          </Button>
+        }
+      />
+      {captures.length === 0 ? (
+        <Empty className="border">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <InboxIcon />
+            </EmptyMedia>
+            <EmptyTitle>Nic tu nie czeka</EmptyTitle>
+            <EmptyDescription>Zapisek to najszybsza droga z głowy na ekran: tekst, zdjęcia rękopisu albo nagranie. Skryba przepisze je na tekst, a ty zdecydujesz, dokąd trafi — do rozdziału, dziennika czy teczki.</EmptyDescription>
+          </EmptyHeader>
+          <EmptyContent>
+            <Button onClick={shell.capture}>
+              <PenLine data-icon="inline-start" /> Nowy zapisek
+            </Button>
+          </EmptyContent>
+        </Empty>
+      ) : (
+        <div className="flex flex-col gap-4">
+          {captures.map((capture) => (
+            <CaptureCard key={capture.id} capture={capture} />
+          ))}
         </div>
-      </div>
-    </div>
+      )}
+    </Page>
   );
 }
 
@@ -156,10 +181,10 @@ function CaptureCard({ capture }: { capture: Capture }) {
       {mode === "idle" && (
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn-primary" disabled={!text.trim()} onClick={() => { saveText(); setMode("new"); }}>
-            <FilePlus2 className="size-4" aria-hidden /> Nowy utwór
+            <FilePlus2 className="size-4" aria-hidden /> Nowy tekst
           </button>
           <button type="button" className="btn" disabled={!text.trim() || Object.keys(library.works).length === 0} onClick={() => { saveText(); setMode("append"); }}>
-            <TextCursorInput className="size-4" aria-hidden /> Dopisz do utworu
+            <TextCursorInput className="size-4" aria-hidden /> Dopisz do tekstu
           </button>
           <button type="button" className="btn-ghost ml-auto" onClick={() => sync().dispatch("capture.discarded", { captureId: capture.id })}>
             <Trash2 className="size-4" aria-hidden /> Odrzuć
@@ -172,35 +197,46 @@ function CaptureCard({ capture }: { capture: Capture }) {
   );
 }
 
+const LAST_SHELF_KEY = "skryba.inbox.shelf";
+const FALLBACK_SHELF = "Szkice";
+
 function NewWorkForm({ capture, text, onCancel }: { capture: Capture; text: string; onCancel(): void }) {
   const { library } = useSync();
-  const names = shelves(library).map((s) => s.name);
+  const shelves = useMemo(() => shelfViews(library), [library]);
   // Pierwszy nagłówek Markdown z zapisku staje się propozycją tytułu.
   const heading = /^#{1,3}\s+(.+)$/m.exec(text)?.[1]?.trim() ?? "";
   const [title, setTitle] = useState(heading);
-  const [shelf, setShelf] = useState(names[0] ?? "Szkice");
+  const [shelf, setShelf] = useState(() => {
+    const last = localStorage.getItem(LAST_SHELF_KEY);
+    return shelves.find((s) => s.name === last)?.name ?? shelves.find((s) => s.kind === "collection")?.name ?? shelves[0]?.name ?? FALLBACK_SHELF;
+  });
   const [date, setDate] = useState(capture.at.slice(0, 10) || today());
+  const kind: ShelfKind = shelves.find((s) => s.name === shelf)?.kind ?? "collection";
 
   return (
     <form
-      className="space-y-2 rounded-lg bg-paper-2 p-3"
+      className="flex flex-col gap-3 rounded-lg bg-muted p-3"
       onSubmit={(event) => {
         event.preventDefault();
         const workId = newId();
         const s = sync();
+        if (!shelves.some((x) => x.name === shelf) && !createShelf(shelf, "collection")) return;
         const reason =
           s.dispatch("work.created", {
             workId,
             revisionId: newId(),
             title: title.trim(),
-            shelf: shelf.trim() || "Szkice",
-            date: date || null,
+            shelf,
+            date: kind === "journal" ? date || null : null,
             text: text.trim(),
             origin: "capture",
             note: `Z zapisku (${KIND[capture.kind].label.toLowerCase()})`,
           }) ?? s.dispatch("capture.filed", { captureId: capture.id, workId });
         if (reason) s.notify(reason);
-        else go({ name: "work", workId });
+        else {
+          localStorage.setItem(LAST_SHELF_KEY, shelf);
+          go({ name: "work", workId });
+        }
       }}
     >
       <label className="block text-sm">
@@ -208,24 +244,48 @@ function NewWorkForm({ capture, text, onCancel }: { capture: Capture; text: stri
         {/* biome-ignore lint/a11y/noAutofocus: formularz otwiera się na wyraźne życzenie */}
         <input className="field mt-1" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Można nadać później" autoFocus />
       </label>
-      <div className="grid grid-cols-2 gap-2">
-        <label className="block text-sm">
-          <span className="label">Półka</span>
-          <input className="field mt-1" value={shelf} onChange={(e) => setShelf(e.target.value)} list="inbox-shelves" />
-          <datalist id="inbox-shelves">
-            {names.map((name) => (
-              <option key={name} value={name} />
-            ))}
-          </datalist>
-        </label>
-        <label className="block text-sm">
-          <span className="label">Data</span>
-          <input type="date" className="field mt-1" value={date} onChange={(e) => setDate(e.target.value)} />
-        </label>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="text-sm">
+          <span className="label" id={`dest-${capture.id}`}>
+            Dokąd
+          </span>
+          <Select value={shelf} onValueChange={setShelf}>
+            <SelectTrigger className="mt-1 w-full bg-background" aria-labelledby={`dest-${capture.id}`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {shelves.length === 0 && <SelectItem value={FALLBACK_SHELF}>{FALLBACK_SHELF} (nowa teczka)</SelectItem>}
+              {KINDS.map((group) => {
+                const list = shelves.filter((s) => s.kind === group);
+                return list.length === 0 ? null : (
+                  <SelectGroup key={group}>
+                    <SelectLabel>{KIND_META[group].plural}</SelectLabel>
+                    {list.map((s) => (
+                      <SelectItem key={s.name} value={s.name}>
+                        {s.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                );
+              })}
+            </SelectContent>
+          </Select>
+        </div>
+        {kind === "journal" && (
+          <label className="block text-sm">
+            <span className="label">Data wpisu</span>
+            <input type="date" className="field mt-1" value={date} onChange={(e) => setDate(e.target.value)} />
+          </label>
+        )}
       </div>
-      <div className="flex gap-2 pt-1">
-        <button type="submit" className="btn-primary flex-1">Utwórz utwór</button>
-        <button type="button" className="btn" onClick={onCancel}>Anuluj</button>
+      <p className="text-xs text-muted-foreground">{kind === "book" ? "Trafi na koniec rękopisu jako nowy rozdział." : kind === "journal" ? "Trafi do dziennika jako wpis z tą datą." : "Trafi do teczki jako osobny tekst."}</p>
+      <div className="flex gap-2">
+        <button type="submit" className="btn-primary flex-1">
+          Utwórz tekst
+        </button>
+        <button type="button" className="btn" onClick={onCancel}>
+          Anuluj
+        </button>
       </div>
     </form>
   );
@@ -261,9 +321,9 @@ function AppendForm({ capture, text, onCancel }: { capture: Capture; text: strin
   };
 
   return (
-    <div className="space-y-2 rounded-lg bg-paper-2 p-3">
+    <div className="space-y-2 rounded-lg bg-muted p-3">
       {/* biome-ignore lint/a11y/noAutofocus: formularz otwiera się na wyraźne życzenie */}
-      <input className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Szukaj utworu po tytule lub półce" aria-label="Szukaj utworu" autoFocus />
+      <input className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Szukaj tekstu po tytule lub zbiorze" aria-label="Szukaj tekstu" autoFocus />
       <ul className="space-y-0.5">
         {matches.map((work) => (
           <li key={work.id}>
@@ -274,7 +334,7 @@ function AppendForm({ capture, text, onCancel }: { capture: Capture; text: strin
           </li>
         ))}
       </ul>
-      {matches.length === 0 && <Hint>Nie ma utworu o takim tytule.</Hint>}
+      {matches.length === 0 && <Hint>Nie ma tekstu o takim tytule.</Hint>}
       <button type="button" className="btn w-full" onClick={onCancel}>Anuluj</button>
     </div>
   );

@@ -1,11 +1,12 @@
-import { ArrowLeft, Undo2 } from "lucide-react";
+import { Bug, Code, MonitorPlay, Undo2 } from "lucide-react";
 import { useState } from "react";
 import { countWords } from "@skryba/core";
+import { Button } from "@/components/ui/button";
 import { deviceName, setDeviceName } from "../device.ts";
 import { formatRelative, plural } from "../lib/history.ts";
-import { go } from "../lib/router.ts";
 import { type Theme, getTheme, setTheme } from "../lib/theme.ts";
 import { sync, useSync } from "../sync.ts";
+import { Page, PageHeader } from "./bits.tsx";
 import { Hint } from "./ui.tsx";
 
 const THEMES: { value: Theme; label: string }[] = [
@@ -29,15 +30,9 @@ export function Settings() {
   const usage = library.usage[month];
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <header className="flex items-center gap-1 border-b border-line px-2 py-2 safe-top min-[900px]:px-6">
-        <button type="button" className="btn-ghost min-[900px]:hidden" onClick={() => go({ name: "library" })} aria-label="Wróć do biblioteki">
-          <ArrowLeft className="size-5" aria-hidden />
-        </button>
-        <h1 className="px-2 font-serif text-xl font-semibold min-[900px]:text-2xl">Ustawienia</h1>
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-2xl space-y-8 px-4 py-6 pb-28">
+    <Page>
+      <PageHeader title="Ustawienia" back={{ name: "home" }} />
+      <div className="flex max-w-2xl flex-col gap-8">
           <section className="space-y-3">
             <h2 className="label">Wygląd</h2>
             <div className="inline-flex rounded-lg border border-line p-0.5" role="group" aria-label="Motyw">
@@ -50,7 +45,7 @@ export function Settings() {
                     setTheme(option.value);
                     setThemeState(option.value);
                   }}
-                  className={`min-h-10 rounded-md px-3 text-sm font-medium ${theme === option.value ? "bg-ink text-paper" : "text-ink-2"}`}
+                  className={`h-9 rounded-md px-3 text-sm font-medium pointer-coarse:h-10 ${theme === option.value ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground"}`}
                 >
                   {option.label}
                 </button>
@@ -84,7 +79,7 @@ export function Settings() {
           <section className="space-y-2">
             <h2 className="label">Biblioteka</h2>
             <p className="font-serif text-lg">
-              {plural(live.length, "utwór", "utwory", "utworów")}, {plural(totalWords, "słowo", "słowa", "słów")}
+              {plural(live.length, "tekst", "teksty", "tekstów")}, {plural(totalWords, "słowo", "słowa", "słów")}
             </p>
           </section>
 
@@ -130,10 +125,71 @@ export function Settings() {
                 ))}
               </ul>
             )}
-            <Hint>Utwory w koszu zachowują całą historię. Nic nie jest usuwane na stałe.</Hint>
+            <Hint>Teksty w koszu zachowują całą historię. Nic nie jest usuwane na stałe.</Hint>
           </section>
-        </div>
+          <About />
       </div>
-    </div>
+    </Page>
+  );
+}
+
+/** Czym jest Skryba, która wersja działa i gdzie szukać kodu. */
+function About() {
+  const { version, commit, license, repository, demo } = __PROJECT__;
+  return (
+    <section className="space-y-3" aria-labelledby="about-heading">
+      <h2 id="about-heading" className="label">
+        O projekcie
+      </h2>
+      <div className="card space-y-4 p-4 md:p-5">
+        <div className="space-y-1.5">
+          <p className="font-serif text-xl">Skryba</p>
+          <p className="text-[15px] leading-relaxed">
+            Warsztat pisarski na komputer i telefon. Książki z konspektem, dzienniki i luźne teksty trzyma w jednym miejscu, pamięta każdą
+            wersję i przyjmuje zapiski pisane, dyktowane albo sfotografowane z kartki.
+          </p>
+        </div>
+        <Hint>
+          Skryba jest wolnym oprogramowaniem: każdy może uruchomić ją na własnym serwerze i zmieniać według potrzeb. Teksty zostają w bazie
+          tego serwera. Do Claude trafia tylko to, co wyślesz narzędziem — korektą, słownikiem, pytaniem o spójność albo zdjęciem do
+          przepisania.
+        </Hint>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+          <dt className="text-ink-2">Wersja</dt>
+          <dd className="tabular-nums">
+            {version || "nieznana"}
+            {commit && <span className="text-ink-3"> · {commit}</span>}
+            {__DEMO__ && <span className="text-ink-3"> · pokazowa</span>}
+          </dd>
+          {license && (
+            <>
+              <dt className="text-ink-2">Licencja</dt>
+              <dd>{license}</dd>
+            </>
+          )}
+        </dl>
+        {repository && (
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline" size="sm">
+              <a href={repository} target="_blank" rel="noreferrer">
+                <Code aria-hidden /> Kod źródłowy i instrukcja
+              </a>
+            </Button>
+            {demo && !__DEMO__ && (
+              <Button asChild variant="outline" size="sm">
+                <a href={demo} target="_blank" rel="noreferrer">
+                  <MonitorPlay aria-hidden /> Wersja pokazowa
+                </a>
+              </Button>
+            )}
+            <Button asChild variant="outline" size="sm">
+              <a href={`${repository}/issues`} target="_blank" rel="noreferrer">
+                <Bug aria-hidden /> Zgłoś błąd lub pomysł
+              </a>
+            </Button>
+          </div>
+        )}
+      </div>
+    </section>
   );
 }

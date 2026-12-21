@@ -1,131 +1,255 @@
 @import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
 @import "@fontsource-variable/literata/wght.css";
 @import "@fontsource-variable/literata/wght-italic.css";
 @import "@fontsource-variable/inter/wght.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-@theme {
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-serif: "Literata Variable", ui-serif, Georgia, serif;
-  --color-paper: var(--paper);
-  --color-paper-2: var(--paper-2);
-  --color-paper-3: var(--paper-3);
-  --color-ink: var(--ink);
-  --color-ink-2: var(--ink-2);
-  --color-ink-3: var(--ink-3);
-  --color-line: var(--line);
-  --color-accent: var(--accent);
-  --color-accent-ink: var(--accent-ink);
-  --color-accent-soft: var(--accent-soft);
-  --color-add: var(--add);
-  --color-add-soft: var(--add-soft);
-  --color-del: var(--del);
-  --color-del-soft: var(--del-soft);
-  --color-warn: var(--warn);
-  --color-warn-soft: var(--warn-soft);
-}
-
+/*
+ * Motyw: „papier” za dnia i „przy świecy” w nocy. Nazwy zmiennych są te,
+ * których oczekują komponenty shadcn/ui; pod spodem ciepła, stonowana paleta.
+ */
 :root {
-  /* papier */
-  --paper: #f7f3ea;
-  --paper-2: #efe9dc;
-  --paper-3: #e6deCd;
-  --ink: #2a2520;
-  --ink-2: #5d554b;
-  --ink-3: #8b8274;
-  --line: #d9d0bf;
-  --accent: #8a3b2a;
-  --accent-ink: #fffaf2;
-  --accent-soft: #f0ddd3;
+  --radius: 0.625rem;
+  --background: #f8f4ec;
+  --foreground: #2a2520;
+  --card: #fcf9f3;
+  --card-foreground: #2a2520;
+  --popover: #fdfbf6;
+  --popover-foreground: #2a2520;
+  --primary: #8a3b2a;
+  --primary-foreground: #fffaf2;
+  --primary-soft: #f1ddd2;
+  --secondary: #ebe4d5;
+  --secondary-foreground: #2a2520;
+  --muted: #f0eade;
+  --muted-foreground: #675e53;
+  --accent: #ece5d6;
+  --accent-foreground: #2a2520;
+  --destructive: #a5372a;
+  --border: #dfd6c5;
+  --input: #cfc5b1;
+  --ring: #b0705f;
+  --ink-3: #8d8375;
+  --sidebar: #f1ebdf;
+  --sidebar-foreground: #2a2520;
+  --sidebar-primary: #8a3b2a;
+  --sidebar-primary-foreground: #fffaf2;
+  --sidebar-accent: #e4dccb;
+  --sidebar-accent-foreground: #2a2520;
+  --sidebar-border: #dfd6c5;
+  --sidebar-ring: #b0705f;
   --add: #2f6b46;
   --add-soft: #d8ead9;
   --del: #a23a2c;
   --del-soft: #f3d9d2;
-  --warn: #8a6410;
+  --warn: #7d5a0c;
   --warn-soft: #f4e7c3;
+  /* etapy pracy i kolory dzienników */
+  --tint-brick: #a04a35;
+  --tint-amber: #a8741a;
+  --tint-olive: #6b7a2f;
+  --tint-teal: #2f7a72;
+  --tint-blue: #3b6ea5;
+  --tint-plum: #7d4a86;
+  --tint-slate: #5f6772;
   color-scheme: light;
 }
 
 .dark {
-  /* przy świecy */
-  --paper: #1c1916;
-  --paper-2: #242019;
-  --paper-3: #2e2921;
-  --ink: #ebe3d5;
-  --ink-2: #b9af9f;
+  --background: #1b1815;
+  --foreground: #ebe3d5;
+  --card: #221e19;
+  --card-foreground: #ebe3d5;
+  --popover: #27221c;
+  --popover-foreground: #ebe3d5;
+  --primary: #e0a560;
+  --primary-foreground: #1c1916;
+  --primary-soft: #3d3020;
+  --secondary: #2f2a22;
+  --secondary-foreground: #ebe3d5;
+  --muted: #26221c;
+  --muted-foreground: #b3a999;
+  --accent: #332d24;
+  --accent-foreground: #ebe3d5;
+  --destructive: #e8806f;
+  --border: #3a342b;
+  --input: #4a4337;
+  --ring: #b98a52;
   --ink-3: #8a8173;
-  --line: #3b352c;
-  --accent: #e0a560;
-  --accent-ink: #1c1916;
-  --accent-soft: #3d3020;
+  --sidebar: #171512;
+  --sidebar-foreground: #ebe3d5;
+  --sidebar-primary: #e0a560;
+  --sidebar-primary-foreground: #1c1916;
+  --sidebar-accent: #2b261f;
+  --sidebar-accent-foreground: #ebe3d5;
+  --sidebar-border: #2f2a23;
+  --sidebar-ring: #b98a52;
   --add: #8cc79a;
   --add-soft: #1f3526;
   --del: #e59a8c;
   --del-soft: #43231d;
   --warn: #e3c05f;
   --warn-soft: #3a3016;
+  --tint-brick: #e08a73;
+  --tint-amber: #e0b05c;
+  --tint-olive: #a9b86a;
+  --tint-teal: #6fc0b6;
+  --tint-blue: #84b1e0;
+  --tint-plum: #c391cb;
+  --tint-slate: #a3abb6;
   color-scheme: dark;
 }
 
-html,
-body,
-#root {
-  height: 100%;
+@theme inline {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-serif: "Literata Variable", ui-serif, Georgia, serif;
+  --font-heading: var(--font-serif);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  /* nazwy używane w starszych widokach */
+  --color-paper: var(--background);
+  --color-paper-2: var(--muted);
+  --color-paper-3: var(--secondary);
+  --color-ink: var(--foreground);
+  --color-ink-2: var(--muted-foreground);
+  --color-ink-3: var(--ink-3);
+  --color-line: var(--border);
+  --color-add: var(--add);
+  --color-add-soft: var(--add-soft);
+  --color-del: var(--del);
+  --color-del-soft: var(--del-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-body {
-  background: var(--paper);
-  color: var(--ink);
-  font-family: var(--font-sans);
-  font-size: 15px;
-  -webkit-font-smoothing: antialiased;
-  -webkit-tap-highlight-color: transparent;
-  overscroll-behavior: none;
-}
-
-button,
-[role="button"],
-select,
-summary {
-  cursor: pointer;
-}
-
-button:disabled {
-  cursor: default;
-  opacity: 0.5;
-}
-
-:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-::selection {
-  background: color-mix(in srgb, var(--accent) 28%, transparent);
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  html {
+    @apply font-sans;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-background text-foreground;
+    -webkit-font-smoothing: antialiased;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  button,
+  [role="button"],
+  [role="menuitem"],
+  [role="tab"],
+  [role="option"],
+  select,
+  summary,
+  label[for] {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+  }
+  ::selection {
+    background: color-mix(in srgb, var(--primary) 26%, transparent);
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
 }
 
 @layer components {
+  /* Przyciski i pola starszych widoków — w tych samych wymiarach co komponenty shadcn/ui. */
   .btn {
-    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-line bg-paper px-3.5 text-sm font-medium text-ink transition-colors hover:bg-paper-2;
+    @apply inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-md border border-border bg-background px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-50 max-md:h-10;
   }
   .btn-primary {
-    @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-accent bg-accent px-3.5 text-sm font-semibold text-accent-ink transition-opacity hover:opacity-90;
+    @apply inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-md bg-primary px-3.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-50 max-md:h-10;
   }
   .btn-ghost {
-    @apply inline-flex min-h-10 min-w-10 items-center justify-center gap-2 rounded-lg px-2.5 text-sm font-medium text-ink-2 transition-colors hover:bg-paper-3 hover:text-ink;
+    @apply inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-2 rounded-md px-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-50 max-md:h-10 max-md:min-w-10;
   }
   .field {
-    @apply min-h-10 w-full rounded-lg border border-line bg-paper px-3 text-[15px] text-ink placeholder:text-ink-3;
+    @apply min-h-9 w-full rounded-md border border-input bg-background px-3 text-[15px] text-foreground placeholder:text-ink-3 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-md:min-h-10;
   }
   .label {
-    @apply text-xs font-semibold tracking-wide text-ink-3 uppercase;
+    @apply text-xs font-medium text-muted-foreground;
   }
   .card {
-    @apply rounded-xl border border-line bg-paper;
+    @apply rounded-xl border border-border bg-card;
   }
   .prose-text {
-    @apply font-serif text-[17px] leading-[1.7] text-ink;
+    @apply font-serif text-[17px] leading-[1.7] text-foreground;
+  }
+  /* Tekst do czytania: podgląd książki, karta wpisu. */
+  .reading {
+    @apply font-serif text-[1.0625rem] leading-[1.75] text-foreground;
+  }
+  .reading p {
+    margin: 0 0 0.9em;
+  }
+  .reading h3,
+  .reading h4,
+  .reading h5 {
+    @apply font-semibold;
+    margin: 1.6em 0 0.6em;
+  }
+  .reading blockquote {
+    @apply border-l-2 border-border pl-4 text-muted-foreground italic;
+    margin: 1em 0;
+  }
+  .reading ul {
+    @apply list-disc pl-6;
+    margin: 0 0 0.9em;
+  }
+  .reading ol {
+    @apply list-decimal pl-6;
+    margin: 0 0 0.9em;
+  }
+  .reading .scene {
+    @apply text-center text-muted-foreground;
+    margin: 1.4em 0;
   }
 }
 
@@ -133,34 +257,34 @@ button:disabled {
 .cm-editor {
   height: 100%;
   background: transparent;
-  color: var(--ink);
+  color: var(--foreground);
 }
 .cm-editor.cm-focused {
   outline: none;
 }
-.cm-scroller {
+.cm-editor .cm-scroller {
   font-family: var(--font-serif);
   font-size: 18px;
   line-height: 1.75;
   overflow: auto;
   -webkit-overflow-scrolling: touch;
 }
-.cm-content {
+.cm-editor .cm-scroller .cm-content {
   max-width: 44rem;
   margin: 0 auto;
   padding: 1.25rem 1.25rem 40vh;
-  caret-color: var(--accent);
+  caret-color: var(--primary);
 }
-.cm-line {
+.cm-editor .cm-scroller .cm-line {
   padding: 0;
 }
 .cm-cursor {
-  border-left-color: var(--accent) !important;
+  border-left-color: var(--primary) !important;
   border-left-width: 2px !important;
 }
 .cm-selectionBackground,
 .cm-focused .cm-selectionBackground {
-  background: color-mix(in srgb, var(--accent) 24%, transparent) !important;
+  background: color-mix(in srgb, var(--primary) 24%, transparent) !important;
 }
 .cm-placeholder {
   color: var(--ink-3);
@@ -181,7 +305,7 @@ button:disabled {
   font-weight: 700;
 }
 .cm-quote {
-  color: var(--ink-2);
+  color: var(--muted-foreground);
   font-style: italic;
 }
 .cm-suggestion {
@@ -190,8 +314,8 @@ button:disabled {
   border-radius: 2px;
 }
 .cm-suggestion-active {
-  background: var(--accent-soft);
-  border-bottom: 2px solid var(--accent);
+  background: var(--primary-soft);
+  border-bottom: 2px solid var(--primary);
   border-radius: 2px;
 }
 
@@ -212,10 +336,10 @@ button:disabled {
 }
 
 @media (max-width: 899px) {
-  .cm-scroller {
+  .cm-editor .cm-scroller {
     font-size: 17px;
   }
-  .cm-content {
+  .cm-editor .cm-scroller .cm-content {
     padding: 1rem 1rem 45vh;
   }
 }
@@ -243,4 +367,10 @@ button:disabled {
   .recording-dot {
     animation: none;
   }
+}
+
+/* Tryb skupienia: sam tekst, bez ramek aplikacji. */
+.focus-mode .cm-editor .cm-scroller .cm-content {
+  padding-top: 18vh;
+  padding-bottom: 60vh;
 }

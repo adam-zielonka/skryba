@@ -146,7 +146,7 @@ export function ProofreadPanel({ work, editor, onClose, onApplied }: PanelProps 
             {located.map((s) => (
               <li
                 key={s.key}
-                className={`card p-3 ${active === s.key ? "border-accent" : ""}`}
+                className={`card p-3 ${active === s.key ? "border-primary" : ""}`}
               >
                 <button
                   type="button"
@@ -368,13 +368,13 @@ export function CoherencePanel({ work, editor, onClose }: PanelProps) {
       </Hint>
       <fieldset className="space-y-2 text-sm">
         <label className={`flex items-start gap-2 ${hasSelection ? "" : "text-ink-3"}`}>
-          <input type="checkbox" className="mt-0.5 size-4 accent-(--accent)" checked={onlySelection && hasSelection} disabled={!hasSelection} onChange={(e) => setOnlySelection(e.target.checked)} />
-          <span>Oceń tylko zaznaczony fragment na tle całego utworu{hasSelection ? "" : " (najpierw zaznacz fragment)"}</span>
+          <input type="checkbox" className="mt-0.5 size-4 accent-(--primary)" checked={onlySelection && hasSelection} disabled={!hasSelection} onChange={(e) => setOnlySelection(e.target.checked)} />
+          <span>Oceń tylko zaznaczony fragment na tle całego tekstu{hasSelection ? "" : " (najpierw zaznacz fragment)"}</span>
         </label>
         <label className={`flex items-start gap-2 ${neighbours > 0 ? "" : "text-ink-3"}`}>
-          <input type="checkbox" className="mt-0.5 size-4 accent-(--accent)" checked={withShelf && neighbours > 0} disabled={neighbours === 0} onChange={(e) => setWithShelf(e.target.checked)} />
+          <input type="checkbox" className="mt-0.5 size-4 accent-(--primary)" checked={withShelf && neighbours > 0} disabled={neighbours === 0} onChange={(e) => setWithShelf(e.target.checked)} />
           <span>
-            Porównaj też z innymi tekstami z półki „{work.shelf}” ({neighbours}) — przydatne, gdy to części jednej całości
+            Porównaj też z innymi tekstami ze zbioru „{work.shelf}” ({neighbours}) — przydatne, gdy to części jednej całości
           </span>
         </label>
       </fieldset>
@@ -394,7 +394,7 @@ export function CoherencePanel({ work, editor, onClose }: PanelProps) {
             {result.findings.map((finding) => (
               <li key={`${finding.quote}-${finding.issue}`} className="card p-3">
                 <Chip tone={SEVERITY_TONE[finding.severity]}>{finding.severity}</Chip>
-                <button type="button" className="mt-2 block w-full border-l-2 border-line pl-2.5 text-left font-serif text-[15px] leading-relaxed text-ink-2 italic hover:border-accent" onClick={() => show(finding.quote)}>
+                <button type="button" className="mt-2 block w-full border-l-2 border-line pl-2.5 text-left font-serif text-[15px] leading-relaxed text-ink-2 italic hover:border-primary" onClick={() => show(finding.quote)}>
                   „{finding.quote}”
                 </button>
                 <p className="mt-2 text-sm leading-relaxed">{finding.issue}</p>
@@ -433,7 +433,7 @@ export function AskPanel({ work, editor, onClose }: PanelProps) {
 
   return (
     <Panel title="Zapytaj o tekst" onClose={onClose}>
-      <Hint>Zadaj Claude pytanie o ten utwór: o postać, tempo, zakończenie, o to, co czytelnik zrozumie z danej sceny.</Hint>
+      <Hint>Zadaj Claude pytanie o ten tekst: o postać, tempo, zakończenie, o to, co czytelnik zrozumie z danej sceny.</Hint>
       <form
         className="space-y-2"
         onSubmit={(event) => {

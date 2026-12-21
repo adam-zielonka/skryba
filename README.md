@@ -3,6 +3,11 @@
 Warsztat pisarski, który masz zawsze przy sobie. Zbiera to, co powstaje na
 papierze, głosem i na klawiaturze, w jedno miejsce — i pamięta każdą wersję.
 
+- **Książki, dzienniki, teczki.** Książka trzyma rozdziały w kolejności:
+  konspekt z częściami, streszczeniami i etapami pracy, fiszki, czytanie całości,
+  notatki obok rękopisu, cel słów z terminem i składanie do EPUB, DOCX, PDF
+  lub Markdown. Dziennik porządkuje wpisy w czasie — oś miesięcy, kalendarz,
+  „tego dnia” — i można prowadzić ich kilka. Teczka zbiera luźne teksty.
 - **Komputer i telefon.** Aplikacja WWW, którą można zainstalować na ekranie
   głównym. Pisanie działa bez sieci; zmiany dosyłają się, gdy sieć wróci.
 - **Historia zmian.** Każdy zapis to wersja. Można je porównać, nazwać
@@ -15,6 +20,10 @@ papierze, głosem i na klawiaturze, w jedno miejsce — i pamięta każdą wersj
   ma sens i zgadza się z resztą utworu, pytania do własnego tekstu.
 - **Twoje dane.** Teksty leżą w jednym pliku SQLite na Twoim serwerze.
   W każdej chwili można je wyeksportować do zwykłych plików Markdown.
+
+**[Wypróbuj wersję pokazową](https://adam-zielonka.github.io/skryba/)** — działa
+w przeglądarce, bez konta i bez serwera, na przykładowych tekstach. Zmiany znikają
+po odświeżeniu strony, a odpowiedzi Claude są przykładowe.
 
 Skryba jest na wczesnym etapie. Interfejs jest po polsku.
 
@@ -37,7 +46,11 @@ SKRYBA_WEB_DIR=apps/web/dist SKRYBA_DATA_DIR=/var/lib/skryba \
 ```
 
 Żeby zobaczyć aplikację bez serwera, z wymyślonymi tekstami:
-`pnpm build:demo` tworzy statyczną stronę w `apps/web/dist-demo`.
+`pnpm build:demo` tworzy statyczną stronę w `apps/web/dist-demo`. Strona zakłada
+adres `/skryba/`; inny podaje zmienna `SKRYBA_BASE` (np. `SKRYBA_BASE=/ pnpm build:demo`).
+W forku na GitHubie wystarczy włączyć Pages ze źródłem „GitHub Actions” — przepływ
+`.github/workflows/pages.yml` sam opublikuje wersję pokazową pod nazwą repozytorium.
+Adresy w sekcji „O projekcie” pochodzą z pól `repository` i `homepage` głównego `package.json`.
 
 ## Logowanie
 
@@ -96,9 +109,10 @@ Serwer musi być zatrzymany na czas importu. Każdy import ma tryb próbny
 (`--dry-run`), a powtórzony niczego nie dubluje.
 
 ```bash
-# Repozytorium Git z plikami Markdown: każdy plik to utwór, historia zatwierdzeń
-# staje się historią wersji. --split dzieli wskazane pliki na utwory według nagłówków ##.
-pnpm run import git ~/teksty --data /var/lib/skryba --subdir src --split Dziennik/ --dry-run
+# Repozytorium Git z plikami Markdown: każdy plik to tekst, historia zatwierdzeń
+# staje się historią wersji, a katalog — zbiorem. --split dzieli wskazane pliki na
+# teksty według nagłówków ##, --book robi ze zbioru książkę z rozdziałami w kolejności plików.
+pnpm run import git ~/teksty --data /var/lib/skryba --subdir src --split Dziennik/ --book "Moja powieść" --dry-run
 
 # Eksport z aplikacji Dziennik (Apple Journal): katalog z Entries/ i Resources/.
 pnpm run import apple-journal ~/AppleJournalEntries --data /var/lib/skryba --shelf Dziennik --dry-run
@@ -107,6 +121,12 @@ pnpm run import apple-journal ~/AppleJournalEntries --data /var/lib/skryba --she
 pnpm run export --data /var/lib/skryba --out ~/kopia-tekstow
 ```
 
+Eksport całego Dziennika Apple nie zapisuje, do którego dziennika należał wpis,
+więc wszystkie trafiają do jednego. Podział odtworzysz na dwa sposoby: w aplikacji
+(„Zaznacz” → filtr → „Przenieś do…”, także całymi miesiącami) albo importując
+osobny eksport każdego dziennika z `--shelf <nazwa> --assign` — wpisy już obecne
+w bibliotece zostaną wtedy przeniesione do wskazanego dziennika, bez dublowania.
+
 ## Jak to jest zbudowane
 
 Układ jest wzorowany na [T3 Code](https://github.com/pingdotgg/t3code): serwer
@@ -114,7 +134,7 @@ prowadzi dziennik zdarzeń, a klient jest stale podłączony i odtwarza z niego 
 
 - `packages/core` — typy zdarzeń i czysta funkcja stanu, wspólna dla serwera i przeglądarki.
 - `apps/server` — Node.js, Hono, WebSocket, SQLite. Dziennik zdarzeń tylko do dopisywania.
-- `apps/web` — React, CodeMirror, Tailwind; kolejka zmian w IndexedDB.
+- `apps/web` — React, CodeMirror, Tailwind i komponenty [shadcn/ui](https://ui.shadcn.com/); kolejka zmian w IndexedDB.
 
 ```bash
 pnpm check    # typy i testy

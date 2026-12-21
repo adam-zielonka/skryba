@@ -10,7 +10,7 @@ export function getTheme(): Theme {
 function applyTheme(theme: Theme): void {
   const dark = theme === "dark" || (theme === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
   document.documentElement.classList.toggle("dark", dark);
-  const color = getComputedStyle(document.documentElement).getPropertyValue("--paper").trim();
+  const color = getComputedStyle(document.documentElement).getPropertyValue("--background").trim();
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", color);
 }
 

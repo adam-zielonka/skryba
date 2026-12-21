@@ -1,6 +1,13 @@
 {
   "name": "skryba",
   "version": "0.1.0",
+  "description": "Warsztat pisarski z historią wersji: książki, dzienniki i luźne teksty na komputerze i telefonie.",
+  "license": "MIT",
+  "homepage": "https://adam-zielonka.github.io/skryba/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/adam-zielonka/skryba.git"
+  },
   "private": true,
   "type": "module",
   "scripts": {
@@ -17,6 +24,7 @@
   "engines": {
     "node": ">=24"
   },
+  "packageManager": "pnpm@12.30.1",
   "devDependencies": {
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2"

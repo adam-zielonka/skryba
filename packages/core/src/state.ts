@@ -1,4 +1,4 @@
-import type { AnyDraftEvent, BlobRef, CaptureKind, EventType } from "./events.ts";
+import type { AnyDraftEvent, BlobRef, CaptureKind, EventType, OutlineItem, ShelfGoal, ShelfKind, WorkRole, WorkStatus } from "./events.ts";
 import { CLIENT_EVENT_TYPES } from "./events.ts";
 import { isIsoDate } from "./text.ts";
 
@@ -16,6 +16,10 @@ export interface Work {
   updatedAt: string;
   trashed: boolean;
   source?: string;
+  status?: WorkStatus;
+  synopsis?: string;
+  /** Miejsce w książce; brak oznacza rękopis. */
+  role?: WorkRole;
   /** Ustawione, gdy dwa urządzenia zapisały różne wersje z tej samej podstawy. */
   conflict?: { revisionId: string; otherRevisionId: string };
 }
@@ -42,19 +46,41 @@ export interface UsageMonth {
   calls: number;
 }
 
+/** Ustawienia zbioru. Zbiór bez ustawień też istnieje, dopóki ma choć jeden utwór. */
+export interface Shelf {
+  name: string;
+  kind?: ShelfKind;
+  description?: string;
+  color?: string;
+  outline?: OutlineItem[];
+  goal?: ShelfGoal;
+  author?: string;
+  subtitle?: string;
+  createdAt: string;
+}
+
 export interface Library {
   works: Record<string, Work>;
+  shelves: Record<string, Shelf>;
   captures: Record<string, Capture>;
   /** Zużycie API w podziale na miesiące, klucz RRRR-MM. */
   usage: Record<string, UsageMonth>;
 }
 
 export function emptyLibrary(): Library {
-  return { works: {}, captures: {}, usage: {} };
+  return { works: {}, shelves: {}, captures: {}, usage: {} };
 }
 
 const MAX_TEXT = 2_000_000;
 const MAX_TITLE = 300;
+const MAX_NOTE = 4000;
+const KINDS: readonly string[] = ["book", "journal", "collection"];
+const STATUSES: readonly string[] = ["idea", "draft", "revision", "done"];
+const ROLES: readonly string[] = ["manuscript", "note", "cut"];
+
+function shelfExists(lib: Library, name: string): boolean {
+  return Boolean(lib.shelves[name]) || Object.values(lib.works).some((w) => w.shelf === name);
+}
 
 /**
  * Sprawdza, czy zdarzenie ma sens w danym stanie biblioteki.
@@ -79,6 +105,8 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       if (typeof p.title !== "string" || p.title.length > MAX_TITLE) return "Zły tytuł.";
       if (typeof p.shelf !== "string" || p.shelf.length > MAX_TITLE) return "Zła półka.";
       if (p.date !== null && !isIsoDate(p.date)) return "Zła data utworu.";
+      if (p.status !== undefined && !STATUSES.includes(p.status)) return "Nieznany etap pracy.";
+      if (p.role !== undefined && !ROLES.includes(p.role)) return "Nieznane miejsce w książce.";
       return null;
     }
     case "work.revised": {
@@ -96,8 +124,48 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       if (p.tags !== undefined && !(Array.isArray(p.tags) && p.tags.every((t) => typeof t === "string"))) {
         return "Złe etykiety.";
       }
+      if (p.status !== undefined && p.status !== null && !STATUSES.includes(p.status)) return "Nieznany etap pracy.";
+      if (p.synopsis !== undefined && (typeof p.synopsis !== "string" || p.synopsis.length > MAX_NOTE)) return "Za długie streszczenie.";
+      if (p.role !== undefined && !ROLES.includes(p.role)) return "Nieznane miejsce w książce.";
       return null;
     }
+    case "shelf.set": {
+      const p = event.payload;
+      if (typeof p.shelf !== "string" || !p.shelf.trim() || p.shelf.length > MAX_TITLE) return "Zła nazwa zbioru.";
+      if (p.kind !== undefined && !KINDS.includes(p.kind)) return "Nieznany rodzaj zbioru.";
+      for (const field of [p.description, p.author, p.subtitle]) {
+        if (field !== undefined && (typeof field !== "string" || field.length > MAX_NOTE)) return "Za długi opis zbioru.";
+      }
+      if (p.outline !== undefined) {
+        if (!Array.isArray(p.outline) || p.outline.length > 5000) return "Zły konspekt.";
+        for (const item of p.outline) {
+          const ok =
+            item !== null &&
+            typeof item === "object" &&
+            ("work" in item
+              ? typeof item.work === "string"
+              : typeof item.part === "string" && item.part.length <= MAX_TITLE && typeof item.id === "string");
+          if (!ok) return "Zły konspekt.";
+        }
+      }
+      if (p.goal !== undefined && p.goal !== null) {
+        if (!Number.isFinite(p.goal.words) || p.goal.words <= 0) return "Zły cel.";
+        if (p.goal.deadline !== null && !isIsoDate(p.goal.deadline)) return "Zły termin.";
+      }
+      return null;
+    }
+    case "shelf.renamed": {
+      const p = event.payload;
+      if (typeof p.to !== "string" || !p.to.trim() || p.to.length > MAX_TITLE) return "Zła nazwa zbioru.";
+      if (!shelfExists(lib, p.from)) return "Nie ma takiego zbioru.";
+      if (p.from !== p.to && shelfExists(lib, p.to)) return "Zbiór o tej nazwie już istnieje.";
+      return null;
+    }
+    case "shelf.removed":
+      if (Object.values(lib.works).some((w) => w.shelf === event.payload.shelf && !w.trashed)) {
+        return "Zbiór nie jest pusty. Najpierw przenieś albo wyrzuć jego teksty.";
+      }
+      return null;
     case "work.trashed":
     case "work.untrashed":
     case "work.diverged":
@@ -123,6 +191,8 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       return lib.captures[event.payload.captureId] ? null : "Nie ma takiego zapisku.";
     case "ai.used":
       return null;
+    default:
+      return "Nieznany rodzaj zdarzenia.";
   }
 }
 
@@ -148,6 +218,8 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         updatedAt: event.at,
         trashed: false,
         ...(p.source ? { source: p.source } : {}),
+        ...(p.status ? { status: p.status } : {}),
+        ...(p.role && p.role !== "manuscript" ? { role: p.role } : {}),
       };
       return { ...lib, works: { ...lib.works, [work.id]: work } };
     }
@@ -169,7 +241,41 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         ...(p.shelf !== undefined ? { shelf: p.shelf } : {}),
         ...(p.date !== undefined ? { date: p.date } : {}),
         ...(p.tags !== undefined ? { tags: p.tags } : {}),
+        ...(p.synopsis !== undefined ? { synopsis: p.synopsis } : {}),
+        ...(p.status !== undefined ? { status: p.status ?? undefined } : {}),
+        ...(p.role !== undefined ? { role: p.role === "manuscript" ? undefined : p.role } : {}),
       }));
+    }
+    case "shelf.set": {
+      const { shelf: name, ...patch } = event.payload;
+      const previous: Shelf = lib.shelves[name] ?? { name, createdAt: event.at };
+      const next: Shelf = { ...previous };
+      if (patch.kind !== undefined) next.kind = patch.kind;
+      if (patch.description !== undefined) next.description = patch.description;
+      if (patch.author !== undefined) next.author = patch.author;
+      if (patch.subtitle !== undefined) next.subtitle = patch.subtitle;
+      if (patch.outline !== undefined) next.outline = patch.outline;
+      if (patch.color !== undefined) {
+        if (patch.color === null) delete next.color;
+        else next.color = patch.color;
+      }
+      if (patch.goal !== undefined) {
+        if (patch.goal === null) delete next.goal;
+        else next.goal = patch.goal;
+      }
+      return { ...lib, shelves: { ...lib.shelves, [name]: next } };
+    }
+    case "shelf.renamed": {
+      const { from, to } = event.payload;
+      if (from === to) return lib;
+      const works: Record<string, Work> = {};
+      for (const [id, work] of Object.entries(lib.works)) works[id] = work.shelf === from ? { ...work, shelf: to } : work;
+      const { [from]: moved, ...rest } = lib.shelves;
+      return { ...lib, works, shelves: moved ? { ...rest, [to]: { ...moved, name: to } } : rest };
+    }
+    case "shelf.removed": {
+      const { [event.payload.shelf]: _removed, ...rest } = lib.shelves;
+      return { ...lib, shelves: rest };
     }
     case "work.trashed":
       return patchWork(lib, event.payload.workId, (w) => ({ ...w, trashed: true }));
@@ -245,6 +351,9 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         },
       };
     }
+    default:
+      // Zdarzenie z nowszej wersji programu: starsza przeglądarka je pomija, zamiast się wysypać.
+      return lib;
   }
 }
 
@@ -263,16 +372,4 @@ function patchCapture(lib: Library, id: string, fn: (c: Capture) => Capture): Li
   const capture = lib.captures[id];
   if (!capture) return lib;
   return { ...lib, captures: { ...lib.captures, [id]: fn(capture) } };
-}
-
-/** Półki w kolejności alfabetycznej, z liczbą utworów poza koszem. */
-export function shelves(lib: Library): { name: string; count: number }[] {
-  const counts = new Map<string, number>();
-  for (const w of Object.values(lib.works)) {
-    if (w.trashed) continue;
-    counts.set(w.shelf, (counts.get(w.shelf) ?? 0) + 1);
-  }
-  return [...counts.entries()]
-    .map(([name, count]) => ({ name, count }))
-    .sort((a, b) => a.name.localeCompare(b.name, "pl"));
 }

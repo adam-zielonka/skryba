@@ -33,6 +33,10 @@ export interface GitImportOptions {
   rootShelf: string;
   /** Chwila ostatniego zatwierdzenia w repozytorium. */
   headAt: string;
+  /** Zbiory, które są książkami: rozdziały dostają kolejność z repozytorium. */
+  books?: string[];
+  /** Zbiory, które mają już ustalony rodzaj — import go nie zmienia. */
+  knownShelves?: ReadonlySet<string>;
 }
 
 interface HeadUnit extends Unit {
@@ -139,6 +143,7 @@ export function planGitImport(files: HeadFile[], changes: Change[], options: Git
 
   const events: AnyDraftEvent[] = [];
   let revisions = 0;
+  const shelves = new Map<string, { works: string[]; dated: boolean }>();
   for (const unit of units) {
     const current = normalizeText(unit.text);
     const last = unit.versions[unit.versions.length - 1];
@@ -147,6 +152,11 @@ export function planGitImport(files: HeadFile[], changes: Change[], options: Git
     }
     const collides = (byKey.get(unit.key)?.length ?? 0) > 1;
     const workId = `g-${hash(options.sourceId, unit.kind, unit.key, collides ? `${unit.date ?? ""}|${unit.path}` : "")}`;
+    const shelf = shelves.get(unit.shelf) ?? { works: [], dated: true };
+    shelf.works.push(workId);
+    // Data w nagłówku sekcji (np. data snu) odróżnia dziennik od zwykłego zbioru tekstów.
+    if (unit.date === null || unit.date === undefined) shelf.dated = false;
+    shelves.set(unit.shelf, shelf);
     let previous: string | null = null;
     unit.versions.forEach((version, index) => {
       const revisionId = `r-${hash(workId, String(index), version.at, version.text)}`;
@@ -185,5 +195,18 @@ export function planGitImport(files: HeadFile[], changes: Change[], options: Git
   // Kolejność chronologiczna w całym dzienniku; sortowanie jest stabilne,
   // więc wersje jednego utworu zachowują swoją kolejność.
   events.sort((a, b) => a.at.localeCompare(b.at));
+  // Rodzaje zbiorów na końcu dziennika: książka (z kolejnością rozdziałów), dziennik albo teczka.
+  const last = events[events.length - 1]?.at ?? options.headAt;
+  for (const [name, shelf] of shelves) {
+    if (options.knownShelves?.has(name)) continue;
+    const book = options.books?.includes(name) ?? false;
+    events.push({
+      id: `i-${hash(options.sourceId, "shelf", name)}`,
+      at: last,
+      device: DEVICE,
+      type: "shelf.set",
+      payload: book ? { shelf: name, kind: "book", outline: shelf.works.map((work) => ({ work })) } : { shelf: name, kind: shelf.dated && shelf.works.length > 1 ? "journal" : "collection" },
+    });
+  }
   return { events, works: units.length, revisions, orphanKeys: orphans.size };
 }

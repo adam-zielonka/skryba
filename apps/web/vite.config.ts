@@ -1,16 +1,39 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
-// Tryb „demo” buduje wersję pokazową: bez serwera, z przykładowymi tekstami,
-// pod ścieżką /skryba/ wspólnego podglądu.
+/** Dane do sekcji „O projekcie”: z głównego package.json, żeby fork zmieniał je w jednym miejscu. */
+export function projectInfo() {
+  const pkg = JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
+  let commit = process.env.GITHUB_SHA?.slice(0, 7) ?? "";
+  if (!commit) {
+    try {
+      commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+    } catch {
+      // Budowanie poza repozytorium: wersja bez numeru zatwierdzenia.
+    }
+  }
+  return {
+    version: String(pkg.version ?? ""),
+    commit,
+    license: String(pkg.license ?? ""),
+    repository: String(pkg.repository?.url ?? "").replace(/\.git$/, ""),
+    demo: String(pkg.homepage ?? ""),
+  };
+}
+
+// Tryb „demo” buduje wersję pokazową: bez serwera, z przykładowymi tekstami.
+// Domyślnie pod ścieżką /skryba/ (wspólny podgląd, GitHub Pages); inną podaje SKRYBA_BASE.
 export default defineConfig(({ mode }) => {
   const demo = mode === "demo";
-  const base = demo ? "/skryba/" : "/";
+  const base = demo ? (process.env.SKRYBA_BASE ?? "/skryba/") : "/";
   return {
     base,
-    define: { __DEMO__: JSON.stringify(demo) },
+    define: { __DEMO__: JSON.stringify(demo), __PROJECT__: JSON.stringify(projectInfo()) },
     plugins: [
       react(),
       tailwindcss(),
@@ -44,6 +67,7 @@ export default defineConfig(({ mode }) => {
         },
       }),
     ],
+    resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
     server: {
       port: 5174,
       proxy: { "/api": { target: "http://127.0.0.1:3004", ws: true } },

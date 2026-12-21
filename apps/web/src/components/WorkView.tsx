@@ -1,22 +1,45 @@
 import {
   ArrowLeft,
   BookOpen,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   CloudOff,
+  FolderInput,
   History,
+  Info,
+  Maximize2,
   MessageCircleQuestion,
+  Minimize2,
+  MoreHorizontal,
   ScanSearch,
   SpellCheck,
   Trash2,
   TriangleAlert,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type Origin, type Work, countWords, newId, shelves } from "@skryba/core";
-import { formatRelative, plural } from "../lib/history.ts";
-import { go } from "../lib/router.ts";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type Origin, type ShelfView, type Work, type WorkRole, countWords, manuscript, newId, shelfViews } from "@skryba/core";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+import { act, moveWorks } from "../lib/actions.ts";
+import { formatDay, formatRelative, plural } from "../lib/history.ts";
+import { ROLE_LABEL } from "../lib/meta.ts";
+import { type Route, go, href } from "../lib/router.ts";
+import { useShell } from "../shell/context.ts";
 import { sync, useSync } from "../sync.ts";
 import { AskPanel, CoherencePanel, DictionaryPanel, ProofreadPanel } from "./AiPanels.tsx";
 import { Editor, type EditorHandle } from "./Editor.tsx";
 import { HistoryPanel, RevisionDiff, useRevisions } from "./HistoryPanel.tsx";
+import { StatusMenu } from "./bits.tsx";
+import { MoveDialog, ShelfMark } from "./shelf.tsx";
+import { Modal } from "./ui.tsx";
 
 type PanelName = "history" | "proofread" | "dictionary" | "coherence" | "ask";
 
@@ -35,6 +58,8 @@ const TOOLS: { name: PanelName; label: string; icon: typeof History }[] = [
 
 export function WorkView({ work }: { work: Work }) {
   const { library, link, pendingCount } = useSync();
+  const shell = useShell();
+  const [dialog, setDialog] = useState<"details" | "move" | null>(null);
   const editor = useRef<EditorHandle>(null);
   const [panel, setPanel] = useState<PanelName | null>(null);
   const [selectedRevision, setSelectedRevision] = useState<string | null>(null);
@@ -137,12 +162,12 @@ export function WorkView({ work }: { work: Work }) {
   }, []);
 
   const history = useRevisions(work, panel === "history", refresh);
-  const shelfNames = useMemo(() => shelves(library).map((s) => s.name), [library]);
+  const shelf = useMemo(() => shelfViews(library).find((s) => s.name === work.shelf), [library, work.shelf]);
+  const place = useMemo(() => placeOf(library, shelf, work), [library, shelf, work]);
+  const focus = shell.focus;
+  const shelfRoute: Route = shelf ? { name: "shelf", shelf: shelf.name } : { name: "home" };
 
-  const update = (patch: { title?: string; shelf?: string; date?: string | null }) => {
-    const reason = sync().dispatch("work.updated", { workId, ...patch });
-    if (reason) sync().notify(reason);
-  };
+  const update = (patch: { title?: string; date?: string | null }) => act("work.updated", { workId, ...patch });
 
   const takeIncoming = () => {
     editor.current?.setText(work.text);
@@ -162,6 +187,31 @@ export function WorkView({ work }: { work: Work }) {
     setSelectedRevision(null);
   };
 
+  const setFocus = shell.setFocus;
+  const enterFocus = () => {
+    setPanel(null);
+    setSelectedRevision(null);
+    setFocus(true);
+    editor.current?.focus();
+  };
+
+  // Escape wychodzi z trybu skupienia.
+  useEffect(() => {
+    if (!focus) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setFocus(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [focus, setFocus]);
+
+  const trash = () => {
+    commit();
+    if (!act("work.trashed", { workId })) return;
+    sync().notify(`„${work.title || "Bez tytułu"}” jest w koszu. Przywrócisz go w Ustawieniach.`);
+    go(shelfRoute);
+  };
+
   const status = dirty
     ? "Piszesz… zapis za chwilę"
     : link === "online"
@@ -170,111 +220,176 @@ export function WorkView({ work }: { work: Work }) {
         : `Zapisano ${formatRelative(work.updatedAt)}`
       : "Zapisano na tym urządzeniu";
 
+  const step = (target: Work | undefined, label: string, Icon: typeof ChevronLeft) => (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        {target ? (
+          <Button asChild variant="ghost" size="icon-sm">
+            <a href={href({ name: "work", workId: target.id })} aria-label={`${label}: ${target.title || "Bez tytułu"}`}>
+              <Icon />
+            </a>
+          </Button>
+        ) : (
+          <Button variant="ghost" size="icon-sm" disabled aria-label={label}>
+            <Icon />
+          </Button>
+        )}
+      </TooltipTrigger>
+      <TooltipContent>{target ? `${label}: ${target.title || "Bez tytułu"}` : label}</TooltipContent>
+    </Tooltip>
+  );
+
   return (
-    <div className="flex h-full min-h-0">
-      <section className="flex min-w-0 flex-1 flex-col">
-        <header className="border-b border-line bg-paper safe-top">
-          <div className="flex items-center gap-1 px-2 pt-2 min-[900px]:px-4">
-            <button type="button" className="btn-ghost min-[900px]:hidden" onClick={() => go({ name: "library" })} aria-label="Wróć do biblioteki">
-              <ArrowLeft className="size-5" aria-hidden />
-            </button>
-            <input
-              key={`title-${work.id}`}
-              className="min-w-0 flex-1 rounded-md bg-transparent px-2 py-1 font-serif text-xl font-semibold placeholder:text-ink-3 hover:bg-paper-2 focus:bg-paper-2 min-[900px]:text-2xl"
-              defaultValue={work.title}
-              placeholder="Tytuł"
-              aria-label="Tytuł utworu"
-              onBlur={(event) => {
-                const title = event.target.value.trim();
-                if (title !== work.title) update({ title });
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.currentTarget.blur();
-                  editor.current?.focus();
-                }
-              }}
-            />
-            <button
-              type="button"
-              className="btn-ghost"
-              aria-label="Przenieś do kosza"
-              title="Przenieś do kosza"
-              onClick={() => {
-                commit();
-                const reason = sync().dispatch("work.trashed", { workId });
-                if (reason) sync().notify(reason);
-                else {
-                  sync().notify(`„${work.title || "Bez tytułu"}” jest w koszu. Przywrócisz go w Ustawieniach.`);
-                  go({ name: "library" });
-                }
-              }}
-            >
-              <Trash2 className="size-4.5" aria-hidden />
-            </button>
+    <div className={cn("flex h-full min-h-0", focus && "focus-mode")}>
+      <section className="relative flex min-w-0 flex-1 flex-col">
+        {focus ? (
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-end p-2 safe-top">
+            <Button variant="ghost" size="sm" className="pointer-events-auto text-muted-foreground opacity-60 hover:opacity-100 focus-visible:opacity-100" onClick={() => setFocus(false)}>
+              <Minimize2 data-icon="inline-start" /> Wyjdź ze skupienia
+            </Button>
           </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-1 text-sm text-ink-2 min-[900px]:px-6">
-            <label className="flex items-center gap-1.5">
-              <span className="text-ink-3">Półka</span>
+        ) : (
+          <header className="border-b bg-background safe-top">
+            <div className="flex h-12 items-center gap-1 pr-2 pl-1 md:pl-4">
+              <Button asChild variant="ghost" size="icon" className="shrink-0 md:hidden">
+                <a href={href(shelfRoute)} aria-label={`Wróć: ${work.shelf}`}>
+                  <ArrowLeft />
+                </a>
+              </Button>
+              <nav className="flex min-w-0 flex-1 items-center gap-1 text-sm" aria-label="Położenie tekstu">
+                <a href={href(shelfRoute)} className={cn("flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 font-medium text-muted-foreground hover:bg-accent hover:text-foreground", place.chapters && "max-md:hidden")}>
+                  {shelf && <ShelfMark shelf={shelf} />}
+                  <span className="truncate">{work.shelf}</span>
+                </a>
+                {place.chapters ? (
+                  <>
+                    <ChevronRight className="size-3.5 shrink-0 text-ink-3 max-md:hidden" aria-hidden />
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button variant="ghost" size="sm" className="shrink-0 gap-1 px-1.5 text-sm font-medium">
+                          Rozdział {place.number} z {place.chapters.length} <ChevronDown className="size-3 opacity-60" aria-hidden />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="max-h-[60dvh] w-72">
+                        {place.items.map((item) =>
+                          item.type === "part" ? (
+                            <DropdownMenuLabel key={item.id} className="text-xs tracking-wide uppercase">
+                              {item.title}
+                            </DropdownMenuLabel>
+                          ) : (
+                            <DropdownMenuItem key={item.work.id} onSelect={() => go({ name: "work", workId: item.work.id })}>
+                              <span className="w-5 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{item.number}</span>
+                              <span className="min-w-0 flex-1 truncate">{item.work.title || "Bez tytułu"}</span>
+                              {item.work.id === work.id && <Check className="ml-auto" />}
+                            </DropdownMenuItem>
+                          ),
+                        )}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </>
+                ) : place.label ? (
+                  <>
+                    <ChevronRight className="size-3.5 shrink-0 text-ink-3" aria-hidden />
+                    <span className="shrink-0 px-1 text-muted-foreground">{place.label}</span>
+                  </>
+                ) : null}
+              </nav>
+              {place.siblings && (
+                <div className="flex shrink-0 items-center">
+                  {step(place.previous, place.previousLabel, ChevronLeft)}
+                  {step(place.next, place.nextLabel, ChevronRight)}
+                </div>
+              )}
+              <StatusMenu work={work} compact dense />
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon" aria-label="Więcej działań">
+                    <MoreHorizontal />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-52">
+                  <DropdownMenuItem onSelect={() => setDialog("details")}>
+                    <Info /> Szczegóły tekstu
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setDialog("move")}>
+                    <FolderInput /> Przenieś do…
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={enterFocus}>
+                    <Maximize2 /> Tryb skupienia
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={trash}>
+                    <Trash2 /> Do kosza
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 px-2 md:px-4">
               <input
-                key={`shelf-${work.id}-${work.shelf}`}
-                className="w-32 rounded-md bg-transparent px-1.5 py-1 hover:bg-paper-2 focus:bg-paper-2"
-                defaultValue={work.shelf}
-                list="shelf-names"
+                key={`title-${work.id}`}
+                className="min-w-0 flex-1 rounded-md bg-transparent px-2 py-1 font-serif text-xl font-semibold placeholder:text-ink-3 hover:bg-muted focus:bg-muted focus:outline-none md:text-2xl"
+                defaultValue={work.title}
+                placeholder="Tytuł"
+                aria-label="Tytuł utworu"
                 onBlur={(event) => {
-                  const shelf = event.target.value.trim() || "Szkice";
-                  if (shelf !== work.shelf) update({ shelf });
+                  const title = event.target.value.trim();
+                  if (title !== work.title) update({ title });
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") {
+                    event.currentTarget.blur();
+                    editor.current?.focus();
+                  }
                 }}
               />
-              <datalist id="shelf-names">
-                {shelfNames.map((name) => (
-                  <option key={name} value={name} />
-                ))}
-              </datalist>
-            </label>
-            <label className="flex items-center gap-1.5">
-              <span className="text-ink-3">Data</span>
-              <input
-                type="date"
-                className="rounded-md bg-transparent px-1.5 py-1 hover:bg-paper-2 focus:bg-paper-2"
-                value={work.date ?? ""}
-                onChange={(event) => update({ date: event.target.value || null })}
-              />
-            </label>
-          </div>
-          <nav className="flex gap-1 overflow-x-auto px-2 pb-2 min-[900px]:px-4" aria-label="Narzędzia">
-            {TOOLS.map((tool) => (
-              <button
-                key={tool.name}
-                type="button"
-                aria-pressed={panel === tool.name}
-                onClick={() => toggle(tool.name)}
-                className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-lg px-3 text-sm font-medium transition-colors ${
-                  panel === tool.name ? "bg-ink text-paper" : "text-ink-2 hover:bg-paper-3 hover:text-ink"
-                }`}
-              >
-                <tool.icon className="size-4" aria-hidden /> {tool.label}
-              </button>
-            ))}
-          </nav>
-        </header>
+              {(shelf?.kind === "journal" || work.date) && (
+                <input
+                  type="date"
+                  aria-label="Data wpisu"
+                  className="h-8 shrink-0 rounded-md bg-transparent px-2 text-sm text-muted-foreground hover:bg-muted focus:bg-muted focus:outline-none"
+                  value={work.date ?? ""}
+                  onChange={(event) => update({ date: event.target.value || null })}
+                />
+              )}
+            </div>
+            <nav className="flex gap-0.5 overflow-x-auto px-2 pt-1 pb-2 md:px-4" aria-label="Narzędzia">
+              {TOOLS.map((tool) => (
+                <Button key={tool.name} variant={panel === tool.name ? "secondary" : "ghost"} size="sm" aria-pressed={panel === tool.name} onClick={() => toggle(tool.name)} className={cn("shrink-0", panel !== tool.name && "text-muted-foreground")}>
+                  <tool.icon data-icon="inline-start" /> {tool.label}
+                </Button>
+              ))}
+            </nav>
+          </header>
+        )}
 
         {work.conflict && (
-          <Banner tone="warn">
-            <span>Ten utwór zapisano równolegle na dwóch urządzeniach. Obie wersje są w historii — nic nie przepadło.</span>
-            <button type="button" className="btn" onClick={() => { setPanel("history"); setSelectedRevision(work.conflict?.otherRevisionId ?? null); }}>
+          <Banner>
+            <span>Ten tekst zapisano równolegle na dwóch urządzeniach. Obie wersje są w historii — nic nie przepadło.</span>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => {
+                setFocus(false);
+                setPanel("history");
+                setSelectedRevision(work.conflict?.otherRevisionId ?? null);
+              }}
+            >
               Pokaż drugą wersję
             </button>
-            <button type="button" className="btn" onClick={() => sync().dispatch("work.conflict-resolved", { workId })}>
+            <button type="button" className="btn" onClick={() => act("work.conflict-resolved", { workId })}>
               Zostaw bieżącą
             </button>
           </Banner>
         )}
         {incoming && (
-          <Banner tone="warn">
+          <Banner>
             <span>Na innym urządzeniu zapisano nowszą wersję, a tutaj masz niezapisane zmiany.</span>
-            <button type="button" className="btn" onClick={takeIncoming}>Wczytaj tamtą</button>
-            <button type="button" className="btn" onClick={commit}>Zapisz moją jako nowszą</button>
+            <button type="button" className="btn" onClick={takeIncoming}>
+              Wczytaj tamtą
+            </button>
+            <button type="button" className="btn" onClick={commit}>
+              Zapisz moją jako nowszą
+            </button>
           </Banner>
         )}
 
@@ -283,7 +398,7 @@ export function WorkView({ work }: { work: Work }) {
             <Editor ref={editor} docKey={work.id} initialText={work.text} onChange={onChange} />
           </div>
           {selectedRevision && (
-            <div className="absolute inset-0 bg-paper">
+            <div className="absolute inset-0 bg-background">
               <RevisionDiff
                 work={work}
                 revisions={history.revisions}
@@ -305,7 +420,7 @@ export function WorkView({ work }: { work: Work }) {
           )}
         </div>
 
-        <footer className="flex items-center justify-between gap-3 border-t border-line bg-paper px-4 py-1.5 text-xs text-ink-3 safe-bottom">
+        <footer className={cn("flex items-center justify-between gap-3 px-4 py-1.5 text-xs text-ink-3 safe-bottom", focus ? "opacity-70" : "border-t bg-background")}>
           <span className="tabular-nums">{plural(words, "słowo", "słowa", "słów")}</span>
           <span className="inline-flex items-center gap-1.5" aria-live="polite">
             {link !== "online" && <CloudOff className="size-3.5" aria-hidden />}
@@ -323,8 +438,8 @@ export function WorkView({ work }: { work: Work }) {
           onSelect={(id) => {
             commit();
             setSelectedRevision(id);
-            // Na wąskim ekranie panel zasłania porównanie, więc po wyborze go chowamy.
-            if (id && window.matchMedia("(max-width: 1099px)").matches) setPanel(null);
+            // Na węższym ekranie panel zasłania porównanie, więc po wyborze go chowamy.
+            if (id && window.matchMedia("(max-width: 1279px)").matches) setPanel(null);
           }}
           onClose={() => {
             setPanel(null);
@@ -345,13 +460,129 @@ export function WorkView({ work }: { work: Work }) {
       {panel === "dictionary" && <DictionaryPanel work={work} editor={editor} onClose={() => setPanel(null)} />}
       {panel === "coherence" && <CoherencePanel work={work} editor={editor} onClose={() => setPanel(null)} />}
       {panel === "ask" && <AskPanel work={work} editor={editor} onClose={() => setPanel(null)} />}
+
+      {dialog === "details" && <DetailsDialog work={work} shelf={shelf} onClose={() => setDialog(null)} />}
+      {dialog === "move" && (
+        <MoveDialog
+          count={1}
+          from={work.shelf}
+          onClose={() => setDialog(null)}
+          onMove={(target) => {
+            if (moveWorks([workId], target)) sync().notify(`Przeniesiono do „${target}”.`);
+            setDialog(null);
+          }}
+        />
+      )}
     </div>
   );
 }
 
-function Banner({ tone, children }: { tone: "warn"; children: React.ReactNode }) {
+interface Place {
+  /** Rozdziały książki, gdy tekst jest rozdziałem rękopisu. */
+  chapters: Work[] | null;
+  items: ReturnType<typeof manuscript>["items"];
+  number: number;
+  /** Opis miejsca, gdy tekst nie jest rozdziałem (notatka, odłożony fragment). */
+  label: string | null;
+  siblings: boolean;
+  previous: Work | undefined;
+  next: Work | undefined;
+  previousLabel: string;
+  nextLabel: string;
+}
+
+/** Gdzie tekst leży w swoim zbiorze i co jest przed nim i po nim. */
+function placeOf(library: Parameters<typeof manuscript>[0], shelf: ShelfView | undefined, work: Work): Place {
+  const none: Place = { chapters: null, items: [], number: 0, label: null, siblings: false, previous: undefined, next: undefined, previousLabel: "", nextLabel: "" };
+  if (!shelf) return none;
+  if (shelf.kind === "book") {
+    const book = manuscript(library, shelf.name);
+    const index = book.chapters.findIndex((w) => w.id === work.id);
+    if (index < 0) return { ...none, label: ROLE_LABEL[work.role ?? "note"] };
+    return { ...none, chapters: book.chapters, items: book.items, number: index + 1, siblings: true, previous: book.chapters[index - 1], next: book.chapters[index + 1], previousLabel: "Poprzedni rozdział", nextLabel: "Następny rozdział" };
+  }
+  if (shelf.kind === "journal" && work.date) {
+    const dated = shelf.works.filter((w) => w.date !== null).sort((a, b) => (a.date as string).localeCompare(b.date as string) || a.createdAt.localeCompare(b.createdAt));
+    const index = dated.findIndex((w) => w.id === work.id);
+    return { ...none, siblings: dated.length > 1, previous: dated[index - 1], next: dated[index + 1], previousLabel: "Wcześniejszy wpis", nextLabel: "Późniejszy wpis" };
+  }
+  return none;
+}
+
+const ROLES: WorkRole[] = ["manuscript", "note", "cut"];
+
+function DetailsDialog({ work, shelf, onClose }: { work: Work; shelf: ShelfView | undefined; onClose(): void }) {
+  const [synopsis, setSynopsis] = useState(work.synopsis ?? "");
+  const [tags, setTags] = useState(work.tags.join(", "));
+  const [date, setDate] = useState(work.date ?? "");
+  const [role, setRole] = useState<WorkRole>(work.role ?? "manuscript");
+
+  const save = (event: FormEvent) => {
+    event.preventDefault();
+    const nextTags = [...new Set(tags.split(",").map((tag) => tag.trim().replace(/^#/, "")).filter(Boolean))];
+    const ok = act("work.updated", {
+      workId: work.id,
+      ...(synopsis.trim() !== (work.synopsis ?? "") ? { synopsis: synopsis.trim() } : {}),
+      ...(nextTags.join("\n") !== work.tags.join("\n") ? { tags: nextTags } : {}),
+      ...((date || null) !== work.date ? { date: date || null } : {}),
+      ...(role !== (work.role ?? "manuscript") ? { role } : {}),
+    });
+    if (ok) onClose();
+  };
+
   return (
-    <div className={`flex flex-wrap items-center gap-2 border-b border-line px-4 py-2 text-sm ${tone === "warn" ? "bg-warn-soft text-warn" : ""}`} role="status">
+    <Modal title="Szczegóły tekstu" onClose={onClose}>
+      <form onSubmit={save} className="flex flex-col gap-4">
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="work-synopsis">Streszczenie</Label>
+          <Textarea id="work-synopsis" rows={3} value={synopsis} onChange={(e) => setSynopsis(e.target.value)} placeholder="Jedno–dwa zdania: o czym jest ten tekst. Widać je w konspekcie i na fiszkach." maxLength={2000} />
+        </div>
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="work-tags">Etykiety</Label>
+          <Input id="work-tags" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="np. morze, dzieciństwo" />
+          <p className="text-xs text-muted-foreground">Oddziel przecinkami. Po etykietach można filtrować listy tekstów.</p>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="work-date">Data</Label>
+            <Input id="work-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          </div>
+          {shelf?.kind === "book" && (
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="work-role">Miejsce w książce</Label>
+              <Select value={role} onValueChange={(value) => setRole(value as WorkRole)}>
+                <SelectTrigger id="work-role" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {ROLES.map((option) => (
+                    <SelectItem key={option} value={option}>
+                      {ROLE_LABEL[option]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+        </div>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          Utworzono {formatDay(work.createdAt)} · {plural(work.revisionCount, "wersja", "wersje", "wersji")} w historii
+          {work.source ? ` · źródło: ${work.source}` : ""}
+        </p>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>
+            Anuluj
+          </Button>
+          <Button type="submit">Zapisz</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function Banner({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-b bg-warn-soft px-4 py-2 text-sm text-warn" role="status">
       <TriangleAlert className="size-4 shrink-0" aria-hidden />
       {children}
     </div>

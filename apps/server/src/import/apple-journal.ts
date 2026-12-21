@@ -180,10 +180,18 @@ export interface JournalPlan {
   empty: number;
   /** Ta sama data i tytuł co istniejący utwór, ale wyraźnie inna treść: osobny utwór. */
   lookalikes: number;
+  /** Wpisy już obecne w bibliotece, przeniesione do wskazanego dziennika (opcja `assign`). */
+  moved: number;
 }
 
 export interface JournalOptions {
   shelf: string;
+  /**
+   * Przenosi do `shelf` także wpisy, które już są w bibliotece. Eksport całego
+   * Dziennika Apple nie zapisuje, do którego dziennika należał wpis — podział
+   * odtwarza się, eksportując każdy dziennik osobno i importując go z tą opcją.
+   */
+  assign?: boolean;
   /** Chwila importu; od niej liczą się nowe wersje dopasowanych utworów. */
   now: string;
   /** Zamienia nazwę pliku ze zdjęciem na odnośnik Markdown (albo null, gdy pliku brak). */
@@ -203,7 +211,15 @@ function hash(...parts: string[]): string {
  * a przy samym tytule dodatkowo po podobieństwie treści) i planuje zdarzenia.
  */
 export function planJournalImport(entries: JournalEntry[], library: Library, options: JournalOptions): JournalPlan {
-  const plan: JournalPlan = { events: [], created: 0, revised: 0, unchanged: 0, empty: 0, lookalikes: 0 };
+  const plan: JournalPlan = { events: [], created: 0, revised: 0, unchanged: 0, empty: 0, lookalikes: 0, moved: 0 };
+  if (library.shelves[options.shelf]?.kind === undefined) {
+    plan.events.push({ id: `j-${hash("shelf", options.shelf)}`, at: options.now, device: DEVICE, type: "shelf.set", payload: { shelf: options.shelf, kind: "journal" } });
+  }
+  const assign = (work: Work) => {
+    if (!options.assign || work.trashed || work.shelf === options.shelf) return;
+    plan.events.push({ id: `j-${hash("assign", work.id, options.shelf)}`, at: options.now, device: DEVICE, type: "work.updated", payload: { workId: work.id, shelf: options.shelf } });
+    plan.moved++;
+  };
   const works = Object.values(library.works).filter((w) => !w.trashed);
   const byTitle = new Map<string, Work[]>();
   for (const work of works) {
@@ -243,6 +259,7 @@ export function planJournalImport(entries: JournalEntry[], library: Library, opt
 
     if (match) {
       taken.add(match.id);
+      assign(match);
       if (match.date === null) {
         plan.events.push({
           id: `j-${hash("date", match.id, entry.date)}`,
@@ -276,8 +293,10 @@ export function planJournalImport(entries: JournalEntry[], library: Library, opt
     }
 
     const workId = `j-${hash("journal", entry.file)}`;
-    if (library.works[workId]) {
+    const earlier = library.works[workId];
+    if (earlier) {
       // Wpis zaimportowany wcześniej (także gdy utwór został potem zmieniony lub wyrzucony).
+      assign(earlier);
       plan.unchanged++;
       continue;
     }

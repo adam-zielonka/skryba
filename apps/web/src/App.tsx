@@ -1,45 +1,105 @@
-import { Feather, PenLine, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { type ShelfKind, shelfViews } from "@skryba/core";
+import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { CaptureSheet } from "./components/Capture.tsx";
 import { Inbox } from "./components/Inbox.tsx";
-import { Library } from "./components/Library.tsx";
 import { Settings } from "./components/Settings.tsx";
 import { WorkView } from "./components/WorkView.tsx";
+import { NewShelfDialog } from "./components/shelf.tsx";
 import { Hint, Spinner } from "./components/ui.tsx";
-import { go, useRoute } from "./lib/router.ts";
+import { go, href, useRoute } from "./lib/router.ts";
+import { AppSidebar } from "./shell/AppSidebar.tsx";
+import { CommandPalette } from "./shell/CommandPalette.tsx";
+import { MobileTabs } from "./shell/MobileTabs.tsx";
+import { type Shell, ShellContext } from "./shell/context.ts";
 import { sync, useSync } from "./sync.ts";
+import { BookView } from "./views/Book.tsx";
+import { CollectionView } from "./views/Collection.tsx";
+import { Home } from "./views/Home.tsx";
+import { JournalView } from "./views/Journal.tsx";
+import { Writing } from "./views/Writing.tsx";
+
+const SIDEBAR_KEY = "skryba.sidebar";
 
 export function App() {
   const state = useSync();
   const route = useRoute();
   const [capturing, setCapturing] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [newShelf, setNewShelf] = useState<ShelfKind | null>(null);
+  const [focus, setFocus] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem(SIDEBAR_KEY) !== "0");
   const demo = sync().backend.demo;
 
+  const shelves = useMemo(() => shelfViews(state.library), [state.library]);
   const work = route.name === "work" ? state.library.works[route.workId] : undefined;
+  const shelf = route.name === "shelf" ? shelves.find((s) => s.name === route.shelf) : undefined;
+  const journals = shelves.filter((s) => s.kind === "journal");
+  const inboxCount = useMemo(() => Object.values(state.library.captures).filter((c) => c.status !== "filed" && c.status !== "discarded").length, [state.library.captures]);
 
-  // Adres nieistniejącego lub wyrzuconego utworu prowadzi z powrotem do biblioteki.
+  // Adres nieistniejącego tekstu albo zbioru prowadzi z powrotem na stronę główną.
+  const lost = state.ready && ((route.name === "work" && (!work || work.trashed)) || (route.name === "shelf" && !shelf));
   useEffect(() => {
-    if (state.ready && route.name === "work" && (!work || work.trashed)) go({ name: "library" });
-  }, [state.ready, route.name, work]);
+    if (lost) go({ name: "home" });
+  }, [lost]);
+
+  // Tryb skupienia dotyczy tylko pisania.
+  useEffect(() => {
+    if (route.name !== "work") setFocus(false);
+  }, [route.name]);
 
   useEffect(() => {
-    document.title = work ? `${work.title || "Bez tytułu"} — Skryba` : "Skryba";
-  }, [work]);
+    const name = work ? work.title || "Bez tytułu" : shelf ? shelf.name : null;
+    document.title = name ? `${name} — Skryba` : "Skryba";
+  }, [work, shelf]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setSearching((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Komunikaty znikają same; dłuższe zostają dłużej.
+  const notice = state.notice;
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => sync().clearNotice(), Math.max(5000, notice.length * 70));
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const shell = useMemo<Shell>(
+    () => ({
+      capture: () => setCapturing(true),
+      search: () => setSearching(true),
+      newShelf: setNewShelf,
+      focus,
+      setFocus,
+    }),
+    [focus],
+  );
 
   if (!state.ready) {
     return (
       <div className="grid h-full place-items-center p-8 text-center">
         {state.needsNetwork ? (
-          <div className="max-w-sm space-y-3">
+          <div className="flex max-w-sm flex-col items-center gap-3">
             <p className="font-serif text-2xl font-semibold">Skryba</p>
-            <Hint>
-              Pierwsze uruchomienie na tym urządzeniu wymaga połączenia z serwerem, żeby pobrać bibliotekę. Potem pisać
-              można także bez sieci.
-            </Hint>
+            <Hint>Pierwsze uruchomienie na tym urządzeniu wymaga połączenia z serwerem, żeby pobrać bibliotekę. Potem pisać można także bez sieci.</Hint>
             {state.link === "auth" ? (
-              <a className="btn-primary" href="/api/login">Zaloguj się ponownie</a>
+              <a className="btn-primary" href="/api/login">
+                Zaloguj się ponownie
+              </a>
             ) : (
-              <button type="button" className="btn-primary" onClick={() => location.reload()}>Spróbuj ponownie</button>
+              <button type="button" className="btn-primary" onClick={() => location.reload()}>
+                Spróbuj ponownie
+              </button>
             )}
           </div>
         ) : (
@@ -49,72 +109,79 @@ export function App() {
     );
   }
 
-  const onLibrary = route.name === "library";
+  const activeShelf = shelf?.name ?? (work && !work.trashed ? work.shelf : null);
+  const activeKind = shelves.find((s) => s.name === activeShelf)?.kind;
+  const tab =
+    route.name === "home"
+      ? "home"
+      : route.name === "inbox"
+        ? "inbox"
+        : route.name === "journal" || activeKind === "journal"
+          ? "journal"
+          : route.name === "writing" || activeKind === "book" || activeKind === "collection"
+            ? "writing"
+            : null;
+  const writing = route.name === "work";
+
   return (
-    <div className="flex h-full flex-col">
-      {demo && (
-        <p className="bg-ink px-4 py-1.5 text-center text-xs font-medium text-paper">
-          Wersja pokazowa z przykładowymi tekstami. Zmiany znikają po odświeżeniu strony, a odpowiedzi Claude są przykładowe.
-        </p>
-      )}
-      {state.link === "auth" && (
-        <p className="flex flex-wrap items-center justify-center gap-3 bg-warn-soft px-4 py-2 text-sm text-warn" role="alert">
-          Logowanie wygasło. Twoje zmiany są bezpieczne na tym urządzeniu i wyślą się po zalogowaniu.
-          <a className="btn" href="/api/login">Zaloguj się ponownie</a>
-        </p>
-      )}
-      <div className="flex min-h-0 flex-1">
-        <div className={`min-h-0 w-full min-[900px]:block min-[900px]:w-[21rem] min-[900px]:shrink-0 min-[900px]:border-r min-[900px]:border-line ${onLibrary ? "" : "hidden"}`}>
-          <Library route={route} />
-        </div>
-        <main className={`min-h-0 min-w-0 flex-1 ${onLibrary ? "hidden min-[900px]:block" : ""}`}>
-          {route.name === "work" && work && !work.trashed && <WorkView key={work.id} work={work} />}
-          {route.name === "inbox" && <Inbox />}
-          {route.name === "settings" && <Settings />}
-          {onLibrary && <Welcome onCapture={() => setCapturing(true)} />}
-        </main>
-      </div>
+    <ShellContext.Provider value={shell}>
+      <TooltipProvider delayDuration={400}>
+        <SidebarProvider
+          open={sidebarOpen}
+          onOpenChange={(open) => {
+            setSidebarOpen(open);
+            localStorage.setItem(SIDEBAR_KEY, open ? "1" : "0");
+          }}
+          className="h-dvh min-h-0 overflow-hidden"
+        >
+          {!focus && <AppSidebar route={route} shelves={shelves} activeShelf={activeShelf} inboxCount={inboxCount} state={state} />}
+          <SidebarInset className="h-full min-w-0 overflow-hidden">
+            {demo && !focus && (
+              <p className="shrink-0 border-b bg-muted px-4 py-1.5 text-center text-xs font-medium text-muted-foreground safe-top">
+                Wersja pokazowa z przykładowymi tekstami. Zmiany znikają po odświeżeniu strony, a odpowiedzi Claude są przykładowe.{" "}
+                <a className="underline underline-offset-2 hover:text-foreground" href={href({ name: "settings" })}>
+                  O projekcie
+                </a>
+              </p>
+            )}
+            {state.link === "auth" && (
+              <p className="flex shrink-0 flex-wrap items-center justify-center gap-3 bg-warn-soft px-4 py-2 text-sm text-warn" role="alert">
+                Logowanie wygasło. Twoje zmiany są bezpieczne na tym urządzeniu i wyślą się po zalogowaniu.
+                <a className="btn" href="/api/login">
+                  Zaloguj się ponownie
+                </a>
+              </p>
+            )}
+            <div className="min-h-0 flex-1">
+              {route.name === "home" && <Home library={state.library} shelves={shelves} inboxCount={inboxCount} />}
+              {route.name === "writing" && <Writing library={state.library} shelves={shelves} />}
+              {route.name === "journal" && <JournalView key="wszystkie" shelves={shelves} current={journals.length === 1 ? (journals[0] ?? null) : null} />}
+              {shelf?.kind === "book" && <BookView key={shelf.name} shelf={shelf} library={state.library} />}
+              {shelf?.kind === "journal" && <JournalView key={shelf.name} shelves={shelves} current={shelf} />}
+              {shelf?.kind === "collection" && <CollectionView key={shelf.name} shelf={shelf} />}
+              {route.name === "work" && work && !work.trashed && <WorkView key={work.id} work={work} />}
+              {route.name === "inbox" && <Inbox />}
+              {route.name === "settings" && <Settings />}
+            </div>
+            {!writing && <MobileTabs active={tab} inboxCount={inboxCount} />}
+          </SidebarInset>
+        </SidebarProvider>
 
-      <button
-        type="button"
-        onClick={() => setCapturing(true)}
-        className={`fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-20 min-h-14 items-center gap-2 rounded-full bg-accent px-5 text-base font-semibold text-accent-ink shadow-lg shadow-black/20 transition-transform active:scale-95 min-[900px]:right-auto min-[900px]:left-[20rem] min-[900px]:inline-flex min-[900px]:-translate-x-full ${
-          route.name === "work" ? "hidden" : "inline-flex"
-        }`}
-      >
-        <PenLine className="size-5" aria-hidden /> Zapisek
-      </button>
+        <CommandPalette open={searching} onOpenChange={setSearching} library={state.library} shelves={shelves} />
+        {capturing && <CaptureSheet onClose={() => setCapturing(false)} stay={writing} />}
+        {newShelf && <NewShelfDialog initialKind={newShelf} onClose={() => setNewShelf(null)} />}
 
-      {capturing && <CaptureSheet onClose={() => setCapturing(false)} />}
-
-      {state.notice && (
-        <div className="fixed inset-x-0 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-50 flex justify-center px-4" role="status">
-          <div className="flex max-w-md items-start gap-2 rounded-xl bg-ink px-4 py-3 text-sm text-paper shadow-lg">
-            <span className="leading-relaxed">{state.notice}</span>
-            <button type="button" className="-mr-1 shrink-0 p-0.5" onClick={() => sync().clearNotice()} aria-label="Zamknij komunikat">
-              <X className="size-4" aria-hidden />
-            </button>
+        {state.notice && (
+          <div className={`pointer-events-none fixed inset-x-0 z-[60] flex justify-center px-4 ${writing ? "bottom-[calc(3rem+env(safe-area-inset-bottom))]" : "bottom-[calc(5rem+env(safe-area-inset-bottom))] md:bottom-6"}`} role="status">
+            <div className="pointer-events-auto flex max-w-md items-start gap-2 rounded-xl bg-foreground px-4 py-3 text-sm text-background shadow-lg">
+              <span className="leading-relaxed">{state.notice}</span>
+              <button type="button" className="-mr-1 shrink-0 rounded p-0.5 hover:bg-background/15" onClick={() => sync().clearNotice()} aria-label="Zamknij komunikat">
+                <X className="size-4" aria-hidden />
+              </button>
+            </div>
           </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Welcome({ onCapture }: { onCapture(): void }) {
-  return (
-    <div className="grid h-full place-items-center p-10">
-      <div className="max-w-md space-y-4 text-center">
-        <Feather className="mx-auto size-10 text-accent" aria-hidden />
-        <p className="font-serif text-3xl font-semibold">Co dziś napiszesz?</p>
-        <Hint>
-          Wybierz utwór z biblioteki po lewej albo złap nową myśl. Każda zmiana zapisuje się sama i trafia do historii
-          utworu, więc do każdej wersji można wrócić.
-        </Hint>
-        <button type="button" className="btn-primary" onClick={onCapture}>
-          <PenLine className="size-4" aria-hidden /> Nowy zapisek
-        </button>
-      </div>
-    </div>
+        )}
+      </TooltipProvider>
+    </ShellContext.Provider>
   );
 }

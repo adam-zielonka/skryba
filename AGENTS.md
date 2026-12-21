@@ -11,6 +11,21 @@ Interfejs i komunikaty są po polsku.
   jedynym źródłem prawdy; stan biblioteki powstaje z jego odtworzenia.
 - `apps/web` — React + CodeMirror. Zmiany idą do lokalnej kolejki (IndexedDB)
   i dopiero potem na serwer, więc pisanie działa bez sieci.
+  - `src/shell` — pasek boczny, dolne zakładki telefonu, wyszukiwarka (Ctrl/⌘K).
+  - `src/views` — Dziś, Pisanie, książka, dziennik, teczka; `src/components` — edytor
+    z narzędziami, Zebrane, ustawienia i części wspólne (`shelf.tsx`, `bits.tsx`).
+  - `src/components/ui` — komponenty shadcn/ui (styl radix-nova) z kolorami
+    z `src/styles.css`. Nowe elementy interfejsu buduj z nich, nie od zera.
+
+## Pojęcia
+
+- Tekst (`Work`) należy do zbioru (`shelf`). Zbiór ma rodzaj: książka, dziennik albo
+  teczka (`shelf.set`); zbiór bez ustawień istnieje, dopóki ma choć jeden tekst.
+- Książka: kolejność rozdziałów i nagłówki części to `outline` zbioru; tekst ma rolę
+  (rękopis, notatka, odłożony), etap pracy i streszczenie. Składanie do plików robi
+  `packages/core/src/manuscript.ts` — bez zależności, więc działa też w przeglądarce.
+- Dziennik: wpisy mają datę (`date`); widoki liczą się z niej, nie z daty utworzenia.
+- Zapisek (`Capture`) czeka w „Zebranych”, aż stanie się tekstem albo dopiskiem.
 
 ## Zasady
 
@@ -20,6 +35,10 @@ Interfejs i komunikaty są po polsku.
   bez śladu w historii. Rozjazd dwóch urządzeń zostawia obie wersje.
 - Serwer ma jednego pisarza. Skrypty piszące do bazy (`scripts/import.ts`)
   działają tylko przy zatrzymanym serwerze.
+- Nieznane typy zdarzeń `apply` pomija, więc starszy klient nie psuje się na nowszym
+  dzienniku; nie zakładaj jednak, że starszy serwer odtworzy nowe zdarzenia poprawnie.
+- Słownictwo interfejsu: tekst, zbiór (książka / dziennik / teczka), rozdział, wpis,
+  zapisek, Zebrane. Nie „utwór”, „półka” ani „skrzynka” w nowych napisach.
 - W repozytorium nie ma prawdziwych tekstów ani adresów. Testy i wersja pokazowa
   korzystają wyłącznie z wymyślonych przykładów.
 - Wywołania Claude idą przez oficjalny SDK w `apps/server/src/ai.ts`; każde

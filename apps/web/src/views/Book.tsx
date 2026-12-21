@@ -1,0 +1,558 @@
+import { DndContext, type DragEndEvent, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
+import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import { ArrowDown, ArrowUp, BookOpenText, FileDown, FolderInput, GripVertical, LayoutGrid, List, MoreHorizontal, NotebookPen, Plus, Scissors, ScrollText, Trash2, Undo2 } from "lucide-react";
+import { type FormEvent, type ReactNode, useMemo, useState } from "react";
+import {
+  type Library,
+  type Manuscript,
+  type ManuscriptItem,
+  STATUSES,
+  type ShelfView,
+  type Work,
+  type WorkRole,
+  excerpt,
+  goalProgress,
+  manuscript,
+  newId,
+  outlineOf,
+  parseBlocks,
+  wordsOf,
+} from "@skryba/core";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { cn } from "@/lib/utils";
+import { Blocks } from "../components/Blocks.tsx";
+import { Page, PageHeader, StatusBadge, StatusMenu } from "../components/bits.tsx";
+import { MoveDialog, ShelfMenuButton } from "../components/shelf.tsx";
+import { act, createWork, moveWorks, today } from "../lib/actions.ts";
+import { formatRelative, plural } from "../lib/history.ts";
+import { STATUS_META, formatFullDate, formatNumber } from "../lib/meta.ts";
+import { go, href } from "../lib/router.ts";
+import { sync } from "../sync.ts";
+import { CompileDialog } from "./Compile.tsx";
+
+type View = "outline" | "cards" | "read";
+type Tab = "manuscript" | "notes" | "cut";
+
+const VIEW_KEY = "skryba.book.view";
+/** Strona znormalizowanego maszynopisu to 1800 znaków ze spacjami. */
+const PAGE_CHARS = 1800;
+
+const itemId = (item: ManuscriptItem) => (item.type === "part" ? `part:${item.id}` : item.work.id);
+
+function trash(work: Work): void {
+  if (act("work.trashed", { workId: work.id })) sync().notify(`„${work.title || "Bez tytułu"}” jest w koszu. Przywrócisz go w Ustawieniach.`);
+}
+
+/** Tekst, który po kliknięciu zamienia się w pole edycji. */
+function InlineEdit({ value, placeholder, label, multiline, className, onSave }: { value: string; placeholder: string; label: string; multiline?: boolean; className?: string; onSave(value: string): void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  if (draft === null) {
+    return (
+      <button
+        type="button"
+        aria-label={label}
+        title={label}
+        onClick={() => setDraft(value)}
+        className={cn("-mx-1.5 block w-[calc(100%+0.75rem)] rounded-md px-1.5 py-0.5 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none", !value && "text-ink-3 italic", className)}
+      >
+        {value || placeholder}
+      </button>
+    );
+  }
+  const commit = () => {
+    const next = draft.trim();
+    setDraft(null);
+    if (next !== value) onSave(next);
+  };
+  const shared = {
+    value: draft,
+    "aria-label": label,
+    placeholder,
+    autoFocus: true,
+    onBlur: commit,
+    className: cn("-mx-1.5 block w-[calc(100%+0.75rem)] resize-none rounded-md border border-ring bg-background px-1.5 py-0.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/40", className),
+  };
+  return multiline ? (
+    <textarea
+      {...shared}
+      rows={2}
+      onChange={(e) => setDraft(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          commit();
+        } else if (e.key === "Escape") setDraft(null);
+      }}
+    />
+  ) : (
+    <input
+      {...shared}
+      onChange={(e) => setDraft(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") commit();
+        else if (e.key === "Escape") setDraft(null);
+      }}
+    />
+  );
+}
+
+function Handle({ id, label, children, className }: { id: string; label: string; children(handle: ReactNode): ReactNode; className?: string }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, attributes: { roleDescription: "pozycja do przestawiania" } });
+  const handle = (
+    <button
+      type="button"
+      {...attributes}
+      {...listeners}
+      aria-label={label}
+      title="Przeciągnij, aby zmienić kolejność"
+      className="grid h-8 w-6 shrink-0 cursor-grab touch-none place-items-center rounded text-ink-3 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
+    >
+      <GripVertical className="size-4" aria-hidden />
+    </button>
+  );
+  return (
+    <li ref={setNodeRef} style={{ transform: CSS.Translate.toString(transform), transition }} className={cn(className, isDragging && "relative z-10 rounded-lg bg-popover shadow-lg ring-1 ring-border")}>
+      {children(handle)}
+    </li>
+  );
+}
+
+function Outline({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
+  const [moving, setMoving] = useState<Work | null>(null);
+  const [title, setTitle] = useState("");
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
+  const items = book.items;
+  const ids = items.map(itemId);
+  const save = (next: ManuscriptItem[]) => act("shelf.set", { shelf: shelf.name, outline: outlineOf(next) });
+  const move = (from: number, to: number) => {
+    if (to >= 0 && to < items.length && from !== to) save(arrayMove(items, from, to));
+  };
+  const onDragEnd = ({ active, over }: DragEndEvent) => {
+    if (over) move(ids.indexOf(String(active.id)), ids.indexOf(String(over.id)));
+  };
+
+  /** Słowa części: suma rozdziałów aż do następnego nagłówka części. */
+  const partWords = (index: number) => {
+    let sum = 0;
+    for (const item of items.slice(index + 1)) {
+      if (item.type === "part") break;
+      sum += wordsOf(item.work);
+    }
+    return sum;
+  };
+
+  const addChapter = (event: FormEvent) => {
+    event.preventDefault();
+    if (createWork(shelf.name, { title: title.trim() })) setTitle("");
+  };
+  const addPart = () => {
+    if (save([...items, { type: "part", id: newId(), title: title.trim() || "Nowa część" }])) setTitle("");
+  };
+
+  return (
+    <div className="flex flex-col gap-3">
+      {items.length === 0 ? (
+        <p className="rounded-xl border border-dashed px-4 py-8 text-center text-sm leading-relaxed text-muted-foreground">
+          Konspekt jest pusty. Wpisz poniżej tytuły rozdziałów — choćby robocze. Kolejność zmienisz przeciąganiem, a każdy rozdział dostanie własną historię zmian.
+        </p>
+      ) : (
+        <DndContext
+          sensors={sensors}
+          collisionDetection={closestCenter}
+          onDragEnd={onDragEnd}
+          accessibility={{
+            screenReaderInstructions: { draggable: "Aby przestawić pozycję, naciśnij spację, przesuń strzałkami i zatwierdź spacją. Escape anuluje." },
+            announcements: {
+              onDragStart: () => "Podniesiono pozycję.",
+              onDragOver: ({ over }) => (over ? `Pozycja nad miejscem ${ids.indexOf(String(over.id)) + 1} z ${ids.length}.` : undefined),
+              onDragEnd: ({ over }) => (over ? `Upuszczono na miejscu ${ids.indexOf(String(over.id)) + 1}.` : "Upuszczono."),
+              onDragCancel: () => "Anulowano przestawianie.",
+            },
+          }}
+        >
+          <SortableContext items={ids} strategy={verticalListSortingStrategy}>
+            <ol className="flex flex-col divide-y rounded-xl border bg-card">
+              {items.map((item, index) =>
+                item.type === "part" ? (
+                  <Handle key={itemId(item)} id={itemId(item)} label={`Przestaw część „${item.title}”`} className="bg-muted/60 first:rounded-t-xl last:rounded-b-xl">
+                    {(handle) => (
+                      <div className="flex items-center gap-1.5 py-1.5 pr-2 pl-1.5">
+                        {handle}
+                        <div className="min-w-0 flex-1 text-xs font-semibold tracking-wide uppercase">
+                          <InlineEdit
+                            value={item.title}
+                            placeholder="Nazwa części"
+                            label="Zmień nazwę części"
+                            className="tracking-wide uppercase"
+                            onSave={(next) => next && save(items.map((it) => (it === item ? { ...item, title: next } : it)))}
+                          />
+                        </div>
+                        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{formatNumber(partWords(index))} sł.</span>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="icon-sm" aria-label={`Działania: część „${item.title}”`}>
+                              <MoreHorizontal />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem disabled={index === 0} onSelect={() => move(index, index - 1)}>
+                              <ArrowUp /> Przesuń wyżej
+                            </DropdownMenuItem>
+                            <DropdownMenuItem disabled={index === items.length - 1} onSelect={() => move(index, index + 1)}>
+                              <ArrowDown /> Przesuń niżej
+                            </DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                            <DropdownMenuItem onSelect={() => save(items.filter((it) => it !== item))}>
+                              <Trash2 /> Usuń nagłówek części
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                    )}
+                  </Handle>
+                ) : (
+                  <Handle key={itemId(item)} id={itemId(item)} label={`Przestaw rozdział ${item.number}`} className="first:rounded-t-xl last:rounded-b-xl">
+                    {(handle) => (
+                      <div className="py-2 pr-2 pl-1.5">
+                        <div className="flex items-center gap-1.5">
+                          {handle}
+                          <span className="w-6 shrink-0 text-right text-sm text-muted-foreground tabular-nums">{item.number}</span>
+                          <a href={href({ name: "work", workId: item.work.id })} className="line-clamp-2 min-w-0 flex-1 py-1 pl-1.5 font-serif text-[1.0625rem] leading-snug font-semibold hover:text-primary hover:underline sm:line-clamp-1">
+                            {item.work.title || "Bez tytułu"}
+                          </a>
+                          <span className="px-1 text-xs text-muted-foreground tabular-nums max-sm:hidden">{formatNumber(wordsOf(item.work))} sł.</span>
+                          <StatusMenu work={item.work} compact dense />
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button variant="ghost" size="icon-sm" aria-label={`Działania: ${item.work.title || "rozdział bez tytułu"}`}>
+                                <MoreHorizontal />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="min-w-52">
+                              <DropdownMenuItem disabled={index === 0} onSelect={() => move(index, index - 1)}>
+                                <ArrowUp /> Przesuń wyżej
+                              </DropdownMenuItem>
+                              <DropdownMenuItem disabled={index === items.length - 1} onSelect={() => move(index, index + 1)}>
+                                <ArrowDown /> Przesuń niżej
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem onSelect={() => act("work.updated", { workId: item.work.id, role: "note" })}>
+                                <NotebookPen /> Przenieś do notatek
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => act("work.updated", { workId: item.work.id, role: "cut" })}>
+                                <Scissors /> Odłóż na bok
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onSelect={() => setMoving(item.work)}>
+                                <FolderInput /> Przenieś do innego zbioru…
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem onSelect={() => trash(item.work)}>
+                                <Trash2 /> Do kosza
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+                        <div className="pr-2 pl-[4.125rem]">
+                          <InlineEdit
+                            multiline
+                            value={item.work.synopsis ?? ""}
+                            placeholder="Dodaj streszczenie: co się dzieje w tym rozdziale?"
+                            label="Streszczenie rozdziału"
+                            className="text-sm leading-relaxed text-muted-foreground"
+                            onSave={(synopsis) => act("work.updated", { workId: item.work.id, synopsis })}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </Handle>
+                ),
+              )}
+            </ol>
+          </SortableContext>
+        </DndContext>
+      )}
+
+      <form onSubmit={addChapter} className="flex flex-wrap gap-2">
+        <Input className="min-w-48 flex-1" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Tytuł nowego rozdziału albo części" aria-label="Tytuł nowego rozdziału albo części" maxLength={300} />
+        <Button type="submit">
+          <Plus data-icon="inline-start" /> Dodaj rozdział
+        </Button>
+        <Button type="button" variant="outline" onClick={addPart}>
+          Dodaj część
+        </Button>
+      </form>
+      <p className="text-xs leading-relaxed text-muted-foreground">Enter dodaje rozdział i zostawia kursor w polu — tak najszybciej rozpiszesz cały konspekt. Części to nagłówki, które grupują rozdziały.</p>
+
+      {moving && (
+        <MoveDialog
+          count={1}
+          from={shelf.name}
+          onClose={() => setMoving(null)}
+          onMove={(target) => {
+            if (moveWorks([moving.id], target)) sync().notify(`Przeniesiono „${moving.title || "Bez tytułu"}” do „${target}”.`);
+            setMoving(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function Cards({ book }: { book: Manuscript }) {
+  if (book.items.length === 0) return <p className="rounded-xl border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">Fiszki pojawią się, gdy dodasz rozdziały w konspekcie.</p>;
+  return (
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {book.items.map((item) =>
+        item.type === "part" ? (
+          <h3 key={item.id} className="col-span-full mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase first:mt-0">
+            {item.title}
+          </h3>
+        ) : (
+          <a key={item.work.id} href={href({ name: "work", workId: item.work.id })} className="card flex min-h-36 flex-col gap-2 p-3.5 transition-colors hover:border-ring/60 hover:bg-accent/40">
+            <p className="flex items-baseline gap-2">
+              <span className="text-xs font-semibold text-muted-foreground tabular-nums">{item.number}</span>
+              <span className="min-w-0 flex-1 truncate font-serif font-semibold">{item.work.title || "Bez tytułu"}</span>
+            </p>
+            <p className={cn("line-clamp-4 flex-1 text-sm leading-relaxed", item.work.synopsis ? "text-foreground/85" : "text-ink-3 italic")}>{item.work.synopsis || excerpt(item.work.text, 160) || "Jeszcze nic tu nie ma."}</p>
+            <p className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+              <StatusBadge status={item.work.status} />
+              <span className="ml-auto tabular-nums">{formatNumber(wordsOf(item.work))} sł.</span>
+            </p>
+          </a>
+        ),
+      )}
+    </div>
+  );
+}
+
+function Reading({ book }: { book: Manuscript }) {
+  const parsed = useMemo(() => new Map(book.chapters.map((work) => [work.id, parseBlocks(work.text)])), [book]);
+  if (book.chapters.length === 0) return <p className="rounded-xl border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">Tu przeczytasz całą książkę jednym ciągiem, gdy pojawią się rozdziały.</p>;
+  return (
+    <article className="reading mx-auto w-full max-w-[42rem] rounded-xl border bg-card px-5 py-8 sm:px-10">
+      {book.items.map((item) =>
+        item.type === "part" ? (
+          <h2 key={item.id} className="mt-14 mb-8 text-center text-sm font-semibold tracking-[0.2em] text-muted-foreground uppercase first:mt-0">
+            {item.title}
+          </h2>
+        ) : (
+          <section key={item.work.id} className="mb-12 last:mb-0">
+            <h2 className="mb-4 font-serif text-xl leading-snug font-semibold">
+              <a href={href({ name: "work", workId: item.work.id })} className="hover:text-primary hover:underline" title="Otwórz rozdział w edytorze">
+                <span className="text-muted-foreground">{item.number}.</span> {item.work.title || "Bez tytułu"}
+              </a>
+            </h2>
+            {item.work.text.trim() ? <Blocks blocks={parsed.get(item.work.id) ?? []} /> : <p className="text-ink-3 italic">Ten rozdział jest jeszcze pusty.</p>}
+          </section>
+        ),
+      )}
+    </article>
+  );
+}
+
+const SIDE: Record<Exclude<WorkRole, "manuscript">, { empty: string; add: string | null }> = {
+  note: { empty: "Notatki to wszystko, co nie jest tekstem książki: postacie, miejsca, oś czasu, research. Nie trafiają do złożonego pliku.", add: "Tytuł notatki, np. Postacie" },
+  cut: { empty: "Tu lądują rozdziały i sceny, które wypadły z rękopisu, a szkoda je wyrzucić. W każdej chwili możesz je przywrócić.", add: null },
+};
+
+function SideList({ shelf, works, role }: { shelf: ShelfView; works: Work[]; role: "note" | "cut" }) {
+  const [title, setTitle] = useState("");
+  const add = (event: FormEvent) => {
+    event.preventDefault();
+    const id = createWork(shelf.name, { title: title.trim(), role });
+    if (id) go({ name: "work", workId: id });
+  };
+  return (
+    <div className="flex flex-col gap-3">
+      {works.length === 0 ? (
+        <p className="rounded-xl border border-dashed px-4 py-8 text-center text-sm leading-relaxed text-muted-foreground">{SIDE[role].empty}</p>
+      ) : (
+        <ul className="flex flex-col divide-y rounded-xl border bg-card">
+          {works.map((work) => (
+            <li key={work.id} className="flex items-start gap-2 py-2 pr-2 pl-4">
+              <a href={href({ name: "work", workId: work.id })} className="group min-w-0 flex-1 py-0.5">
+                <span className="block truncate font-serif text-[1.0625rem] font-semibold group-hover:text-primary group-hover:underline">{work.title || "Bez tytułu"}</span>
+                <span className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">{excerpt(work.text, 180) || "Pusta kartka."}</span>
+                <span className="mt-0.5 block text-xs text-ink-3">
+                  {formatNumber(wordsOf(work))} sł. · zmiana {formatRelative(work.updatedAt)}
+                </span>
+              </a>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon-sm" aria-label={`Działania: ${work.title || "tekst bez tytułu"}`}>
+                    <MoreHorizontal />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="min-w-52">
+                  <DropdownMenuItem onSelect={() => act("work.updated", { workId: work.id, role: "manuscript" })}>
+                    <Undo2 /> {role === "cut" ? "Przywróć do rękopisu" : "Przenieś do rękopisu"}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => act("work.updated", { workId: work.id, role: role === "cut" ? "note" : "cut" })}>
+                    {role === "cut" ? <NotebookPen /> : <Scissors />} {role === "cut" ? "Przenieś do notatek" : "Odłóż na bok"}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => trash(work)}>
+                    <Trash2 /> Do kosza
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </li>
+          ))}
+        </ul>
+      )}
+      {SIDE[role].add && (
+        <form onSubmit={add} className="flex flex-wrap gap-2">
+          <Input className="min-w-48 flex-1" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={SIDE[role].add ?? ""} aria-label="Tytuł nowej notatki" maxLength={300} />
+          <Button type="submit">
+            <Plus data-icon="inline-start" /> Nowa notatka
+          </Button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+function Stats({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
+  const chars = book.chapters.reduce((sum, w) => sum + w.text.length, 0);
+  const pages = Math.ceil(chars / PAGE_CHARS);
+  const goal = shelf.meta?.goal;
+  const progress = goal ? goalProgress(goal, book.words, today()) : null;
+  const counts = STATUSES.map((status) => ({ status, count: book.chapters.filter((w) => w.status === status).length }));
+  const unset = book.chapters.length - counts.reduce((sum, c) => sum + c.count, 0);
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border bg-card p-4">
+      <dl className="grid grid-cols-3 gap-3">
+        {[
+          { label: "Rozdziały", short: "Rozdziały", value: formatNumber(book.chapters.length) },
+          { label: "Słowa", short: "Słowa", value: formatNumber(book.words) },
+          { label: "Strony maszynopisu", short: "Strony", value: pages > 0 ? `ok. ${formatNumber(pages)}` : "—" },
+        ].map((stat) => (
+          <div key={stat.label} className="min-w-0">
+            <dt className="truncate text-xs text-muted-foreground" title={stat.short === stat.label ? undefined : "Strona znormalizowana to 1800 znaków ze spacjami"}>
+              <span className="sm:hidden">{stat.short}</span>
+              <span className="max-sm:hidden">{stat.label}</span>
+            </dt>
+            <dd className="font-serif text-xl font-semibold tabular-nums sm:text-2xl">{stat.value}</dd>
+          </div>
+        ))}
+      </dl>
+      {book.chapters.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex h-1.5 overflow-hidden rounded-full bg-muted" role="img" aria-label="Rozdziały według etapu pracy">
+            {counts.map(({ status, count }) => count > 0 && <span key={status} style={{ width: `${(count / book.chapters.length) * 100}%`, background: STATUS_META[status].tint }} />)}
+          </div>
+          <p className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            {counts.map(({ status, count }) => (
+              <span key={status} className="inline-flex items-center gap-1.5">
+                <span className="size-2 rounded-full" style={{ background: STATUS_META[status].tint }} aria-hidden /> {STATUS_META[status].label} <span className="tabular-nums">{count}</span>
+              </span>
+            ))}
+            {unset > 0 && <span>bez etapu {unset}</span>}
+          </p>
+        </div>
+      )}
+      {progress && goal && (
+        <div className="flex flex-col gap-1.5 border-t pt-3">
+          <Progress value={progress.percent} aria-label={`Postęp do celu: ${progress.percent}%`} />
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            <span className="font-medium text-foreground">{progress.percent}%</span> z {formatNumber(goal.words)} słów
+            {progress.remaining > 0 ? ` · zostało ${formatNumber(progress.remaining)}` : " · cel osiągnięty"}
+            {goal.deadline && progress.daysLeft !== null && progress.remaining > 0 && (progress.perDay !== null ? ` · ${formatNumber(progress.perDay)} słów dziennie do ${formatFullDate(goal.deadline)}` : ` · termin minął ${formatFullDate(goal.deadline)}`)}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function BookView({ shelf, library }: { shelf: ShelfView; library: Library }) {
+  const book = useMemo(() => manuscript(library, shelf.name), [library, shelf.name]);
+  const [tab, setTab] = useState<Tab>("manuscript");
+  const [view, setViewState] = useState<View>(() => {
+    const stored = localStorage.getItem(VIEW_KEY);
+    return stored === "cards" || stored === "read" ? stored : "outline";
+  });
+  const [compiling, setCompiling] = useState(false);
+  const setView = (next: View) => {
+    setViewState(next);
+    localStorage.setItem(VIEW_KEY, next);
+  };
+  const meta = shelf.meta;
+
+  return (
+    <Page wide={tab === "manuscript" && view === "cards"}>
+      <PageHeader
+        back={{ name: "writing" }}
+        kicker={
+          <>
+            <BookOpenText className="size-3.5" aria-hidden /> Książka{meta?.author ? ` · ${meta.author}` : ""}
+          </>
+        }
+        title={shelf.name}
+        description={[meta?.subtitle, meta?.description].filter(Boolean).join(" — ") || undefined}
+        actions={
+          <>
+            <Button variant="outline" className="max-sm:hidden" onClick={() => setCompiling(true)}>
+              <FileDown data-icon="inline-start" /> Złóż książkę
+            </Button>
+            <ShelfMenuButton shelf={shelf}>
+              <DropdownMenuItem className="sm:hidden" onSelect={() => setCompiling(true)}>
+                <FileDown /> Złóż książkę
+              </DropdownMenuItem>
+            </ShelfMenuButton>
+          </>
+        }
+      >
+        <Stats shelf={shelf} book={book} />
+      </PageHeader>
+
+      <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)} className="gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <TabsList>
+            <TabsTrigger value="manuscript">
+              Rękopis <span className="text-xs text-muted-foreground tabular-nums">{book.chapters.length}</span>
+            </TabsTrigger>
+            <TabsTrigger value="notes">
+              Notatki <span className="text-xs text-muted-foreground tabular-nums">{book.notes.length}</span>
+            </TabsTrigger>
+            <TabsTrigger value="cut">
+              Odłożone <span className="text-xs text-muted-foreground tabular-nums">{book.cut.length}</span>
+            </TabsTrigger>
+          </TabsList>
+          {tab === "manuscript" && (
+            <ToggleGroup type="single" variant="outline" size="sm" value={view} onValueChange={(value) => value && setView(value as View)} aria-label="Widok rękopisu">
+              <ToggleGroupItem value="outline" aria-label="Konspekt">
+                <List /> <span className="max-sm:hidden">Konspekt</span>
+              </ToggleGroupItem>
+              <ToggleGroupItem value="cards" aria-label="Fiszki">
+                <LayoutGrid /> <span className="max-sm:hidden">Fiszki</span>
+              </ToggleGroupItem>
+              <ToggleGroupItem value="read" aria-label="Całość">
+                <ScrollText /> <span className="max-sm:hidden">Całość</span>
+              </ToggleGroupItem>
+            </ToggleGroup>
+          )}
+        </div>
+        <TabsContent value="manuscript">
+          {view === "outline" && <Outline shelf={shelf} book={book} />}
+          {view === "cards" && <Cards book={book} />}
+          {view === "read" && <Reading book={book} />}
+        </TabsContent>
+        <TabsContent value="notes">
+          <SideList shelf={shelf} works={book.notes} role="note" />
+        </TabsContent>
+        <TabsContent value="cut">
+          <SideList shelf={shelf} works={book.cut} role="cut" />
+        </TabsContent>
+      </Tabs>
+
+      {compiling && <CompileDialog shelf={shelf} book={book} onClose={() => setCompiling(false)} />}
+    </Page>
+  );
+}

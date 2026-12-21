@@ -79,7 +79,7 @@ export function HistoryPanel({ work, revisions, error, selected, onSelect, onClo
                 type="button"
                 onClick={() => onSelect(newest.id)}
                 className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
-                  selected === newest.id ? "border-accent bg-accent-soft" : "border-transparent hover:bg-paper-3"
+                  selected === newest.id ? "border-primary bg-primary-soft" : "border-transparent hover:bg-paper-3"
                 }`}
               >
                 <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -108,7 +108,7 @@ export function HistoryPanel({ work, revisions, error, selected, onSelect, onClo
                             type="button"
                             onClick={() => onSelect(revision.id)}
                             className={`w-full rounded px-2 py-1 text-left text-sm tabular-nums ${
-                              selected === revision.id ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-paper-3"
+                              selected === revision.id ? "bg-primary-soft text-primary" : "text-ink-2 hover:bg-paper-3"
                             }`}
                           >
                             {formatTime(revision.at)} · {plural(revision.words, "słowo", "słowa", "słów")}
@@ -231,7 +231,7 @@ export function RevisionDiff({ work, revisions, revisionId, currentText, onBack,
           {against === "previous"
             ? previous
               ? " — zielone dopisano, czerwone usunięto względem wersji poprzedniej."
-              : " — to pierwsza wersja utworu."
+              : " — to pierwsza wersja tekstu."
             : " — czerwone jest tylko w tej wersji, zielone tylko w bieżącej."}
         </p>
       )}

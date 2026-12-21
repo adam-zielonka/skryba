@@ -8,7 +8,7 @@ import {
   excerpt,
   fold,
   search,
-  shelves,
+  shelfViews,
   validate,
 } from "../src/index.ts";
 
@@ -120,7 +120,7 @@ test("półki liczą utwory poza koszem", () => {
   let lib = apply(apply(emptyLibrary(), created("w1")), created("w2"));
   lib = apply(lib, ev("work.updated", { workId: "w2", shelf: "Sennik" }));
   lib = apply(lib, ev("work.trashed", { workId: "w1" }));
-  assert.deepEqual(shelves(lib), [{ name: "Sennik", count: 1 }]);
+  assert.deepEqual(shelfViews(lib).map((s) => [s.name, s.works.length]), [["Krótkie", 0], ["Sennik", 1]].filter(([, n]) => n !== 0));
 });
 
 test("wyszukiwanie ignoruje polskie znaki i wielkość liter", () => {

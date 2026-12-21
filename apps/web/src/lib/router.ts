@@ -1,28 +1,41 @@
 import { useSyncExternalStore } from "react";
 
 export type Route =
-  | { name: "library" }
+  | { name: "home" }
+  | { name: "writing" }
+  | { name: "journal" }
+  | { name: "shelf"; shelf: string }
   | { name: "work"; workId: string }
   | { name: "inbox" }
   | { name: "settings" };
 
 function parse(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
-  if (parts[0] === "w" && parts[1]) return { name: "work", workId: decodeURIComponent(parts[1]) };
-  if (parts[0] === "skrzynka") return { name: "inbox" };
+  const arg = parts[1] ? decodeURIComponent(parts[1]) : "";
+  if (parts[0] === "w" && arg) return { name: "work", workId: arg };
+  if (parts[0] === "z" && arg) return { name: "shelf", shelf: arg };
+  if (parts[0] === "pisanie") return { name: "writing" };
+  if (parts[0] === "dziennik") return { name: "journal" };
+  if (parts[0] === "zebrane" || parts[0] === "skrzynka") return { name: "inbox" };
   if (parts[0] === "ustawienia") return { name: "settings" };
-  return { name: "library" };
+  return { name: "home" };
 }
 
 export function href(route: Route): string {
   switch (route.name) {
     case "work":
       return `#/w/${encodeURIComponent(route.workId)}`;
+    case "shelf":
+      return `#/z/${encodeURIComponent(route.shelf)}`;
+    case "writing":
+      return "#/pisanie";
+    case "journal":
+      return "#/dziennik";
     case "inbox":
-      return "#/skrzynka";
+      return "#/zebrane";
     case "settings":
       return "#/ustawienia";
-    case "library":
+    case "home":
       return "#/";
   }
 }

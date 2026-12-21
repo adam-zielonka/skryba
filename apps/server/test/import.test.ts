@@ -154,6 +154,55 @@ test("wpisy dziennika łączą się z utworami już obecnymi w bibliotece", () =
   store.close();
 });
 
+test("zbiory dostają rodzaj: sekcje z datami to dziennik, --book to książka w kolejności plików", () => {
+  const { engine, store } = library();
+  const files = [
+    { path: "Sny/2015.md", content: "# Sny\n\n## 17.10.2015: Latarnia\n\nŚwieciła.\n\n## 20.10.2015: Most\n\nProwadził w mgłę.\n" },
+    { path: "Powieść/01 Początek.md", content: "# Początek\n\nZaczęło się w poniedziałek.\n" },
+    { path: "Powieść/02 Środek.md", content: "# Środek\n\nPotem było gorzej.\n" },
+    { path: "Luźne.md", content: "# Luźne\n\nJedno zdanie.\n" },
+  ];
+  const plan = planGitImport(files, [], { ...options, split: ["Sny/"], books: ["Powieść"] });
+  assert.deepEqual(engine.dispatch(plan.events, false).rejected, []);
+  const shelves = engine.state.shelves;
+  assert.equal(shelves.Sny?.kind, "journal");
+  assert.equal(shelves.Powieść?.kind, "book");
+  assert.equal(shelves.Opowiadania?.kind, "collection");
+  const titles = (shelves.Powieść?.outline ?? []).map((item) => ("work" in item ? engine.state.works[item.work]?.title : null));
+  assert.deepEqual(titles, ["Początek", "Środek"]);
+
+  // rodzaj ustawiony przez autora nie jest nadpisywany przy ponownym imporcie
+  engine.dispatch([{ id: "ręcznie", at: "2026-12-20T12:00:00.000Z", device: "test", type: "shelf.set", payload: { shelf: "Sny", kind: "collection" } }], false);
+  const known = new Set(Object.values(engine.state.shelves).filter((s) => s.kind).map((s) => s.name));
+  engine.dispatch(planGitImport(files, [], { ...options, split: ["Sny/"], books: ["Powieść"], knownShelves: known }).events, false);
+  assert.equal(engine.state.shelves.Sny?.kind, "collection");
+  store.close();
+});
+
+test("osobny eksport jednego dziennika przenosi do niego wpisy już obecne w bibliotece", () => {
+  const { engine, store } = library();
+  const all = [
+    parseEntry("2025-01-02_List.html", entryHtml("List", "<p>Nowy wpis.</p>")),
+    parseEntry("2025-01-05_Góry.html", entryHtml("Góry", "<p>Szlak był pusty.</p>")),
+  ].filter((e) => e !== null);
+  const now = "2026-12-20T12:00:00.000Z";
+  engine.dispatch(planJournalImport(all, engine.state, { shelf: "Dziennik", now, attach: () => null }).events, false);
+  assert.equal(engine.state.shelves.Dziennik?.kind, "journal");
+  assert.equal(Object.values(engine.state.works).filter((w) => w.shelf === "Dziennik").length, 2);
+
+  const travel = all.filter((e) => e.title === "Góry");
+  const plan = planJournalImport(travel, engine.state, { shelf: "Podróże", assign: true, now, attach: () => null });
+  assert.deepEqual({ created: plan.created, moved: plan.moved, unchanged: plan.unchanged }, { created: 0, moved: 1, unchanged: 1 });
+  assert.deepEqual(engine.dispatch(plan.events, false).rejected, []);
+  const works = Object.values(engine.state.works);
+  assert.equal(works.find((w) => w.title === "Góry")?.shelf, "Podróże");
+  assert.equal(works.find((w) => w.title === "List")?.shelf, "Dziennik");
+  assert.equal(engine.state.shelves.Podróże?.kind, "journal");
+  // bez opcji przypisania ponowny import niczego nie przenosi
+  assert.equal(planJournalImport(all, engine.state, { shelf: "Dziennik", now, attach: () => null }).moved, 0);
+  store.close();
+});
+
 test("podobieństwo nie zależy od znaczników i wielkości liter", () => {
   assert.equal(plainForm("> **Cisza** – i *nic*."), plainForm("cisza - i nic."));
   assert.equal(similarity("Latarnia świeciła nad wodą", "latarnia ŚWIECIŁA nad wodą"), 1);

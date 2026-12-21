@@ -12,6 +12,24 @@ export type Origin = "editor" | "import" | "capture" | "ai" | "restore";
 
 export type CaptureKind = "text" | "photo" | "audio";
 
+/** Rodzaj zbioru: książka (uporządkowany rękopis), dziennik (wpisy z datą) albo luźna teczka. */
+export type ShelfKind = "book" | "journal" | "collection";
+
+/** Etap pracy nad tekstem. */
+export type WorkStatus = "idea" | "draft" | "revision" | "done";
+
+/** Miejsce tekstu w książce: rękopis, notatki (postacie, miejsca, research) albo odłożone fragmenty. */
+export type WorkRole = "manuscript" | "note" | "cut";
+
+/** Pozycja konspektu książki: rozdział (utwór) albo nagłówek części. */
+export type OutlineItem = { work: string } | { part: string; id: string };
+
+export interface ShelfGoal {
+  words: number;
+  /** Termin RRRR-MM-DD albo null, gdy cel nie ma terminu. */
+  deadline: string | null;
+}
+
 export interface BlobRef {
   sha: string;
   mime: string;
@@ -32,6 +50,8 @@ export interface EventPayloads {
     note?: string;
     /** Opis źródła przy imporcie, np. "stories: src/Sennik/2019.md". */
     source?: string;
+    status?: WorkStatus;
+    role?: WorkRole;
   };
   "work.revised": {
     workId: string;
@@ -48,6 +68,10 @@ export interface EventPayloads {
     shelf?: string;
     date?: string | null;
     tags?: string[];
+    status?: WorkStatus | null;
+    /** Streszczenie w jednym–dwóch zdaniach: fiszka rozdziału. */
+    synopsis?: string;
+    role?: WorkRole;
   };
   "work.trashed": { workId: string };
   "work.untrashed": { workId: string };
@@ -55,6 +79,23 @@ export interface EventPayloads {
   "work.diverged": { workId: string; revisionId: string; otherRevisionId: string };
   "work.conflict-resolved": { workId: string };
   "revision.labeled": { workId: string; revisionId: string; label: string | null };
+  /** Ustawienia zbioru; tworzy też pusty zbiór. Pola pominięte zostają bez zmian. */
+  "shelf.set": {
+    shelf: string;
+    kind?: ShelfKind;
+    description?: string;
+    /** Nazwa koloru z palety interfejsu. */
+    color?: string | null;
+    /** Kolejność rozdziałów i nagłówki części (książka). */
+    outline?: OutlineItem[];
+    goal?: ShelfGoal | null;
+    /** Autor i podtytuł na stronie tytułowej składanej książki. */
+    author?: string;
+    subtitle?: string;
+  };
+  "shelf.renamed": { from: string; to: string };
+  /** Usuwa pusty zbiór. */
+  "shelf.removed": { shelf: string };
   "capture.added": {
     captureId: string;
     kind: CaptureKind;
@@ -108,6 +149,9 @@ export const CLIENT_EVENT_TYPES: ReadonlySet<EventType> = new Set<EventType>([
   "work.untrashed",
   "work.conflict-resolved",
   "revision.labeled",
+  "shelf.set",
+  "shelf.renamed",
+  "shelf.removed",
   "capture.added",
   "capture.text-set",
   "capture.filed",

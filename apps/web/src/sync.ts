@@ -91,7 +91,8 @@ export class Sync {
         get<AnyDraftEvent[]>(PENDING_KEY).catch(() => undefined),
       ]);
       if (snapshot) {
-        this.base = snapshot.library;
+        // Kopia zapisana przez starszą wersję aplikacji może nie mieć nowszych pól biblioteki.
+        this.base = { ...emptyLibrary(), ...snapshot.library };
         this.seq = snapshot.seq;
         this.pending = pending ?? [];
         this.publish({ ready: true });

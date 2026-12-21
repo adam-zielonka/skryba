@@ -3,9 +3,12 @@ import { type Root, createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { App } from "../src/App.tsx";
 import { createDemoBackend } from "../src/backend/demo.ts";
+import { strFromU8, unzipSync } from "fflate";
+import { DEFAULT_COMPILE, epubFiles, manuscript, shelfView } from "@skryba/core";
 import { locate } from "../src/components/AiPanels.tsx";
 import { groupSessions } from "../src/lib/history.ts";
 import { type Sync, initSync } from "../src/sync.ts";
+import { bookSource, fileName, zip } from "../src/views/Compile.tsx";
 
 let root: Root;
 let host: HTMLElement;
@@ -54,31 +57,164 @@ afterEach(async () => {
   host.remove();
 });
 
-async function open(workId: string): Promise<void> {
+async function visit(hash: string): Promise<void> {
   await act(async () => {
-    location.hash = `#/w/${workId}`;
+    location.hash = hash;
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   });
+}
+
+async function open(workId: string): Promise<void> {
+  await visit(`#/w/${workId}`);
   await until(() => host.querySelector(".cm-content") !== null, "edytor");
 }
 
-test("biblioteka pokazuje półki, utwory i licznik skrzynki", () => {
-  const text = host.textContent ?? "";
-  for (const expected of ["Skryba", "Opowiadania", "Latarnik", "Sennik", "Miasto bez godziny", "Pomysły", "Skrzynka zapisków"]) {
+const page = () => document.body.textContent ?? "";
+const library = () => sync.getState().library;
+const BOOK = "Kantor pamięci";
+
+async function type(input: Element | null | undefined, value: string): Promise<void> {
+  if (!(input instanceof HTMLInputElement)) throw new Error("Brak pola do wpisania tekstu");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+const submit = (form: HTMLFormElement | null | undefined) =>
+  act(async () => {
+    if (!form) throw new Error("Brak formularza");
+    form.requestSubmit();
+  });
+
+/** Otwiera menu Radix (reaguje na naciśnięcie wskaźnika, nie na kliknięcie) i wybiera pozycję. */
+async function menu(trigger: Element | null | undefined, item: string): Promise<void> {
+  if (!trigger) throw new Error(`Brak przycisku menu dla „${item}”`);
+  await act(async () => {
+    trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+  });
+  const found = [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent?.trim() === item);
+  if (!found) throw new Error(`Brak pozycji menu „${item}”`);
+  await click(found);
+}
+
+const outline = () => [...host.querySelectorAll("main ol > li")].map((li) => li.querySelector("a")?.textContent?.trim() ?? `[${li.querySelector("button[aria-label='Zmień nazwę części']")?.textContent?.trim()}]`);
+
+test("strona główna prowadzi do książek, dzienników i zebranych zapisków", () => {
+  const text = page();
+  for (const expected of ["Co dziś napiszesz?", "Wróć do pisania", BOOK, "Opowiadania", "Sennik", "Podróże", "Codziennik", "Tego dnia w poprzednich latach", "Zebrane"]) {
     expect(text).toContain(expected);
   }
+  // pasek boczny dzieli zbiory na trzy rodzaje
+  const groups = [...host.querySelectorAll('[data-slot="sidebar-group-label"]')].map((el) => el.textContent);
+  expect(groups).toEqual(["Książki", "Teczki", "Dzienniki"]);
 });
 
-test("wyszukiwanie znajduje tekst bez polskich znaków", async () => {
-  const input = host.querySelector<HTMLInputElement>('input[type="search"]');
-  expect(input).not.toBeNull();
+test("wyszukiwarka pod Ctrl+K znajduje tekst bez polskich znaków", async () => {
   await act(async () => {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-    setter?.call(input, "dziewczynka zoltym");
-    input?.dispatchEvent(new Event("input", { bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
   });
-  expect(host.textContent).toContain("Znalezione: 1");
-  expect(host.textContent).toContain("Latarnik");
+  const input = document.querySelector('[data-slot="command-input"]');
+  expect(input).not.toBeNull();
+  await type(input, "dziewczynka zoltym");
+  const items = [...document.querySelectorAll('[data-slot="command-item"]')].map((el) => el.textContent ?? "");
+  expect(items).toHaveLength(1);
+  expect(items[0]).toContain("Latarnik");
+  await click(document.querySelector('[data-slot="command-item"]') as Element);
+  expect(location.hash).toBe("#/w/latarnik");
+});
+
+test("książka: konspekt trzyma kolejność, przyjmuje nowe rozdziały i daje się przestawiać", async () => {
+  await visit(`#/z/${encodeURIComponent(BOOK)}`);
+  expect(outline()).toEqual(["[Część pierwsza: Kantor]", "Kurs dnia", "Człowiek bez wtorków", "Szuflada", "[Część druga: Za torami]", "Biedni budzą się od nowa", "Księga główna", "Żółta firanka", "Kurs zamknięcia"]);
+  expect(page()).toContain("19% z 1500 słów");
+
+  const field = host.querySelector<HTMLInputElement>('input[aria-label="Tytuł nowego rozdziału albo części"]');
+  await type(field, "Epilog");
+  await submit(field?.form);
+  expect(outline().at(-1)).toBe("Epilog");
+  expect(field?.value).toBe("");
+  expect(manuscript(library(), BOOK).chapters).toHaveLength(8);
+
+  await menu(host.querySelector('button[aria-label="Działania: Kurs dnia"]'), "Przesuń niżej");
+  expect(outline().slice(0, 3)).toEqual(["[Część pierwsza: Kantor]", "Człowiek bez wtorków", "Kurs dnia"]);
+  expect(manuscript(library(), BOOK).chapters.map((w) => w.title).slice(0, 2)).toEqual(["Człowiek bez wtorków", "Kurs dnia"]);
+
+  // rozdział odłożony na bok znika z rękopisu, ale nie z książki
+  await menu(host.querySelector('button[aria-label="Działania: Epilog"]'), "Odłóż na bok");
+  expect(outline()).not.toContain("Epilog");
+  expect(manuscript(library(), BOOK).cut.map((w) => w.title)).toContain("Epilog");
+});
+
+test("książka składa się w jeden plik, a EPUB ma poprawny początek archiwum", async () => {
+  await visit(`#/z/${encodeURIComponent(BOOK)}`);
+  await click(button("Złóż książkę"));
+  expect(page()).toContain("Podgląd · 5 rozdziałów");
+  const preview = document.querySelector<HTMLIFrameElement>('iframe[title="Podgląd książki"]')?.getAttribute("srcdoc") ?? "";
+  expect(preview).toContain("Rozdział 1. Kurs dnia");
+  expect(preview).not.toContain("Żółta firanka");
+
+  const shelf = shelfView(library(), BOOK);
+  if (!shelf) throw new Error("Brak książki pokazowej");
+  const source = bookSource(shelf, manuscript(library(), BOOK), false);
+  expect(source.chapters.map((c) => c.part ?? c.title)).toEqual(["Część pierwsza: Kantor", "Kurs dnia", "Człowiek bez wtorków", "Szuflada", "Część druga: Za torami", "Biedni budzą się od nowa", "Księga główna"]);
+  // część bez gotowych rozdziałów nie trafia do książki
+  expect(bookSource(shelf, manuscript(library(), BOOK), true).chapters.map((c) => c.part ?? c.title)).toEqual(["Część pierwsza: Kantor", "Kurs dnia", "Człowiek bez wtorków"]);
+
+  const archive = zip(epubFiles(source, DEFAULT_COMPILE, { id: "00000000-0000-4000-8000-000000000000", modified: "2026-12-20T00:00:00Z" }));
+  // pierwszy wpis: „mimetype”, bez kompresji (metoda 0), zaraz po nagłówku lokalnym
+  expect([...archive.slice(0, 4)]).toEqual([0x50, 0x4b, 0x03, 0x04]);
+  expect(archive[8]).toBe(0);
+  expect(strFromU8(archive.slice(30, 38))).toBe("mimetype");
+  expect(strFromU8(archive.slice(38, 58))).toBe("application/epub+zip");
+  const files = unzipSync(archive);
+  expect(Object.keys(files)).toContain("META-INF/container.xml");
+  expect(fileName("Żółta Łódź: opowieść")).toBe("zolta-lodz-opowiesc");
+});
+
+test("dziennik: wpisy z kilku dzienników na osi czasu, hurtowe przeniesienie do nowego dziennika", async () => {
+  await visit("#/dziennik");
+  expect(page()).toContain("Wszystkie wpisy");
+  expect(page()).toContain("12 wpisów");
+  const months = [...host.querySelectorAll("main section > header h2")].map((el) => el.textContent ?? "");
+  expect(months.length).toBeGreaterThanOrEqual(4);
+  expect(months.some((m) => m.endsWith(String(new Date().getFullYear() - 3)))).toBe(true);
+
+  await click(button("Zaznacz"));
+  await type(host.querySelector('input[aria-label="Filtruj wpisy"]'), "pociag");
+  await click(button("Zaznacz widoczne (2)"));
+  await click(button("Przenieś do…"));
+  const name = document.querySelector<HTMLInputElement>("#move-new-name");
+  await type(name, "Kolej");
+  await submit(name?.form);
+
+  expect(library().shelves.Kolej?.kind).toBe("journal");
+  expect(library().works.pod2?.shelf).toBe("Kolej");
+  expect(library().works.sen5?.shelf).toBe("Kolej");
+  expect(shelfView(library(), "Sennik")?.works).toHaveLength(4);
+  expect(page()).toContain("Przeniesiono 2 teksty do „Kolej”.");
+});
+
+test("nowy dziennik zakłada się z paska bocznego i od razu otwiera", async () => {
+  await click(button("Dodaj: dziennik"));
+  expect(page()).toContain("Nowy zbiór");
+  const name = document.querySelector<HTMLInputElement>("#new-shelf-name");
+  await type(name, "Wdzięczność");
+  await submit(name?.form);
+  expect(library().shelves["Wdzięczność"]?.kind).toBe("journal");
+  expect(decodeURIComponent(location.hash)).toBe("#/z/Wdzięczność");
+  expect(page()).toContain("Ten dziennik jest jeszcze pusty");
+});
+
+test("rozdział pokazuje miejsce w książce i prowadzi do sąsiednich rozdziałów", async () => {
+  await open("kp3");
+  expect(page()).toContain("Rozdział 3 z 7");
+  expect(host.querySelector('a[aria-label="Poprzedni rozdział: Człowiek bez wtorków"]')?.getAttribute("href")).toBe("#/w/kp2");
+  expect(host.querySelector('a[aria-label="Następny rozdział: Biedni budzą się od nowa"]')?.getAttribute("href")).toBe("#/w/kp4");
+  await menu(host.querySelector('button[aria-label="Więcej działań"]'), "Tryb skupienia");
+  expect(host.querySelector('[data-slot="sidebar"]')).toBeNull();
+  await click(button("Wyjdź ze skupienia"));
+  expect(host.querySelector('[data-slot="sidebar"]')).not.toBeNull();
 });
 
 test("utwór otwiera się w edytorze, a historia pokazuje wersje i porównanie", async () => {
@@ -124,21 +260,30 @@ test("korekta: przyjęta poprawka zmienia tekst i tworzy wersję oznaczoną jako
   expect(revisions[0]?.note).toBe("Korekta: 1 poprawka");
 });
 
-test("zapisek ze skrzynki staje się nowym utworem", async () => {
-  await act(async () => {
-    location.hash = "#/skrzynka";
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
-  });
-  await until(() => (host.textContent ?? "").includes("Zdanie na początek rozdziału") || host.querySelector("textarea") !== null, "skrzynka");
+test("zapisek z Zebranych staje się nowym tekstem w wybranym zbiorze", async () => {
+  await visit("#/zebrane");
+  await until(() => host.querySelector("textarea") !== null, "zebrane");
   expect(host.querySelector<HTMLTextAreaElement>("textarea")?.value).toContain("Najtrudniej jest zgasić światło");
   const card = host.querySelector("article");
   expect(card).not.toBeNull();
-  await click(button("Nowy utwór", card as Element));
-  await click(button("Utwórz utwór", card as Element));
+  await click(button("Nowy tekst", card as Element));
+  await click(button("Utwórz tekst", card as Element));
   await until(() => location.hash.startsWith("#/w/"), "przejście do nowego utworu");
   const created = Object.values(sync.getState().library.works).find((w) => w.text.includes("Najtrudniej jest zgasić światło"));
-  expect(created).toBeDefined();
+  expect(created?.shelf).toBe("Opowiadania");
+  expect(created?.date).toBeNull();
   expect(sync.getState().library.captures.c1?.status).toBe("filed");
+});
+
+test("ustawienia mówią, czym jest projekt i gdzie leży kod", async () => {
+  await visit("#/ustawienia");
+  await until(() => page().includes("O projekcie"), "sekcja o projekcie");
+  const about = host.querySelector('section[aria-labelledby="about-heading"]');
+  expect(about?.textContent).toContain("0.0.0 · abc1234 · pokazowa");
+  expect(about?.textContent).toContain("MIT");
+  const links = [...(about?.querySelectorAll("a") ?? [])].map((a) => a.getAttribute("href"));
+  // wersja pokazowa nie odsyła sama do siebie
+  expect(links).toEqual(["https://example.org/skryba", "https://example.org/skryba/issues"]);
 });
 
 test("locate: poprawki nie nachodzą na siebie i znikają, gdy fragmentu już nie ma", () => {

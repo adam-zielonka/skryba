@@ -32,15 +32,16 @@ function addCapture(kind: CaptureKind, text: string, blobs: BlobRef[]): boolean 
 }
 
 /** Okno szybkiego zapisku: tekst, zdjęcia kartek albo nagranie głosu. */
-export function CaptureSheet({ onClose }: { onClose(): void }) {
+export function CaptureSheet({ onClose, stay }: { onClose(): void; /** Zostań przy pisanym tekście zamiast przechodzić do Zebranych. */ stay?: boolean }) {
   const [tab, setTab] = useState<Tab>("text");
   const done = () => {
     onClose();
-    go({ name: "inbox" });
+    if (stay) sync().notify("Zapisek czeka w Zebranych.");
+    else go({ name: "inbox" });
   };
   return (
-    <Modal title="Nowy zapisek" onClose={onClose}>
-      <div className="mb-4 grid grid-cols-3 gap-1 rounded-xl bg-paper-2 p-1" role="tablist">
+    <Modal title="Nowy zapisek" description="Złap myśl teraz, miejsce dla niej znajdziesz później — trafi do Zebranych." onClose={onClose}>
+      <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1" role="tablist">
         {TABS.map((item) => (
           <button
             key={item.name}
@@ -48,7 +49,7 @@ export function CaptureSheet({ onClose }: { onClose(): void }) {
             role="tab"
             aria-selected={tab === item.name}
             onClick={() => setTab(item.name)}
-            className={`inline-flex min-h-11 items-center justify-center gap-2 rounded-lg text-sm font-semibold ${tab === item.name ? "bg-paper text-ink shadow-sm" : "text-ink-2"}`}
+            className={`inline-flex h-9 items-center justify-center gap-2 rounded-lg text-sm font-medium pointer-coarse:h-10 ${tab === item.name ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}
           >
             <item.icon className="size-4" aria-hidden /> {item.label}
           </button>
@@ -74,7 +75,7 @@ function TextCapture({ onDone }: { onDone(): void }) {
       {/* biome-ignore lint/a11y/noAutofocus: okno otwiera się po to, żeby od razu pisać */}
       <textarea className="field prose-text min-h-48 py-2" value={text} onChange={(e) => setText(e.target.value)} placeholder="Myśl, zdanie, początek sceny… Możesz też dyktować mikrofonem z klawiatury." lang="pl" autoFocus />
       <button type="submit" className="btn-primary w-full" disabled={!text.trim()}>
-        Odłóż do skrzynki
+        Zapisz w Zebranych
       </button>
     </form>
   );
@@ -240,7 +241,7 @@ function AudioCapture({ onDone }: { onDone(): void }) {
               if (addCapture("audio", "", [clip.ref])) onDone();
             }}
           >
-            Odłóż do skrzynki
+            Zapisz w Zebranych
           </button>
         </>
       )}

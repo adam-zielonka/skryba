@@ -2,9 +2,15 @@
  * Import istniejących tekstów do biblioteki Skryby.
  *
  *   node apps/server/scripts/import.ts git <repozytorium> --data <katalog> [--subdir src]
- *        [--split Sennik/ --split "Powieść.md"] [--root-shelf Opowiadania] [--dry-run]
+ *        [--split Sennik/ --split "Powieść.md"] [--root-shelf Opowiadania] [--book "Tytuł książki"] [--dry-run]
  *   node apps/server/scripts/import.ts apple-journal <katalog-eksportu> --data <katalog>
- *        [--shelf Dziennik] [--dry-run]
+ *        [--shelf Dziennik] [--assign] [--dry-run]
+ *
+ * Katalog z plikami staje się zbiorem: dziennikiem (gdy sekcje mają daty), teczką
+ * albo — z opcją --book — książką z rozdziałami w kolejności plików. Eksport całego
+ * Dziennika Apple nie zawiera podziału na dzienniki; żeby go odtworzyć, wyeksportuj
+ * każdy dziennik osobno i zaimportuj z `--shelf <nazwa> --assign`: wpisy już obecne
+ * w bibliotece zostaną przeniesione do wskazanego dziennika.
  *
  * Serwer musi być na czas importu zatrzymany. Ponowne uruchomienie tego samego
  * importu niczego nie dubluje. `--dry-run` tylko liczy, co zostałoby zapisane.
@@ -34,7 +40,7 @@ function parseArgs(argv: string[]): { positional: string[]; flags: Map<string, s
       continue;
     }
     const name = arg.slice(2);
-    if (name === "dry-run") {
+    if (name === "dry-run" || name === "assign") {
       flags.set(name, ["1"]);
       continue;
     }
@@ -110,6 +116,8 @@ if (command === "git") {
     split: flags.get("split") ?? [],
     rootShelf: flags.get("root-shelf")?.[0] ?? "Opowiadania",
     headAt: new Date(git(repo, ["log", "-1", "--format=%aI"]).trim()).toISOString(),
+    books: flags.get("book") ?? [],
+    knownShelves: new Set(Object.values(engine.state.shelves).filter((s) => s.kind !== undefined).map((s) => s.name)),
   });
   console.log(`Repozytorium: ${commits.length} zatwierdzeń, ${files.length} plików z tekstami.`);
   console.log(`Utworów: ${plan.works}, wersji łącznie: ${plan.revisions}.`);
@@ -129,6 +137,7 @@ if (command === "git") {
   let images = 0;
   const plan = planJournalImport(entries, engine.state, {
     shelf: flags.get("shelf")?.[0] ?? "Dziennik",
+    assign: flags.has("assign"),
     now: new Date().toISOString(),
     attach(image) {
       const file = path.join(resources, path.basename(image));
@@ -143,6 +152,7 @@ if (command === "git") {
   console.log(`Nowe utwory: ${plan.created}. Nowe wersje istniejących utworów: ${plan.revised}.`);
   console.log(`Już obecne z tą samą treścią: ${plan.unchanged}. Puste wpisy pominięte: ${plan.empty}.`);
   console.log(`Ta sama data i tytuł, ale inna treść (dodane osobno): ${plan.lookalikes}. Zdjęcia: ${images}.`);
+  if (plan.moved > 0) console.log(`Przeniesione do „${flags.get("shelf")?.[0] ?? "Dziennik"}”: ${plan.moved}.`);
   write(plan.events);
 } else {
   fail(`Nieznane polecenie: ${command}`);
