@@ -166,3 +166,35 @@ test("import liczy się pod własną datą tekstu, a bez daty w dniu wgrania", (
   assert.equal(after.days.find((entry) => entry.day === "2015-03-03")?.words, 110);
   assert.equal(after.days.find((entry) => entry.day === "2015-03-02")?.words, 0);
 });
+
+test("zapisek z kartki albo nagrania liczy się pod datą wpisu, a poprawki w dniu, w którym je zrobiono", () => {
+  const lib = fold([
+    ev("shelf.set", { shelf: "Dziennik", kind: "journal" }, "2026-12-21T08:00:00.000Z"),
+    // kartka sprzed miesiąca przepisana dziś
+    created("kartka", "Dziennik", 300, "2026-12-21T18:00:00.000Z", { origin: "capture", date: "2026-11-14" }),
+    // dopisana druga strona tej samej kartki
+    revised("kartka", 420, "2026-12-21T18:05:00.000Z", { origin: "capture" }),
+    // poprawki w edytorze po przepisaniu
+    revised("kartka", 425, "2026-12-21T18:30:00.000Z"),
+    // myśl podyktowana i odłożona tego samego dnia
+    created("dzis", "Dziennik", 50, "2026-12-21T19:00:00.000Z", { origin: "capture", date: "2026-12-21" }),
+    // zapisek do teczki, bez daty
+    created("luzny", "Pomysły", 30, "2026-12-21T19:10:00.000Z", { origin: "capture" }),
+  ]);
+  const all = writingStats(lib, { from: "2026-11-01", to: "2026-12-21" });
+  const day = (key: string) => all.days.find((entry) => entry.day === key)?.words ?? 0;
+  assert.equal(day("2026-11-14"), 420);
+  assert.equal(day("2026-12-21"), 5 + 50 + 30);
+  assert.equal(all.total, 505);
+  assert.equal(all.bySource.capture, 500);
+  assert.equal(all.bySource.editor, 5);
+  // godzina: kartka spod innej daty nie ma godziny, dopóki wpis jej nie dostanie
+  assert.equal(all.hours.reduce((sum, value) => sum + value, 0), 85);
+  assert.equal(all.hours[20], 80);
+  const timed = writingStats(apply(lib, ev("work.updated", { workId: "kartka", time: "06:05" }, "2026-12-21T20:00:00.000Z")), { from: "2026-11-01", to: "2026-12-21" });
+  assert.equal(timed.hours[6], 420);
+  // nowy tekst z zapisku liczy się w okresie swojej daty
+  assert.equal(writingStats(lib, { from: "2026-12-01", to: "2026-12-21" }).created, 2);
+  assert.equal(writingStats(lib, { from: "2026-11-01", to: "2026-11-30" }).created, 1);
+  assert.equal(streaks(lib, "2026-12-21").today, 85);
+});

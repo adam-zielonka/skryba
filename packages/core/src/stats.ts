@@ -64,7 +64,7 @@ export interface WritingStats {
   shelves: ShelfStat[];
   works: WorkStat[];
   devices: { device: string; words: number }[];
-  /** Słowa pisane w edytorze i dyktowane, według godziny dnia (0–23). Import nie ma prawdziwej godziny. */
+  /** Słowa według godziny dnia (0–23). Import i zapisek spod innej daty liczą się tylko z własną godziną tekstu. */
   hours: number[];
   /** Słowa według dnia tygodnia, od poniedziałku. */
   weekdays: number[];
@@ -113,9 +113,11 @@ function ownDay(work: Work | undefined): string | null {
 }
 
 /**
- * Ślad pisania z dniem i godziną w czasie lokalnym. Import liczy się pod własną datą
- * i godziną tekstu: wgranie starego dziennika nie jest chwilą jego pisania. Bez własnej daty
- * zostaje dzień ze źródła (np. zatwierdzenia w repozytorium), bez własnej godziny — żadna.
+ * Ślad pisania z dniem i godziną w czasie lokalnym. Import i zapiski (zdjęcia kartek, nagrania,
+ * szybkie notatki) liczą się pod własną datą tekstu: wgranie starego dziennika albo przepisanie
+ * kartki sprzed miesiąca nie jest chwilą pisania. Bez własnej daty zostaje dzień zdarzenia.
+ * Godzina to własna godzina tekstu; zapisek odłożony tego samego dnia, w którym powstał wpis,
+ * zachowuje chwilę odłożenia, a poza tym godziny nie ma.
  */
 function localEntries(lib: Library): LocalEntry[] {
   const cached = localCache.get(lib.activity);
@@ -125,12 +127,16 @@ function localEntries(lib: Library): LocalEntry[] {
     for (const entry of Object.values(bucket)) {
       const date = new Date(`${entry.hour}:00:00.000Z`);
       if (Number.isNaN(date.getTime())) continue;
-      if (entry.origin !== "import") {
-        list.push({ ...entry, day: dayKey(date), localHour: date.getHours() });
+      const eventDay = dayKey(date);
+      if (entry.origin !== "import" && entry.origin !== "capture") {
+        list.push({ ...entry, day: eventDay, localHour: date.getHours() });
         continue;
       }
       const work = lib.works[entry.workId];
-      list.push({ ...entry, day: ownDay(work) ?? dayKey(date), localHour: isClockTime(work?.time) ? Number(work.time.slice(0, 2)) : null });
+      const day = ownDay(work) ?? eventDay;
+      const ownHour = isClockTime(work?.time) ? Number(work.time.slice(0, 2)) : null;
+      const localHour = ownHour ?? (entry.origin === "capture" && day === eventDay ? date.getHours() : null);
+      list.push({ ...entry, day, localHour });
     }
   }
   localCache.set(lib.activity, { works: lib.works, list });
@@ -240,9 +246,16 @@ export function writingStats(lib: Library, filter: StatsFilter): WritingStats {
   const round = (value: number) => Math.round(value);
   const days = [...dayMap.values()];
   const active = days.filter((day) => day.words > 0);
+  // Tekst założony z zapisku ma w śladzie wpis „capture” z godziny swojego powstania.
+  const fromCapture = new Set<string>();
+  for (const entry of all) {
+    if (entry.origin !== "capture") continue;
+    const at = Date.parse(lib.works[entry.workId]?.createdAt ?? "");
+    if (!Number.isNaN(at) && new Date(at).toISOString().slice(0, 13) === entry.hour) fromCapture.add(entry.workId);
+  }
   const created = Object.values(lib.works).filter((work) => {
     if (filter.shelf && work.shelf !== filter.shelf) return false;
-    const day = (work.source ? ownDay(work) : null) ?? dayKey(new Date(work.createdAt));
+    const day = (work.source || fromCapture.has(work.id) ? ownDay(work) : null) ?? dayKey(new Date(work.createdAt));
     return day >= filter.from && day <= filter.to;
   }).length;
 

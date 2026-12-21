@@ -14,6 +14,18 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.11.1 — 2026-12-21
+
+### Poprawione
+
+- **Statystyki: zapisek liczy się pod datą wpisu, a nie pod dniem przepisania.** Kartka sfotografowana
+  po miesiącu albo stare nagranie z dyktafonu nie są pisaniem z dzisiaj. Słowa z zapisków
+  (zdjęcia, nagrania, szybkie notatki) trafiają teraz do dnia, który ma wpis — tak samo jak teksty
+  z importu. Poprawki zrobione w edytorze po przepisaniu zostają w dniu, w którym je zrobiono,
+  a zapisek odłożony do tekstu bez daty liczy się jak dotąd, w dniu odłożenia.
+- „Pora dnia” bierze dla takiego wpisu jego własną godzinę; bez niej wpis spod innej daty
+  nie ma godziny wcale.
+
 ## 0.11.0 — 2026-12-21
 
 ### Nowe

@@ -43,8 +43,9 @@ Interfejs i komunikaty są po polsku.
 - Statystyki powstają ze śladu pisania (`Library.activity`): `apply` dopisuje do niego
   zmianę liczby słów przy każdym zapisie, w podziale na godzinę (czas uniwersalny), tekst,
   urządzenie i źródło. Liczy je `packages/core/src/stats.ts`; dni i godziny przelicza na
-  czas lokalny dopiero tam. Import liczy się tam pod własną datą i godziną tekstu
-  (`Work.date`, `Work.time`); bez daty zostaje dzień ze źródła, bez godziny — żadna. Nowe pole wyliczane z historii wymaga świeżej migawki
+  czas lokalny dopiero tam. Import i zapiski (źródła `import` i `capture`) liczą się tam pod
+  własną datą i godziną tekstu (`Work.date`, `Work.time`); bez daty zostaje dzień zdarzenia,
+  bez godziny — żadna, chyba że zapisek odłożono w dniu wpisu. Nowe pole wyliczane z historii wymaga świeżej migawki
   u klientów ze starszą kopią — patrz `stale` w `apps/web/src/sync.ts`.
 - Urządzenia dostają zdarzenia w kolejności numerów: `Engine.deliver` kolejkuje to, co słuchacz
   dopisze w trakcie rozsyłania (np. „przepisuję” zaraz po nowym zapisku). Kopia w przeglądarce
