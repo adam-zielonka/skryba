@@ -29,6 +29,13 @@ export class AiError extends Error {
   }
 }
 
+/** Odpowiedź urwała się na limicie długości: tę samą pracę da się jeszcze zrobić w mniejszych częściach. */
+export class AiTruncated extends AiError {
+  constructor() {
+    super("Odpowiedź nie zmieściła się w limicie. Zaznacz krótszy fragment albo wybierz płytsze rozumowanie i spróbuj ponownie.", 422);
+  }
+}
+
 const VOICE = "Głos, rytm i dobór słów są jego — nie wygładzaj ich i nie przepisuj zdań po swojemu.";
 
 const Suggestions = z.object({
@@ -153,6 +160,8 @@ interface CallOptions<S extends z.ZodType> {
   /** Grupa zadań z ustawień autora: z niej wynika model i głębokość rozumowania. */
   task: AiTask;
   workId?: string;
+  /** Większy limit odpowiedzi dla zadań, których wynik jest długi niezależnie od namysłu. */
+  maxTokens?: number;
 }
 
 /**
@@ -160,6 +169,9 @@ interface CallOptions<S extends z.ZodType> {
  * więc dostaje większy zapas, żeby wynik nie urwał się w połowie.
  */
 const MAX_TOKENS: Record<AiEffort, number> = { low: 16000, medium: 16000, high: 32000, xhigh: 64000, max: 64000 };
+
+/** Przepisanie gęsto zapisanych kartek to długi tekst i sporo namysłu nad pismem: dostaje największy limit. */
+const PHOTO_MAX_TOKENS = 64000;
 
 export class Ai {
   private readonly client: Anthropic | null;
@@ -189,17 +201,19 @@ export class Ai {
       throw new AiError("Brak klucza API Anthropic na serwerze, więc funkcje Claude są wyłączone.", 503);
     }
     const { model, effort } = this.choice(options.task);
+    const format = betaZodOutputFormat(options.schema);
     let response;
     try {
       // Strumień zamiast jednej odpowiedzi: przy głębokim namyśle zapytanie trwa minuty,
-      // a połączenie bez ruchu potrafi w tym czasie zostać zerwane.
+      // a połączenie bez ruchu potrafi w tym czasie zostać zerwane. Format idzie bez funkcji
+      // `parse`, bo strumień sam próbowałby czytać także odpowiedź urwaną w połowie.
       response = await this.client.beta.messages
         .stream({
           model,
-          max_tokens: MAX_TOKENS[effort],
+          max_tokens: Math.max(MAX_TOKENS[effort], options.maxTokens ?? 0),
           betas: [FALLBACK_BETA],
           fallbacks: "default",
-          output_config: { effort, format: betaZodOutputFormat(options.schema) },
+          output_config: { effort, format: { type: format.type, schema: format.schema } },
           system: options.system,
           messages: [{ role: "user", content: options.content }],
         })
@@ -216,17 +230,19 @@ export class Ai {
       }
       throw error;
     }
+    // Zużycie liczy się także wtedy, gdy odpowiedź okazała się nieprzydatna: tokeny zostały wydane.
     this.recordUsage(options.kind, response.model, response.usage, options.workId);
     if (response.stop_reason === "refusal") {
       throw new AiError("Claude odmówił przetworzenia tego fragmentu.", 422);
     }
-    if (response.stop_reason === "max_tokens") {
-      throw new AiError("Odpowiedź nie zmieściła się w limicie. Zaznacz krótszy fragment albo wybierz płytsze rozumowanie i spróbuj ponownie.", 422);
-    }
-    if (response.parsed_output === null || response.parsed_output === undefined) {
+    if (response.stop_reason === "max_tokens") throw new AiTruncated();
+    const text = response.content.find((block) => block.type === "text")?.text;
+    try {
+      if (text === undefined) throw new Error("brak tekstu");
+      return format.parse(text) as z.infer<S>;
+    } catch {
       throw new AiError("Claude zwrócił odpowiedź w nieoczekiwanym formacie.");
     }
-    return response.parsed_output as z.infer<S>;
   }
 
   private recordUsage(kind: string, model: string, usage: Anthropic.Beta.BetaUsage, workId?: string): void {
@@ -369,7 +385,8 @@ zamiast gotowego akapitu, chyba że wprost poprosi o propozycję zdań.`,
    */
   async transcribePhotos(images: { mime: string; data: Buffer }[], today: string, split = false): Promise<PhotoReading> {
     const entries: PhotoEntry[] = [];
-    for (const batch of photoBatches(images)) {
+    const queue = photoBatches(images);
+    for (let batch = queue.shift(); batch !== undefined; batch = queue.shift()) {
       const offset = batch.first;
       const content: Anthropic.Beta.BetaContentBlockParam[] = batch.images.map((image) => ({
         type: "image",
@@ -390,42 +407,16 @@ zamiast gotowego akapitu, chyba że wprost poprosi o propozycję zdań.`,
               "tego wpisu, pierwszy element „entries” oznacz „continues”: true i nie powtarzaj tego, co już przepisane."
             : ""),
       });
-      const result = await this.call({
-        kind: "zdjęcie",
-        schema: PhotoTranscript,
-        task: "photo",
-        system: [
-          {
-            type: "text",
-            text: `Przepisujesz na tekst zdjęcia kartek zapisanych przez autora, zwykle odręcznie i po polsku. \
-Oddaj wiernie to, co napisał: te same słowa, ta sama kolejność, bez streszczania i bez poprawiania stylu. \
-Oczywiste pomyłki pióra i błędy ortograficzne zostaw tak, jak są — autor poprawi je osobno. \
-Łącz wiersze w akapity tak, jak wynika z układu kartki; nagłówki zapisz jako nagłówki Markdown. \
-Skreślenia pomiń, dopiski na marginesie wstaw w miejscu, do którego prowadzi strzałka lub znak. \
-Słowo, którego nie jesteś pewien, oznacz znakiem [?] zaraz po nim, a nieczytelne miejsce jako [nieczytelne]. \
-Zdjęcie może być obrócone — czytaj je tak, jak biegnie pismo. Jeśli na zdjęciach nie ma tekstu, zwróć jeden wpis z pustym tekstem.
-
-Wynik to lista „entries”. ${
-              split
-                ? `Autor prosi o rozdzielenie wpisów: gdy na kartkach jest kilka osobnych wpisów — każdy zaczyna od własnej daty, \
-często z godziną i dniem tygodnia, zwykle po poziomej kresce albo od nowej strony — zwróć każdy jako osobny element, w kolejności \
-z kartek. Wpis może zaczynać się w połowie strony i ciągnąć przez kilka następnych. Dziel tylko tam, gdzie autor wyraźnie zaczyna \
-nowy wpis; strona tytułowa, motto albo cytat bez własnej daty należą do wpisu, przy którym stoją. W razie wątpliwości nie dziel.`
-                : "Zwróć dokładnie jeden element z całym tekstem."
-            } \
-W „pages” podaj numery zdjęć (pierwsze z podanych ma numer 1), na których jest dany wpis. „continues” ustaw na true tylko wtedy, \
-gdy zostaniesz o to poproszony przy dalszej części serii.
-
-Autor często zapisuje na kartce dzień i godzinę pisania — zwykle u góry strony albo na marginesie. \
-Jeśli je widzisz, podaj datę w „writtenDate” jako RRRR-MM-DD, a godzinę w „writtenTime” jako GG:MM \
-(zegar 24-godzinny); samej linijki z datą i godziną nie powtarzaj wtedy w tekście. Gdy na kartce nie ma roku, \
-przyjmij najbliższą taką datę nie późniejszą niż dzisiejsza (dziś jest ${today}). Gdy godzina jest poprawiona, \
-weź tę nieskreśloną. Daty, o których autor tylko opowiada w treści, to nie data pisania: zostaw je w tekście. \
-Czego na kartce nie ma albo nie da się pewnie odczytać, zwróć jako null — nie zgaduj.`,
-          },
-        ],
-        content,
-      });
+      let result: z.infer<typeof PhotoTranscript>;
+      try {
+        result = await this.photoCall(content, today, split);
+      } catch (error) {
+        // Gęsto zapisane kartki nie zmieściły się w jednej odpowiedzi: przepisz je w dwóch mniejszych częściach.
+        if (!(error instanceof AiTruncated) || batch.images.length < 2) throw error;
+        const half = Math.ceil(batch.images.length / 2);
+        queue.unshift({ first: offset, images: batch.images.slice(0, half) }, { first: offset + half, images: batch.images.slice(half) });
+        continue;
+      }
       for (const [index, raw] of result.entries.entries()) {
         const text = raw.text.trim();
         const pages = [...new Set(raw.pages.filter((page) => Number.isInteger(page) && page >= 1 && page <= batch.images.length).map((page) => page + offset))];
@@ -447,6 +438,46 @@ Czego na kartce nie ma albo nie da się pewnie odczytać, zwróć jako null — 
     }
     const kept = entries.filter((entry, index) => entry.text || index === 0);
     return { entries: kept.length > 0 ? kept : [{ text: "", date: null, time: null, pages: [] }] };
+  }
+
+  private photoCall(content: Anthropic.Beta.BetaContentBlockParam[], today: string, split: boolean): Promise<z.infer<typeof PhotoTranscript>> {
+    return this.call({
+      kind: "zdjęcie",
+      schema: PhotoTranscript,
+      task: "photo",
+      system: [
+        {
+          type: "text",
+          text: `Przepisujesz na tekst zdjęcia kartek zapisanych przez autora, zwykle odręcznie i po polsku. \
+Oddaj wiernie to, co napisał: te same słowa, ta sama kolejność, bez streszczania i bez poprawiania stylu. \
+Oczywiste pomyłki pióra i błędy ortograficzne zostaw tak, jak są — autor poprawi je osobno. \
+Łącz wiersze w akapity tak, jak wynika z układu kartki; nagłówki zapisz jako nagłówki Markdown. \
+Skreślenia pomiń, dopiski na marginesie wstaw w miejscu, do którego prowadzi strzałka lub znak. \
+Słowo, którego nie jesteś pewien, oznacz znakiem [?] zaraz po nim, a nieczytelne miejsce jako [nieczytelne]. \
+Zdjęcie może być obrócone — czytaj je tak, jak biegnie pismo. Jeśli na zdjęciach nie ma tekstu, zwróć jeden wpis z pustym tekstem.
+
+Wynik to lista „entries”. ${
+            split
+              ? `Autor prosi o rozdzielenie wpisów: gdy na kartkach jest kilka osobnych wpisów — każdy zaczyna od własnej daty, \
+często z godziną i dniem tygodnia, zwykle po poziomej kresce albo od nowej strony — zwróć każdy jako osobny element, w kolejności \
+z kartek. Wpis może zaczynać się w połowie strony i ciągnąć przez kilka następnych. Dziel tylko tam, gdzie autor wyraźnie zaczyna \
+nowy wpis; strona tytułowa, motto albo cytat bez własnej daty należą do wpisu, przy którym stoją. W razie wątpliwości nie dziel.`
+              : "Zwróć dokładnie jeden element z całym tekstem."
+          } \
+W „pages” podaj numery zdjęć (pierwsze z podanych ma numer 1), na których jest dany wpis. „continues” ustaw na true tylko wtedy, \
+gdy zostaniesz o to poproszony przy dalszej części serii.
+
+Autor często zapisuje na kartce dzień i godzinę pisania — zwykle u góry strony albo na marginesie. \
+Jeśli je widzisz, podaj datę w „writtenDate” jako RRRR-MM-DD, a godzinę w „writtenTime” jako GG:MM \
+(zegar 24-godzinny); samej linijki z datą i godziną nie powtarzaj wtedy w tekście. Gdy na kartce nie ma roku, \
+przyjmij najbliższą taką datę nie późniejszą niż dzisiejsza (dziś jest ${today}). Gdy godzina jest poprawiona, \
+weź tę nieskreśloną. Daty, o których autor tylko opowiada w treści, to nie data pisania: zostaw je w tekście. \
+Czego na kartce nie ma albo nie da się pewnie odczytać, zwróć jako null — nie zgaduj.`,
+        },
+      ],
+      content,
+      maxTokens: PHOTO_MAX_TOKENS,
+    });
   }
 
   /**

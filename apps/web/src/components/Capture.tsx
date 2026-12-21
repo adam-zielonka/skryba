@@ -1,7 +1,7 @@
 import { Camera, FileAudio, Mic, Square, Type } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { type BlobRef, type CaptureKind, newId } from "@skryba/core";
-import { type Recording, canRecord, extensionFor, sha256Hex, startRecording } from "../lib/media.ts";
+import { type BlobRef, type CaptureKind, MAX_BLOB_BYTES, newId } from "@skryba/core";
+import { AUDIO_ACCEPT, type Recording, audioMime, canRecord, extensionFor, sha256Hex, startRecording } from "../lib/media.ts";
 import { go } from "../lib/router.ts";
 import { sync, useSync } from "../sync.ts";
 import { PhotoCapture } from "./PhotoCapture.tsx";
@@ -82,12 +82,18 @@ function TextCapture({ onDone }: { onDone(): void }) {
   );
 }
 
+const megabytes = (bytes: number) => Math.round(bytes / (1024 * 1024));
+
+/** iPhone lub iPad: tam nagrania z systemowego dyktafonu trzeba najpierw zapisać w Plikach. */
+const APPLE_TOUCH = typeof navigator !== "undefined" && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
+
 function AudioCapture({ onDone }: { onDone(): void }) {
   const { info } = useSync();
   const [recording, setRecording] = useState<Recording | null>(null);
   const [seconds, setSeconds] = useState(0);
   const [clip, setClip] = useState<Attachment | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reading, setReading] = useState(false);
   const active = useRef<Recording | null>(null);
 
   useEffect(() => {
@@ -113,23 +119,51 @@ function AudioCapture({ onDone }: { onDone(): void }) {
     }
   };
 
+  /** Zachowuje nagranie przy urządzeniu i pokazuje je do odsłuchu; mówi wprost, gdy się nie da. */
+  const keep = async (blob: Blob, name: string) => {
+    if (blob.size === 0) {
+      setError("To nagranie jest puste.");
+      return;
+    }
+    if (blob.size > MAX_BLOB_BYTES) {
+      setError(`To nagranie ma ${megabytes(blob.size)} MB, a zapisek mieści najwyżej ${megabytes(MAX_BLOB_BYTES)} MB. Podziel je na części albo zapisz w mniejszej jakości.`);
+      return;
+    }
+    setClip(await attach(blob, name));
+  };
+
   const stop = async () => {
     if (!recording) return;
     const blob = await recording.stop();
     active.current = null;
     setRecording(null);
-    setClip(await attach(blob, `nagranie.${extensionFor(blob.type)}`));
+    try {
+      await keep(blob, `nagranie.${extensionFor(blob.type)}`);
+    } catch {
+      setError("Nie udało się zachować nagrania na tym urządzeniu. Zwolnij trochę miejsca i nagraj ponownie.");
+    }
   };
 
   const pick = async (files: FileList | null) => {
     const file = files?.[0];
     if (!file) return;
     setError(null);
-    if (!file.type.startsWith("audio/") && file.type !== "video/mp4" && file.type !== "video/webm") {
-      setError("To nie wygląda na plik dźwiękowy.");
+    setClip(null);
+    const mime = audioMime(file.name, file.type);
+    if (!mime) {
+      setError("To nie wygląda na nagranie. Skryba przyjmuje pliki dźwiękowe, między innymi M4A, MP3 i WAV.");
       return;
     }
-    setClip(await attach(file, file.name));
+    setReading(true);
+    try {
+      // Kopia w pamięci z ustalonym rodzajem: plik z aplikacji Pliki albo z chmury bywa dostępny
+      // tylko przez chwilę po wybraniu, a wysyłka na serwer może nastąpić dużo później.
+      await keep(new Blob([await file.arrayBuffer()], { type: mime }), file.name);
+    } catch {
+      setError("Nie udało się wczytać tego pliku. Jeśli leży w chmurze, pobierz go najpierw na urządzenie i wybierz ponownie.");
+    } finally {
+      setReading(false);
+    }
   };
 
   const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -155,9 +189,16 @@ function AudioCapture({ onDone }: { onDone(): void }) {
           </button>
           <label className="btn min-h-16 cursor-pointer text-base">
             <FileAudio className="size-5" aria-hidden /> Wybierz plik
-            <input type="file" accept="audio/*,video/mp4,video/webm" className="sr-only" onChange={(e) => { void pick(e.target.files); e.target.value = ""; }} />
+            {/* Na iPhonie bez filtra: system wyszarza tam nagrania z własnego dyktafonu, gdy nie rozpozna ich rodzaju. */}
+            <input type="file" accept={APPLE_TOUCH ? undefined : AUDIO_ACCEPT} className="sr-only" onChange={(e) => { void pick(e.target.files); e.target.value = ""; }} />
           </label>
         </div>
+      )}
+      {reading && <Spinner label="Wczytuję nagranie…" />}
+      {APPLE_TOUCH && !recording && !clip && (
+        <Hint>
+          Nagranie z Dyktafonu: dotknij przy nim „…” i wybierz „Zachowaj w Plikach”. Potem dotknij tutaj „Wybierz plik” i wskaż je w Plikach.
+        </Hint>
       )}
       {!canRecord() && <Hint>Ta przeglądarka nie pozwala nagrywać; możesz wybrać gotowy plik dźwiękowy.</Hint>}
       {clip && !recording && (

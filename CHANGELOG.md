@@ -14,6 +14,22 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.8.1 — 2026-12-21
+
+### Poprawione
+
+- **Długa seria gęsto zapisanych kartek przepisuje się do końca.** Przepisywanie zdjęć dostało
+  czterokrotnie większy limit odpowiedzi, a gdy odpowiedź mimo to się nie zmieści, Skryba sam
+  dzieli serię na mniejsze części zamiast kończyć błędem „Przepisywanie nie powiodło się”.
+- **Nagranie z dyktafonu telefonu daje się dodać.** Na iPhonie i iPadzie plik nagrania bywał
+  wyszarzony w oknie wyboru; teraz można tam wskazać każdy plik, a Skryba sam sprawdza, czy to
+  nagranie — także po rozszerzeniu (M4A, QTA, MP3, WAV i inne), gdy telefon nie podaje rodzaju
+  pliku. Jest też podpowiedź, jak przenieść nagranie z Dyktafonu do Skryby.
+- Gdy nagrania nie da się dodać, widać dlaczego: jest za duże (limit 40 MB), puste, nie jest
+  dźwiękiem albo nie daje się odczytać z chmury. Wcześniej wybór pliku potrafił skończyć się niczym.
+- Załącznik, którego serwer nie przyjmie, nie wstrzymuje już wysyłki pozostałych zmian z tego urządzenia.
+- Zużycie Claude liczy się także za odpowiedź, która urwała się na limicie długości.
+
 ## 0.8.0 — 2026-12-21
 
 ### Nowe

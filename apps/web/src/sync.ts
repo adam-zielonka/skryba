@@ -13,7 +13,7 @@ import {
   newId,
   validate,
 } from "@skryba/core";
-import type { Backend, LinkStatus } from "./backend/types.ts";
+import { type Backend, BackendError, type LinkStatus } from "./backend/types.ts";
 import { deviceName } from "./device.ts";
 
 /**
@@ -264,17 +264,32 @@ export class Sync {
     if (this.flushing || this.state.link !== "online" || this.pending.length === 0) return;
     this.flushing = true;
     try {
-      const batch = this.pending.filter((e) => !this.inFlight.has(e.id)).slice(0, 50);
-      if (batch.length === 0) return;
-      for (const event of batch) {
+      const candidates = this.pending.filter((e) => !this.inFlight.has(e.id)).slice(0, 50);
+      const refused = new Map<string, string>();
+      for (const event of candidates) {
         if (event.type !== "capture.added") continue;
-        for (const ref of event.payload.blobs) {
-          const blob = await this.localBlob(ref.sha);
-          if (!blob) continue;
-          await this.backend.uploadBlob(blob, ref.name);
-          if (this.persist) await del(blobKey(ref.sha));
+        try {
+          for (const ref of event.payload.blobs) {
+            const blob = await this.localBlob(ref.sha);
+            if (!blob) continue;
+            await this.backend.uploadBlob(blob, ref.name);
+            if (this.persist) await del(blobKey(ref.sha));
+          }
+        } catch (error) {
+          // Za duży plik albo nieobsługiwany rodzaj: serwer odmówi także za drugim razem.
+          // Taki zapisek nie może blokować reszty kolejki, więc odpada z wyjaśnieniem.
+          if (!(error instanceof BackendError) || (error.status !== 413 && error.status !== 415)) throw error;
+          refused.set(event.id, error.message);
+          for (const ref of event.payload.blobs) if (this.persist) await del(blobKey(ref.sha)).catch(() => {});
         }
       }
+      if (refused.size > 0) {
+        this.pending = this.pending.filter((e) => !refused.has(e.id));
+        this.publish({ notice: `Zapisek nie został zachowany, bo serwer nie przyjął załącznika: ${[...refused.values()][0]}` });
+        this.schedulePersist();
+      }
+      const batch = candidates.filter((e) => !refused.has(e.id));
+      if (batch.length === 0) return;
       for (const event of batch) this.inFlight.add(event.id);
       const result = await this.backend.postEvents(batch);
       if (result.rejected.length > 0) {
@@ -291,9 +306,10 @@ export class Sync {
       for (const event of this.pending) this.inFlight.delete(event.id);
     } finally {
       this.flushing = false;
+      // Potwierdzone zdarzenia wracają kanałem na żywo i wtedy znikają z kolejki;
+      // to, co doszło w trakcie wysyłki albo się nie udało, idzie w następnym podejściu.
+      if (this.pending.some((e) => !this.inFlight.has(e.id))) setTimeout(() => void this.flush(), 2000);
     }
-    // Potwierdzone zdarzenia wracają kanałem na żywo i wtedy znikają z kolejki.
-    if (this.pending.some((e) => !this.inFlight.has(e.id))) setTimeout(() => void this.flush(), 2000);
   }
 
   clearNotice(): void {

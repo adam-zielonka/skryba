@@ -3,6 +3,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { Hono } from "hono";
 import {
+  MAX_BLOB_BYTES,
   type AnyDraftEvent,
   type PostEventsRequest,
   type RevisionList,
@@ -18,7 +19,6 @@ import type { CaptureProcessor } from "./captures.ts";
 import type { Engine } from "./engine.ts";
 import type { Store } from "./store.ts";
 
-const MAX_BLOB = 40 * 1024 * 1024;
 const BLOB_MIME = /^(image\/(jpeg|png|webp|gif)|audio\/[\w.+-]+|video\/(webm|mp4))$/;
 const SHELF_CONTEXT_CHARS = 400_000;
 
@@ -155,7 +155,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const mime = (c.req.header("content-type") ?? "").split(";")[0]?.trim() ?? "";
     if (!BLOB_MIME.test(mime)) return c.json({ error: "Ten rodzaj pliku nie jest obsługiwany." }, 415);
     const data = Buffer.from(await c.req.arrayBuffer());
-    if (data.length === 0 || data.length > MAX_BLOB) return c.json({ error: "Plik jest pusty albo za duży." }, 413);
+    if (data.length === 0 || data.length > MAX_BLOB_BYTES) return c.json({ error: "Plik jest pusty albo za duży." }, 413);
     const name = decodeURIComponent(c.req.header("x-filename") ?? "plik").slice(0, 200);
     return c.json(store.putBlob(data, mime, name));
   });

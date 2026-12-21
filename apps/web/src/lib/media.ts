@@ -95,6 +95,49 @@ export async function startRecording(): Promise<Recording> {
   };
 }
 
+/** Rodzaj pliku dźwiękowego po rozszerzeniu: telefon często nie podaje go wcale albo podaje po swojemu. */
+const AUDIO_BY_EXTENSION: Record<string, string> = {
+  m4a: "audio/mp4",
+  m4b: "audio/mp4",
+  aac: "audio/aac",
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  caf: "audio/x-caf",
+  qta: "audio/quicktime",
+  aif: "audio/aiff",
+  aiff: "audio/aiff",
+  flac: "audio/flac",
+  ogg: "audio/ogg",
+  oga: "audio/ogg",
+  opus: "audio/ogg",
+  amr: "audio/amr",
+  "3gp": "audio/3gpp",
+  wma: "audio/x-ms-wma",
+  weba: "audio/webm",
+};
+
+/**
+ * Filtr okna wyboru nagrania poza iPhonem i iPadem: same rodzaje dźwiękowe. Tam filtra nie ma wcale,
+ * bo system wyszarza pliki, których rodzaju nie dopasuje, i nagrania nie da się wskazać.
+ */
+export const AUDIO_ACCEPT = `audio/*,${Object.keys(AUDIO_BY_EXTENSION)
+  .map((extension) => `.${extension}`)
+  .join(",")}`;
+
+/**
+ * Rodzaj nagrania wybranego z urządzenia albo null, gdy to nie dźwięk. Ufa rodzajowi z przeglądarki,
+ * a gdy go brakuje lub jest obcy (nagranie z dyktafonu w telefonie), rozpoznaje plik po rozszerzeniu.
+ */
+export function audioMime(name: string, type: string): string | null {
+  const mime = (type.split(";")[0] ?? "").trim().toLowerCase();
+  if (/^audio\/[\w.+-]+$/.test(mime)) return mime;
+  const extension = name.includes(".") ? (name.split(".").pop() ?? "").toLowerCase() : "";
+  const known = AUDIO_BY_EXTENSION[extension];
+  if (known) return known;
+  // Sam dźwięk bywa zapisany w pliku wideo: tak nagrywa choćby część przeglądarek.
+  return mime === "video/mp4" || mime === "video/webm" ? mime : null;
+}
+
 export function extensionFor(mime: string): string {
   if (mime.includes("jpeg")) return "jpg";
   if (mime.includes("png")) return "png";

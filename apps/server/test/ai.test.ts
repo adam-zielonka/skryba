@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { AnyDraftEvent } from "@skryba/core";
-import { Ai, AiError } from "../src/ai.ts";
+import { Ai, AiError, AiTruncated } from "../src/ai.ts";
 import { Engine } from "../src/engine.ts";
 import { slowJson } from "../src/http.ts";
 import { Store } from "../src/store.ts";
@@ -14,24 +14,41 @@ import { Store } from "../src/store.ts";
 let n = 0;
 const prefs = (ai: unknown): AnyDraftEvent => ({ id: `p${++n}`, at: "2026-12-21T10:00:00.000Z", device: "test", type: "prefs.set", payload: { ai } }) as AnyDraftEvent;
 
-/** Udaje API Anthropic: zapamiętuje zapytania i odpowiada strumieniem z gotowym JSON-em. */
-function fakeApi(answer: unknown) {
-  const requests: { model: string; max_tokens: number; stream?: boolean; output_config: { effort: string }; fallbacks?: unknown }[] = [];
+interface Asked {
+  model: string;
+  max_tokens: number;
+  stream?: boolean;
+  output_config: { effort: string };
+  fallbacks?: unknown;
+  messages: { content: { type: string; text?: string }[] }[];
+}
+
+/** Odpowiedź urwana na limicie długości: początek JSON-u bez końca. */
+const CUT = Symbol("urwana");
+
+/**
+ * Udaje API Anthropic: zapamiętuje zapytania i odpowiada strumieniem z gotowym JSON-em.
+ * Funkcja zamiast gotowej odpowiedzi dobiera ją do zapytania; `CUT` urywa odpowiedź w połowie.
+ */
+function fakeApi(answer: unknown | ((asked: Asked) => unknown)) {
+  const requests: Asked[] = [];
   const server = http.createServer((request, response) => {
     let body = "";
     request.on("data", (chunk) => (body += chunk));
     request.on("end", () => {
-      const asked = JSON.parse(body);
+      const asked = JSON.parse(body) as Asked;
       requests.push(asked);
+      const reply = typeof answer === "function" ? (answer as (asked: Asked) => unknown)(asked) : answer;
+      const cut = reply === CUT;
       const send = (type: string, data: object) => response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
       response.writeHead(200, { "content-type": "text/event-stream" });
       send("message_start", {
         message: { id: "msg_proba", type: "message", role: "assistant", model: asked.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 100, output_tokens: 1 } },
       });
       send("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
-      send("content_block_delta", { index: 0, delta: { type: "text_delta", text: JSON.stringify(answer) } });
+      send("content_block_delta", { index: 0, delta: { type: "text_delta", text: cut ? '{"entries":[{"text":"Zaczęło się i urw' : JSON.stringify(reply) } });
       send("content_block_stop", { index: 0 });
-      send("message_delta", { delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 50 } });
+      send("message_delta", { delta: { stop_reason: cut ? "max_tokens" : "end_turn", stop_sequence: null }, usage: { output_tokens: 50 } });
       send("message_stop", {});
       response.end();
     });
@@ -75,6 +92,39 @@ test("Claude dostaje model i namysł wybrane przez autora, a zużycie zapisuje s
 
     // przeglądarka nie wybierze modelu spoza listy
     assert.match(engine.dispatch([prefs({ all: { model: "obcy-model" } })], true).rejected[0]?.reason ?? "", /nie zna takiego modelu/);
+  } finally {
+    api.close();
+    store.close();
+    delete process.env.ANTHROPIC_BASE_URL;
+    delete process.env.ANTHROPIC_API_KEY;
+  }
+});
+
+test("seria gęstych kartek: urwana odpowiedź dzieli zdjęcia na mniejsze części zamiast kończyć się błędem", async () => {
+  const pages = (asked: Asked) => asked.messages[0]?.content.filter((block) => block.type === "image").length ?? 0;
+  const api = await fakeApi((asked: Asked) => {
+    const count = pages(asked);
+    // sześć kartek naraz to za dużo, trzy już się mieszczą; pojedyncza kartka w tej próbie nie mieści się nigdy
+    if (count > 3 || count === 1) return CUT;
+    const later = asked.messages[0]?.content.at(-1)?.text?.includes("dalsza część serii") ?? false;
+    return { entries: [{ text: later ? "ciąg dalszy." : "Początek wpisu", writtenDate: later ? null : "2026-12-20", writtenTime: null, pages: [1, 2, 3], continues: later }] };
+  });
+  process.env.ANTHROPIC_API_KEY = "proba";
+  process.env.ANTHROPIC_BASE_URL = api.url;
+  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "skryba-ai-")));
+  const engine = new Engine(store);
+  const ai = new Ai(engine, "claude-opus-5-5", true, "");
+  try {
+    const images = Array.from({ length: 6 }, () => ({ mime: "image/jpeg", data: Buffer.from("kartka") }));
+    const reading = await ai.transcribePhotos(images, "2026-12-21", true);
+    assert.deepEqual(api.requests.map(pages), [6, 3, 3], "najpierw całość, potem dwie połowy");
+    assert.equal(api.requests[0]?.max_tokens, 64000, "przepisywanie dostaje największy limit odpowiedzi");
+    assert.deepEqual(reading.entries, [{ text: "Początek wpisu ciąg dalszy.", date: "2026-12-20", time: null, pages: [1, 2, 3, 4, 5, 6] }]);
+    // urwana próba też kosztowała, więc jest w zużyciu
+    assert.equal(Object.values(engine.state.usage).reduce((sum, month) => sum + month.calls, 0), 3);
+
+    // jedna kartka, której nie da się już podzielić, kończy się błędem z czytelnym powodem
+    await assert.rejects(ai.transcribePhotos(images.slice(0, 1), "2026-12-21"), (error: unknown) => error instanceof AiTruncated && /nie zmieściła się w limicie/.test(error.message));
   } finally {
     api.close();
     store.close();

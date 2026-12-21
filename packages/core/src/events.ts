@@ -32,6 +32,9 @@ export interface ShelfGoal {
   deadline: string | null;
 }
 
+/** Największy załącznik zapisku (zdjęcie albo nagranie), jaki przyjmuje serwer. */
+export const MAX_BLOB_BYTES = 40 * 1024 * 1024;
+
 export interface BlobRef {
   sha: string;
   mime: string;
