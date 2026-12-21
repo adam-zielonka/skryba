@@ -5,6 +5,8 @@ import {
   Check,
   ChevronRight,
   Code,
+  Eye,
+  EyeOff,
   History,
   Info,
   LibraryBig,
@@ -36,7 +38,10 @@ import {
   type ShelfView,
   aiChoice,
   cleanAiPrefs,
+  countWords,
+  excerpt,
   fold,
+  isBlankWork,
   wordsOf,
 } from "@skryba/core";
 import { Button } from "@/components/ui/button";
@@ -54,7 +59,7 @@ import { KIND_ICON, ShelfMenuButton } from "../components/shelf.tsx";
 import { deviceName, setDeviceName } from "../device.ts";
 import { act } from "../lib/actions.ts";
 import { formatRelative, plural } from "../lib/history.ts";
-import { KIND_META } from "../lib/meta.ts";
+import { KIND_META, titleOf } from "../lib/meta.ts";
 import { DEFAULT_PREFS, FONTS, LIMITS, PALETTES, type Palette, resetTypography, setPrefs, usePrefs } from "../lib/prefs.ts";
 import { type SettingsSection, go, href } from "../lib/router.ts";
 import { type Theme, getTheme, setTheme } from "../lib/theme.ts";
@@ -682,19 +687,44 @@ function Status({ on }: { on: boolean }) {
 }
 
 function TrashSection({ library }: { library: Library }) {
+  /** Tekst, którego treść jest rozwinięta do przeczytania. */
+  const [open, setOpen] = useState<string | null>(null);
   const trashed = Object.values(library.works)
-    .filter((w) => w.trashed)
+    // Wpis, w którym nigdy nic nie było, nie ma czego pokazać ani przywrócić.
+    .filter((w) => w.trashed && !isBlankWork(w))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   return (
     <Group title="Kosz">
       {trashed.length === 0 && <Row title="Kosz jest pusty" hint="Teksty w koszu zachowują całą historię. Nic nie jest usuwane na stałe." />}
-      {trashed.map((work) => (
-        <Row key={work.id} title={work.title || "Bez tytułu"} hint={`${work.shelf} · zmieniono ${formatRelative(work.updatedAt)}`}>
-          <Button variant="outline" size="sm" onClick={() => sync().dispatch("work.untrashed", { workId: work.id })}>
-            <Undo2 /> Przywróć
-          </Button>
-        </Row>
-      ))}
+      {trashed.map((work) => {
+        const words = countWords(work.text);
+        const shown = open === work.id;
+        return (
+          <div key={work.id} data-testid="trashed-work">
+            <Row
+              title={titleOf(work)}
+              hint={
+                <>
+                  {work.shelf} · {plural(words, "słowo", "słowa", "słów")} · zmieniono {formatRelative(work.updatedAt)}
+                  {work.text.trim() && !shown && <span className="mt-1 line-clamp-2 block font-serif text-foreground/80">{excerpt(work.text, 180)}</span>}
+                </>
+              }
+            >
+              <Button variant="ghost" size="sm" aria-expanded={shown} onClick={() => setOpen(shown ? null : work.id)}>
+                {shown ? <EyeOff /> : <Eye />} {shown ? "Zwiń" : "Podgląd"}
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => sync().dispatch("work.untrashed", { workId: work.id })}>
+                <Undo2 /> Przywróć
+              </Button>
+            </Row>
+            {shown && (
+              <div className="prose-text mx-4 mb-4 max-h-[60dvh] overflow-y-auto rounded-lg border bg-background px-4 py-3 whitespace-pre-wrap" lang="pl">
+                {work.text.trim() ? work.text : <span className="text-muted-foreground">W tym tekście nie ma teraz treści. Wcześniejsze wersje są w historii — po przywróceniu.</span>}
+              </div>
+            )}
+          </div>
+        );
+      })}
       {trashed.length > 0 && <Row title="Nic nie znika na stałe" hint="Teksty w koszu zachowują całą historię wersji." />}
     </Group>
   );

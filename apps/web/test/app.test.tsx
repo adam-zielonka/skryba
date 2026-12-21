@@ -251,6 +251,53 @@ test("rozdział pokazuje miejsce w książce i prowadzi do sąsiednich rozdział
   expect(host.querySelector('[data-slot="sidebar"]')).not.toBeNull();
 });
 
+test("nowy wpis, w którym nic nie powstało, znika po wyjściu; zaczęty zostaje, a kosz pokazuje treść", async () => {
+  const opened = () => /^#\/w\/(.+)$/.exec(location.hash)?.[1] ?? "";
+  const trashedRows = () => [...document.querySelectorAll('[data-testid="trashed-work"]')];
+
+  // kliknięcie w dziennik na stronie głównej otwiera pusty wpis; powrót bez pisania go nie zostawia
+  await click(button("Nowy wpis: Sennik"));
+  await until(() => opened() !== "" && host.querySelector(".cm-content") !== null, "edytor nowego wpisu");
+  const blank = opened();
+  expect(library().works[blank]?.trashed).toBe(false);
+  // ustawienia otwarte nad wpisem to jeszcze nie wyjście
+  await visit("#/ustawienia/kosz");
+  await wait(30);
+  expect(library().works[blank]?.trashed).toBe(false);
+  await visit("#/dziennik");
+  await until(() => library().works[blank]?.trashed === true, "pusty wpis odłożony");
+
+  // wpis, w którym coś powstało, zostaje
+  await visit("#/");
+  await click(button("Nowy wpis: Sennik"));
+  await until(() => opened() !== "" && opened() !== blank, "drugi nowy wpis");
+  const kept = opened();
+  await act(async () => {
+    sync.dispatch("work.updated", { workId: kept, title: "Sen o kutrze" });
+  });
+  await visit("#/dziennik");
+  await wait(60);
+  expect(library().works[kept]?.trashed).toBe(false);
+
+  // kosz: pustego wpisu nie ma, a tekst z treścią da się przeczytać przed przywróceniem
+  await act(async () => {
+    sync.dispatch("work.trashed", { workId: "latarnik" });
+  });
+  await visit("#/ustawienia/kosz");
+  await until(() => trashedRows().length > 0, "kosz");
+  expect(trashedRows().map((row) => row.querySelector("p")?.textContent)).toEqual(["Latarnik"]);
+  const row = trashedRows()[0] as Element;
+  expect(row.textContent).toContain("Opowiadania");
+  expect(row.textContent).toContain("Latarnik z Rozewia nie lubił mgły");
+  await click(button("Podgląd", row));
+  expect(row.querySelector(".prose-text")?.textContent).toBe(library().works.latarnik?.text);
+  await click(button("Zwiń", row));
+  expect(row.querySelector(".prose-text")).toBeNull();
+  await click(button("Przywróć", row));
+  expect(library().works.latarnik?.trashed).toBe(false);
+  expect(trashedRows()).toEqual([]);
+});
+
 test("utwór otwiera się w edytorze, a historia pokazuje wersje i porównanie", async () => {
   await open("latarnik");
   expect(host.querySelector<HTMLInputElement>('input[aria-label="Tytuł utworu"]')?.value).toBe("Latarnik");

@@ -41,6 +41,14 @@ export function isIsoDate(value: unknown): value is string {
   return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value));
 }
 
+/**
+ * Utwór, w którym nigdy niczego nie było: bez tytułu, bez treści i bez wcześniejszych wersji.
+ * Taki wpis powstaje od samego kliknięcia „nowy”; nie ma w nim nic do odzyskania.
+ */
+export function isBlankWork(work: { title: string; text: string; revisionCount: number; tags: string[] }): boolean {
+  return !work.text.trim() && !work.title.trim() && work.revisionCount <= 1 && work.tags.length === 0;
+}
+
 /** Godzina w postaci GG:MM. */
 export function isClockTime(value: unknown): value is string {
   return typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);

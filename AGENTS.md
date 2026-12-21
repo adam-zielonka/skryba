@@ -66,6 +66,10 @@ Interfejs i komunikaty są po polsku.
   typów zdarzeń; nowe potrzeby to nowe typy albo nowe pola opcjonalne.
 - Tekstów użytkownika nie wolno zgubić: żadnej zmiany, która nadpisuje wersję
   bez śladu w historii. Rozjazd dwóch urządzeń zostawia obie wersje.
+- Wyjątek od „nic nie znika samo”: tekst założony pusty i opuszczony, zanim cokolwiek w nim
+  powstało, trafia do kosza (`dropIfUntouched` w `lib/actions.ts`), a kosz nie pokazuje tekstów,
+  dla których `isBlankWork` jest prawdą. Nie rozszerzaj tego na teksty z treścią, tytułem,
+  etykietą albo historią.
 - Serwer ma jednego pisarza. Skrypty piszące do bazy (`scripts/import.ts`)
   działają tylko przy zatrzymanym serwerze.
 - Nieznane typy zdarzeń `apply` pomija, więc starszy klient nie psuje się na nowszym

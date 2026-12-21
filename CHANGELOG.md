@@ -14,6 +14,23 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.11.0 — 2026-12-21
+
+### Nowe
+
+- **Podgląd treści w koszu.** Każdy tekst w koszu pokazuje teraz, skąd pochodzi, ile ma słów,
+  kiedy był zmieniany i jak się zaczyna. Przycisk „Podgląd” rozwija całą treść na miejscu,
+  więc widać, co się przywraca, zanim się to zrobi.
+
+### Poprawione
+
+- **Koniec z pustymi wpisami po przypadkowym kliknięciu.** Nowy wpis, w którym nic nie powstało
+  — ani tytuł, ani treść, ani etykieta — po wyjściu z niego sam trafia do kosza, zamiast zostawać
+  w dzienniku jako „Pusty wpis”. Wystarczy jedno słowo, żeby został.
+- Przyciski pod „Nowy wpis w dzienniku” na stronie głównej mają teraz plus, żeby było widać,
+  że zakładają wpis, a nie otwierają dziennik.
+- Kosz nie pokazuje już zupełnie pustych tekstów — nie ma w nich czego przywracać.
+
 ## 0.10.0 — 2026-12-21
 
 ### Nowe

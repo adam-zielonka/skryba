@@ -1,5 +1,6 @@
-import { type EventPayloads, type EventType, type ShelfKind, type WorkRole, newId } from "@skryba/core";
+import { type EventPayloads, type EventType, type ShelfKind, type WorkRole, isBlankWork, newId } from "@skryba/core";
 import { sync } from "../sync.ts";
+import { currentRoute, isOverlay } from "./router.ts";
 
 /** Dzisiejsza data w strefie urządzenia, RRRR-MM-DD. */
 export function today(): string {
@@ -22,6 +23,25 @@ export interface NewWork {
   role?: WorkRole;
 }
 
+/**
+ * Teksty założone w tej karcie jako puste. Kliknięcie „nowy wpis” od razu tworzy utwór, żeby było
+ * gdzie pisać; jeśli autor wyjdzie, nie napisawszy ani słowa, taki utwór nie powinien zostać.
+ */
+const untouched = new Set<string>();
+
+/**
+ * Po wyjściu z edytora: świeżo założony tekst, w którym nic nie powstało, trafia do kosza
+ * (a kosz pustych utworów nie pokazuje). Ustawienia i statystyki otwarte nad tekstem to nie wyjście.
+ */
+export function dropIfUntouched(workId: string): void {
+  if (!untouched.has(workId)) return;
+  const route = currentRoute();
+  if (isOverlay(route) || (route.name === "work" && route.workId === workId)) return;
+  untouched.delete(workId);
+  const work = sync().getState().library.works[workId];
+  if (work && !work.trashed && isBlankWork(work)) sync().dispatch("work.trashed", { workId });
+}
+
 export function createWork(shelf: string, options: NewWork = {}): string | null {
   const workId = newId();
   const ok = act("work.created", {
@@ -34,6 +54,7 @@ export function createWork(shelf: string, options: NewWork = {}): string | null 
     origin: "editor",
     ...(options.role && options.role !== "manuscript" ? { role: options.role } : {}),
   });
+  if (ok && !options.title?.trim() && !options.text?.trim()) untouched.add(workId);
   return ok ? workId : null;
 }
 

@@ -61,6 +61,11 @@ export function go(route: Route): void {
 
 let cached: { hash: string; route: Route } = { hash: location.hash, route: parse(location.hash) };
 
+/** Trasa, na której aplikacja jest w tej chwili. */
+export function currentRoute(): Route {
+  return current();
+}
+
 function current(): Route {
   if (cached.hash !== location.hash) cached = { hash: location.hash, route: parse(location.hash) };
   return cached.route;

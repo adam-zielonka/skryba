@@ -28,7 +28,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { act, moveWorks } from "../lib/actions.ts";
+import { act, dropIfUntouched, moveWorks } from "../lib/actions.ts";
 import { formatDay, formatRelative, plural } from "../lib/history.ts";
 import { ROLE_LABEL } from "../lib/meta.ts";
 import { type Route, go, href } from "../lib/router.ts";
@@ -137,6 +137,8 @@ export function WorkView({ work }: { work: Work }) {
       document.removeEventListener("visibilitychange", onHide);
       window.removeEventListener("pagehide", flush);
       flush();
+      // Po zapisie i po zmianie trasy: nowy wpis, w którym nic nie powstało, nie zostaje w bibliotece.
+      setTimeout(() => dropIfUntouched(workId), 0);
     };
   }, [commit]);
 

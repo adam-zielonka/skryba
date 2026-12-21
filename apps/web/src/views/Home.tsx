@@ -193,7 +193,8 @@ export function Home({ library, shelves, inboxCount }: { library: Library; shelv
           <SectionTitle>Nowy wpis w dzienniku</SectionTitle>
           <div className="flex flex-wrap gap-2">
             {journals.map((journal) => (
-              <Button key={journal.name} variant="outline" onClick={() => newEntry(journal.name)}>
+              <Button key={journal.name} variant="outline" onClick={() => newEntry(journal.name)} aria-label={`Nowy wpis: ${journal.name}`}>
+                <Plus data-icon="inline-start" />
                 <span className="size-2.5 rounded-full" style={{ background: tintOf(journal) }} aria-hidden /> {journal.name}
               </Button>
             ))}
