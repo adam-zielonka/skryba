@@ -14,6 +14,23 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.8.2 — 2026-12-21
+
+### Poprawione
+
+- **Ciche i szeptane nagrania przepisują się w całości.** Filtr ciszy przed rozpoznawaniem mowy
+  potrafił uznać za mowę tylko drobną część takiego nagrania i z kilkunastu minut zostawało
+  kilka zdań. Gdy filtr słyszy mowę w mniej niż połowie nagrania, rozpoznawanie dostaje teraz
+  całość. Trwa to dłużej — mniej więcej połowę do trzech czwartych czasu nagrania — a tekst
+  z tak cichej mowy wymaga uważniejszego przeczytania.
+- Zdanie powtórzone przez rozpoznawanie mowy dwa razy z rzędu jest pomijane.
+- Limit czasu na przepisanie jednego nagrania wzrósł z 30 minut do 2 godzin.
+
+### Dla prowadzących serwer
+
+- Zmienił się `deploy/whisper/transcribe.py`: po aktualizacji skopiuj go ponownie do katalogu
+  Whispera, tak jak przy instalacji. Bez tego aplikacja działa jak dotąd, ze starym skryptem.
+
 ## 0.8.1 — 2026-12-21
 
 ### Poprawione

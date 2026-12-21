@@ -169,7 +169,8 @@ export class CaptureProcessor {
     const { stdout } = await run(
       command,
       args.map((a) => (a === "{file}" ? file : a)),
-      { maxBuffer: 16 * 1024 * 1024, timeout: 30 * 60 * 1000 },
+      // Ciche nagranie przepisuje się w całości, bez filtra ciszy, więc godzina mowy to nawet godzina pracy.
+      { maxBuffer: 16 * 1024 * 1024, timeout: 2 * 60 * 60 * 1000 },
     );
     return stdout.trim();
   }
