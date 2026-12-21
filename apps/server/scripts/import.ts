@@ -6,7 +6,8 @@
  *   node apps/server/scripts/import.ts apple-journal <katalog-eksportu> --data <katalog>
  *        [--shelf Dziennik] [--assign] [--dry-run]
  *   node apps/server/scripts/import.ts onenote <katalog-z-one2html> --data <katalog>
- *        [--shelf "Sekcja=Zbiór"] [--collection Zbiór] [--skip Sekcja] [--source-id nazwa] [--dry-run]
+ *        [--shelf "Sekcja=Zbiór"] [--collection Zbiór] [--skip Sekcja] [--page "Tytuł strony"]
+ *        [--source-id nazwa] [--dry-run]
  *
  * Katalog z plikami staje się zbiorem: dziennikiem (gdy sekcje mają daty), teczką
  * albo — z opcją --book — książką z rozdziałami w kolejności plików. Eksport całego
@@ -18,6 +19,7 @@
  * (katalog ze stronami) staje się dziennikiem o swojej nazwie; `--shelf` kieruje ją
  * do innego zbioru (także kilka sekcji do jednego), `--collection` robi ze zbioru
  * teczkę, a `--skip` pomija sekcję. Sekcję wskazuje pełna ścieżka albo sama nazwa.
+ * `--page` (można powtarzać) ogranicza import do stron o podanych tytułach.
  *
  * Serwer musi być na czas importu zatrzymany. Ponowne uruchomienie tego samego
  * importu niczego nie dubluje. `--dry-run` tylko liczy, co zostałoby zapisane.
@@ -177,6 +179,9 @@ if (command === "git") {
     }
   };
   walk(root);
+  const titles = new Set(flags.get("page") ?? []);
+  const chosen = titles.size > 0 ? pages.filter((page) => titles.has(page.title)) : pages;
+  for (const title of titles) if (!pages.some((page) => page.title === title)) fail(`W notesie nie ma strony o tytule: ${title}`);
 
   const named = (values: string[]) => (section: string) => values.find((value) => value === section || value === path.posix.basename(section));
   const routes = (flags.get("shelf") ?? []).map((value) => {
@@ -187,7 +192,7 @@ if (command === "git") {
   const routed = named(routes.map((route) => route.section));
   const skipped = named(flags.get("skip") ?? []);
   const collections = new Set(flags.get("collection") ?? []);
-  const plan = planNoteImport(pages, engine.state, {
+  const plan = planNoteImport(chosen, engine.state, {
     sourceId: flags.get("source-id")?.[0] ?? path.basename(root),
     shelfOf(section) {
       if (skipped(section) !== undefined) return null;
@@ -198,7 +203,7 @@ if (command === "git") {
     now: new Date().toISOString(),
   });
   const kinds = { book: "książka", journal: "dziennik", collection: "teczka" };
-  console.log(`Stron w notesie: ${pages.length}. Nowe utwory: ${plan.created}.`);
+  console.log(`Stron w notesie: ${pages.length}${titles.size > 0 ? `, wybranych: ${chosen.length}` : ""}. Nowe utwory: ${plan.created}.`);
   console.log(`Już obecne: ${plan.present}. Puste strony pominięte: ${plan.empty}. Z pominiętych sekcji: ${plan.skipped}.`);
   for (const [shelf, summary] of plan.shelves) {
     const span = summary.from ? `, ${summary.from} – ${summary.to}` : "";

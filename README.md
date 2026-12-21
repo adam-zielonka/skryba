@@ -121,7 +121,8 @@ pnpm run import apple-journal ~/AppleJournalEntries --data /var/lib/skryba --she
 
 # Notes OneNote, przerobiony wcześniej na HTML programem one2html. Każda sekcja staje się
 # dziennikiem; --shelf kieruje sekcję do innego zbioru, --collection robi ze zbioru teczkę,
-# --skip pomija sekcję. Strony dostają tytuł i datę utworzenia z OneNote.
+# --skip pomija sekcję, --page ogranicza import do stron o podanych tytułach.
+# Strony dostają tytuł i datę utworzenia z OneNote.
 one2html -i ~/Notes/"Otwórz notes.onetoc2" -o ~/notes-html
 pnpm run import onenote ~/notes-html/Notes --data /var/lib/skryba --shelf "Pamiętnik 2015=Pamiętnik" --collection Cele --dry-run
 

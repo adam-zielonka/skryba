@@ -220,7 +220,8 @@ const NOTE_PAGE = `<!DOCTYPE html><html><head><title>Latarnia</title><style>.tit
 <ol class="list-0"><li class="outline-element"><span>Nalać nafty</span></li><li class="outline-element"><span>Przyciąć knot<br>równo</span></li></ol></li>
 <li class="outline-element"><span><span aria-checked="false" class="note-tag-icon -checkbox" role="checkbox"><svg><title>Unchecked</title></svg></span>Zgasić o świcie</span></li></ul>
 <div class="outline-element"><table><tr><td><div class="outline-element"><p>Pora</p></div></td><td><p>Co widać</p></td></tr><tr><td><p>Noc</p></td><td><p>Statek<br>i mgłę</p></td></tr></table></div>
-<div class="outline-element"><p>Zobacz <a href="https://example.org/latarnie">spis latarni</a>.</p></div></div>
+<div class="outline-element"><p>Zobacz <a href="https://example.org/latarnie">spis latarni</a>.</p></div>
+<div class="outline-element"><p><em style="font-style: italic;">„Świeci gr</em><em style="font-style: italic;">ó</em><em style="font-style: italic;">b latarnika”</em> i <strong>mocne </strong><strong>sł</strong><strong>owo</strong><em>.</em></p></div></div>
 <script>window.parent.postMessage(window.location.href, '*');</script></body></html>`;
 
 test("strona OneNote z one2html: tytuł, data, akapity, listy z polami wyboru, tabela i odnośnik", () => {
@@ -244,6 +245,8 @@ test("strona OneNote z one2html: tytuł, data, akapity, listy z polami wyboru, t
       "| Noc | Statek / i mgłę |",
       "",
       "Zobacz [spis latarni](https://example.org/latarnie).",
+      "",
+      "*„Świeci grób latarnika”* i **mocne słowo***.*",
     ].join("\n"),
   );
   // Spis stron sekcji nie ma nagłówka strony, więc nie jest utworem.

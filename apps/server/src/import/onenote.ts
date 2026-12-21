@@ -76,23 +76,50 @@ const tidy = (text: string) =>
     .replace(/ ?\n ?/g, "\n")
     .trim();
 
+/** Wyróżnienie elementu jako znaczniki Markdown, od zewnętrznego: np. `~~ **`. Pusty napis dla zwykłego tekstu. */
+function styleOf(node: Element): string {
+  const style = attr(node, "style");
+  const bold = node.tag === "strong" || node.tag === "b" || /font-weight:\s*(bold|[6-9]00)/.test(style);
+  const italic = node.tag === "em" || node.tag === "i" || /font-style:\s*italic/.test(style);
+  const struck = node.tag === "s" || node.tag === "del" || /line-through/.test(style);
+  return [struck ? "~~" : "", bold && italic ? "***" : bold ? "**" : italic ? "*" : ""].filter(Boolean).join(" ");
+}
+
+const styled = (text: string, style: string) => style.split(" ").reduceRight((inner, mark) => wrap(inner, mark), text);
+
+/** Elementy o własnym zapisie, których nie wolno zlać z sąsiednim tekstem. */
+const standsAlone = (node: Element) => node.tag === "br" || node.tag === "a" || attr(node, "role") === "checkbox";
+
+/**
+ * Tekst ciągu węzłów. OneNote tnie jedno wyróżnienie na kilka sąsiednich kawałków
+ * (choćby przy każdej literze z innego kroju), więc sąsiedzi o tym samym wyróżnieniu
+ * dostają wspólne znaczniki — inaczej w środku słowa zostawałyby gwiazdki.
+ */
+function inlineOf(nodes: Node[]): string {
+  const runs: { style: string; text: string }[] = [];
+  for (const node of nodes) {
+    const plain = typeof node === "string" || standsAlone(node);
+    const style = plain ? "" : styleOf(node);
+    const text = plain ? inline(node) : inlineOf(node.children);
+    const last = runs[runs.length - 1];
+    if (last && last.style === style) last.text += text;
+    else runs.push({ style, text });
+  }
+  return runs.map((run) => styled(run.text, run.style)).join("");
+}
+
 function inline(node: Node): string {
   if (typeof node === "string") return decode(node.replace(/\s+/g, " "));
   if (node.tag === "br") return "\n";
   if (attr(node, "role") === "checkbox") return attr(node, "aria-checked") === "true" ? "[x] " : "[ ] ";
-  const text = node.children.map(inline).join("");
+  const text = inlineOf(node.children);
   if (node.tag === "a") {
     const href = decode(attr(node, "href"));
     const label = text.trim();
     if (!/^https?:/i.test(href)) return text;
     return !label || label === href ? href : `[${label}](${href})`;
   }
-  const style = attr(node, "style");
-  const bold = node.tag === "strong" || node.tag === "b" || /font-weight:\s*(bold|[6-9]00)/.test(style);
-  const italic = node.tag === "em" || node.tag === "i" || /font-style:\s*italic/.test(style);
-  const struck = node.tag === "s" || node.tag === "del" || /line-through/.test(style);
-  const marked = wrap(text, bold && italic ? "***" : bold ? "**" : italic ? "*" : "");
-  return struck ? wrap(marked, "~~") : marked;
+  return styled(text, styleOf(node));
 }
 
 interface Block {
@@ -102,15 +129,15 @@ interface Block {
 
 function blocksOf(nodes: Node[]): Block[] {
   const out: Block[] = [];
-  let run = "";
+  let run: Node[] = [];
   const flush = () => {
-    const text = tidy(run);
-    run = "";
+    const text = tidy(inlineOf(run));
+    run = [];
     if (text) out.push({ lines: text.split("\n") });
   };
   for (const node of nodes) {
     if (typeof node === "string" || !BLOCK.has(node.tag)) {
-      run += inline(node);
+      run.push(node);
       continue;
     }
     flush();
@@ -125,7 +152,7 @@ function blockOf(element: Element): Block[] {
   if (element.tag === "table") return tableOf(element);
   const heading = /^h([1-6])$/.exec(element.tag);
   if (heading) {
-    const text = tidy(element.children.map(inline).join("")).replace(/\n/g, " ");
+    const text = tidy(inlineOf(element.children)).replace(/\n/g, " ");
     return text ? [{ lines: [`${"#".repeat(Number(heading[1]))} ${text}`] }] : [];
   }
   if (element.tag === "blockquote") return blocksOf(element.children).map((block) => ({ lines: block.lines.map((line) => `> ${line}`) }));
