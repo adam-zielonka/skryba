@@ -66,6 +66,49 @@ const Coherence = z.object({
 
 const Transcript = z.object({ text: z.string() });
 
+const PhotoTranscript = z.object({
+  text: z.string(),
+  writtenDate: z.string().nullable(),
+  writtenTime: z.string().nullable(),
+});
+
+const Filing = z.object({
+  shelf: z.string().nullable(),
+  title: z.string(),
+  reason: z.string(),
+});
+
+/** Zbiór w skrócie: tyle, ile trzeba, żeby dobrać miejsce dla zapisku. */
+export interface ShelfBrief {
+  name: string;
+  /** „książka”, „dziennik” albo „teczka”. */
+  kind: string;
+  description: string;
+  works: number;
+  /** Kilka ostatnich tytułów: pokazują, co autor tam odkłada i jak tytułuje. */
+  recentTitles: string[];
+}
+
+/** Wcześniejsza decyzja autora: z niej Claude uczy się jego podziału tekstów. */
+export interface FilingExample {
+  excerpt: string;
+  shelf: string;
+  title: string;
+  /** Zbiór, który Claude wtedy zaproponował; inny niż `shelf`, gdy autor poprawił propozycję. */
+  suggested?: string | null;
+}
+
+export interface PhotoReading {
+  text: string;
+  /** Data zapisana przez autora na kartce, RRRR-MM-DD. */
+  date: string | null;
+  /** Godzina zapisana na kartce, GG:MM. */
+  time: string | null;
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 interface CallOptions<S extends z.ZodType> {
   kind: string;
   schema: S;
@@ -267,8 +310,11 @@ zamiast gotowego akapitu, chyba że wprost poprosi o propozycję zdań.`,
     return result;
   }
 
-  /** Przepisuje zdjęcia rękopisu na tekst. */
-  async transcribePhotos(images: { mime: string; data: Buffer }[]): Promise<string> {
+  /**
+   * Przepisuje zdjęcia rękopisu na tekst i odczytuje datę oraz godzinę, które autor
+   * zapisał na kartce. `today` (RRRR-MM-DD) pozwala dopowiedzieć rok, gdy na kartce go nie ma.
+   */
+  async transcribePhotos(images: { mime: string; data: Buffer }[], today: string): Promise<PhotoReading> {
     const content: Anthropic.Beta.BetaContentBlockParam[] = images.map((image) => ({
       type: "image",
       source: {
@@ -283,7 +329,7 @@ zamiast gotowego akapitu, chyba że wprost poprosi o propozycję zdań.`,
     });
     const result = await this.call({
       kind: "zdjęcie",
-      schema: Transcript,
+      schema: PhotoTranscript,
       effort: "medium",
       system: [
         {
@@ -294,12 +340,73 @@ Oczywiste pomyłki pióra i błędy ortograficzne zostaw tak, jak są — autor 
 Łącz wiersze w akapity tak, jak wynika z układu kartki; nagłówki zapisz jako nagłówki Markdown. \
 Skreślenia pomiń, dopiski na marginesie wstaw w miejscu, do którego prowadzi strzałka lub znak. \
 Słowo, którego nie jesteś pewien, oznacz znakiem [?] zaraz po nim, a nieczytelne miejsce jako [nieczytelne]. \
-Jeśli na zdjęciu nie ma tekstu, zwróć pusty tekst.`,
+Jeśli na zdjęciu nie ma tekstu, zwróć pusty tekst.
+
+Autor często zapisuje na kartce dzień i godzinę pisania — zwykle u góry strony albo na marginesie. \
+Jeśli je widzisz, podaj datę w „writtenDate” jako RRRR-MM-DD, a godzinę w „writtenTime” jako GG:MM \
+(zegar 24-godzinny); samej linijki z datą i godziną nie powtarzaj wtedy w tekście. Gdy na kartce nie ma roku, \
+przyjmij najbliższą taką datę nie późniejszą niż dzisiejsza (dziś jest ${today}). Gdy kartek jest kilka, \
+weź datę z pierwszej. Daty, o których autor tylko opowiada w treści, to nie data pisania: zostaw je w tekście. \
+Czego na kartce nie ma albo nie da się pewnie odczytać, zwróć jako null — nie zgaduj.`,
         },
       ],
       content,
     });
-    return result.text.trim();
+    return {
+      text: result.text.trim(),
+      date: result.writtenDate && ISO_DATE.test(result.writtenDate) && !Number.isNaN(Date.parse(result.writtenDate)) ? result.writtenDate : null,
+      time: result.writtenTime && CLOCK.test(result.writtenTime) ? result.writtenTime : null,
+    };
+  }
+
+  /**
+   * Proponuje zbiór i tytuł dla świeżego zapisku. Uczy się autora z jego biblioteki
+   * i z wcześniejszych decyzji: dokąd odkładał podobne zapiski i gdzie poprawiał propozycje.
+   */
+  async suggestFiling(text: string, shelves: ShelfBrief[], examples: FilingExample[], written: { date: string | null }): Promise<{ shelf: string | null; title: string; reason: string }> {
+    const library = shelves
+      .map((shelf) => {
+        const titles = shelf.recentTitles.map((title) => `„${title || "(bez tytułu)"}”`).join(", ");
+        return `- ${shelf.name} (${shelf.kind}, tekstów: ${shelf.works})${shelf.description ? ` — ${shelf.description}` : ""}${titles ? `. Ostatnie tytuły: ${titles}` : ""}`;
+      })
+      .join("\n");
+    const history = examples
+      .map((example) => {
+        const corrected = example.suggested !== undefined && example.suggested !== example.shelf;
+        const note = corrected ? ` (proponowałeś ${example.suggested ? `„${example.suggested}”` : "brak zbioru"}, autor wybrał inaczej)` : "";
+        return `<decyzja zbiór="${example.shelf}" tytuł="${example.title}">${note}\n${example.excerpt}\n</decyzja>`;
+      })
+      .join("\n");
+    const result = await this.call({
+      kind: "podpowiedź",
+      schema: Filing,
+      effort: "low",
+      system: [
+        {
+          type: "text",
+          text: `Pomagasz autorowi odłożyć świeży zapisek na właściwe miejsce w jego bibliotece. ${this.author}
+
+W „shelf” podaj dokładną nazwę jednego ze zbiorów z listy albo null, gdy żaden nie pasuje — nie wymyślaj nowych. \
+Najważniejsze są wcześniejsze decyzje autora: pokazują, jak on sam dzieli swoje teksty, także wtedy, gdy \
+nazwa zbioru sugerowałaby co innego. Tam, gdzie poprawił twoją propozycję, ucz się na tej poprawce. \
+Rodzaj zbioru też jest wskazówką: zapis dnia, snu czy podróży trafia zwykle do dziennika, scena lub rozdział \
+powieści do książki, luźny pomysł albo skończony krótki tekst do teczki.
+
+W „title” zaproponuj krótki tytuł w stylu tytułów z wybranego zbioru. Jeśli autor w tym zbiorze tekstów \
+nie tytułuje albo tytułuje samą datą, zwróć pusty tytuł. Nie wymyślaj tytułu efektownego ponad treść. \
+W „reason” napisz jedno krótkie zdanie po polsku, zwracając się do autora: dlaczego ten zbiór.`,
+        },
+      ],
+      content: [
+        {
+          type: "text",
+          text: `Zbiory autora:\n${library || "(biblioteka jest jeszcze pusta)"}\n\nWcześniejsze decyzje autora, od najnowszej:\n${history || "(jeszcze żadnych)"}`,
+        },
+        { type: "text", text: `${written.date ? `Data zapisana na kartce: ${written.date}\n\n` : ""}<zapisek>\n${text}\n</zapisek>` },
+      ],
+    });
+    const shelf = shelves.find((candidate) => candidate.name === result.shelf)?.name ?? null;
+    return { shelf, title: result.title.trim(), reason: result.reason.trim() };
   }
 
   /** Porządkuje surowy zapis mowy: interpunkcja i akapity, bez zmiany słów. */

@@ -384,6 +384,19 @@ export function createDemoBackend(): Backend {
   };
   const emit = <T extends AnyDraftEvent["type"]>(type: T, payload: Extract<AnyDraftEvent, { type: T }>["payload"]) =>
     append({ id: newId(), at: new Date().toISOString(), device: "serwer", type, payload } as AnyDraftEvent);
+  /** Udaje serwer: przepisany zapisek i propozycja, dokąd go odłożyć (ze zdjęcia także data i godzina z kartki). */
+  const transcribed = (captureId: string, photo: boolean) => {
+    emit("capture.transcribed", { captureId, text: PRZEPISANE, engine: "przykład" });
+    const written = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    emit("capture.suggested", {
+      captureId,
+      shelf: "Pomysły",
+      title: "Schody w latarni",
+      date: photo ? `${written.getFullYear()}-${String(written.getMonth() + 1).padStart(2, "0")}-${String(written.getDate()).padStart(2, "0")}` : null,
+      time: photo ? "21:40" : null,
+      reason: "Luźna obserwacja do sprawdzenia, jak inne zapiski, które odkładasz do Pomysłów.",
+    });
+  };
 
   for (const event of seed()) append(event);
 
@@ -415,7 +428,7 @@ export function createDemoBackend(): Backend {
         if (event.type === "capture.added" && event.payload.kind !== "text") {
           const captureId = event.payload.captureId;
           emit("capture.processing", { captureId });
-          setTimeout(() => emit("capture.transcribed", { captureId, text: PRZEPISANE, engine: "przykład" }), 2500);
+          setTimeout(() => transcribed(captureId, event.payload.kind === "photo"), 2500);
         }
       }
       return { accepted, rejected, seq: log.length };
@@ -472,7 +485,7 @@ export function createDemoBackend(): Backend {
     blobUrl: (sha) => blobs.get(sha) ?? "",
     async processCapture(captureId) {
       emit("capture.processing", { captureId });
-      setTimeout(() => emit("capture.transcribed", { captureId, text: PRZEPISANE, engine: "przykład" }), 2000);
+      setTimeout(() => transcribed(captureId, library.captures[captureId]?.kind === "photo"), 2000);
     },
 
     async proofread(_workId, text) {

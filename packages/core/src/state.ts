@@ -26,6 +26,15 @@ export interface Work {
 
 export type CaptureStatus = "new" | "processing" | "ready" | "failed" | "filed" | "discarded";
 
+/** Propozycja odłożenia zapisku: co wyczytano z kartki i dokąd pasuje treść. */
+export interface CaptureSuggestion {
+  shelf: string | null;
+  title: string;
+  date: string | null;
+  time: string | null;
+  reason: string;
+}
+
 export interface Capture {
   id: string;
   kind: CaptureKind;
@@ -35,6 +44,7 @@ export interface Capture {
   error?: string;
   engine?: string;
   workId?: string;
+  suggestion?: CaptureSuggestion;
   at: string;
   device: string;
 }
@@ -245,6 +255,13 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
     case "capture.failed":
     case "capture.discarded":
       return lib.captures[event.payload.captureId] ? null : "Nie ma takiego zapisku.";
+    case "capture.suggested": {
+      const p = event.payload;
+      if (!lib.captures[p.captureId]) return "Nie ma takiego zapisku.";
+      if (p.date !== null && !isIsoDate(p.date)) return "Data z zapisku ma postać RRRR-MM-DD.";
+      if (p.time !== null && !/^([01]\d|2[0-3]):[0-5]\d$/.test(p.time)) return "Godzina z zapisku ma postać GG:MM.";
+      return null;
+    }
     case "prefs.set": {
       const goal = event.payload.dailyGoal;
       if (goal !== undefined && goal !== null && (!Number.isInteger(goal) || goal < 1 || goal > 100_000)) return "Dzienny cel to liczba słów od 1 do 100 000.";
@@ -394,6 +411,10 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
       return patchCapture(lib, event.payload.captureId, (c) =>
         c.status === "filed" || c.status === "discarded" ? c : { ...c, status: "failed", error: event.payload.error },
       );
+    case "capture.suggested": {
+      const { shelf, title, date, time, reason } = event.payload;
+      return patchCapture(lib, event.payload.captureId, (c) => ({ ...c, suggestion: { shelf, title, date, time, reason } }));
+    }
     case "capture.filed":
       return patchCapture(lib, event.payload.captureId, (c) => ({
         ...c,

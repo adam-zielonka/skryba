@@ -27,6 +27,10 @@ Interfejs i komunikaty są po polsku.
   `packages/core/src/manuscript.ts` — bez zależności, więc działa też w przeglądarce.
 - Dziennik: wpisy mają datę (`date`); widoki liczą się z niej, nie z daty utworzenia.
 - Zapisek (`Capture`) czeka w „Zebranych”, aż stanie się tekstem albo dopiskiem.
+  Po przepisaniu zdjęcia lub nagrania serwer dokłada propozycję (`capture.suggested`):
+  datę i godzinę zapisane na kartce oraz zbiór i tytuł. Podpowiedź uczy się autora
+  z kontekstu, nie z treningu: `filingContext` w `apps/server/src/captures.ts` podaje
+  Claude zbiory i ostatnie decyzje autora razem z poprawkami jego propozycji.
 - Statystyki powstają ze śladu pisania (`Library.activity`): `apply` dopisuje do niego
   zmianę liczby słów przy każdym zapisie, w podziale na godzinę (czas uniwersalny), tekst,
   urządzenie i źródło. Liczy je `packages/core/src/stats.ts`; dni i godziny przelicza na
@@ -53,6 +57,17 @@ Interfejs i komunikaty są po polsku.
   korzystają wyłącznie z wymyślonych przykładów.
 - Wywołania Claude idą przez oficjalny SDK w `apps/server/src/ai.ts`; każde
   zużycie jest zapisywane zdarzeniem `ai.used`.
+
+## Skille
+
+Procedury z pułapkami, które już raz kosztowały czas, są w `.agents/skills/`
+(Claude Code widzi je przez dowiązanie `.claude/skills`):
+
+- `skryba-import` — wgrywanie tekstów z Gita, Dziennika Apple i OneNote: przegląd
+  źródła, próba na kopii bazy, import przy zatrzymanym serwerze.
+- `skryba-deploy` — wdrożenie na własnym serwerze, próba na kopii danych, cofanie.
+- `skryba-new-event` — nowy typ zdarzenia, nowe pole albo wartość liczona z historii.
+- `skryba-visual-check` — zrzuty wersji pokazowej na komputerze i telefonie po zmianie interfejsu.
 
 ## Sprawdzenie przed oddaniem
 

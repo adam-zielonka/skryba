@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import type { AnyDraftEvent, StoredEvent } from "@skryba/core";
+import type { Ai } from "../src/ai.ts";
+import { CaptureProcessor, filingContext } from "../src/captures.ts";
 import { Engine } from "../src/engine.ts";
 import { Store } from "../src/store.ts";
 
@@ -128,4 +130,65 @@ test("załączniki są adresowane treścią", () => {
   assert.equal(store.getBlob("../../etc/passwd"), null);
   store.close();
   fs.rmSync(dir, { recursive: true });
+});
+
+test("zdjęcie kartki: po przepisaniu serwer dokłada datę i godzinę z kartki oraz propozycję zbioru, ucząc się z decyzji autora", async () => {
+  const dir = tempDir();
+  const store = new Store(dir);
+  const engine = new Engine(store);
+  const blob = store.putBlob(Buffer.from("zdjęcie"), "image/jpeg", "kartka.jpg");
+  engine.dispatch(
+    [
+      ev("shelf.set", { shelf: "Sennik", kind: "journal", description: "Sny zapisane zaraz po obudzeniu" }),
+      ev("shelf.set", { shelf: "Pomysły", kind: "collection" }),
+      ev("work.created", { workId: "w1", revisionId: "r1", title: "Latarnia", shelf: "Sennik", date: "2026-03-01", text: "Śniła mi się latarnia.", origin: "capture" }),
+      // Wcześniejszy zapisek: Claude proponował Pomysły, autor odłożył go do Sennika.
+      ev("capture.added", { captureId: "c0", kind: "text", text: "Śniła mi się latarnia.", blobs: [] }),
+      ev("capture.suggested", { captureId: "c0", shelf: "Pomysły", title: "", date: null, time: null, reason: "" }),
+      ev("capture.filed", { captureId: "c0", workId: "w1" }),
+    ],
+    false,
+  );
+  const context = filingContext(engine.state);
+  assert.deepEqual(
+    context.shelves.map((s) => [s.name, s.kind, s.description, s.works, s.recentTitles]),
+    [
+      ["Pomysły", "teczka", "", 0, []],
+      ["Sennik", "dziennik", "Sny zapisane zaraz po obudzeniu", 1, ["Latarnia"]],
+    ],
+  );
+  assert.deepEqual(context.examples, [{ excerpt: "Śniła mi się latarnia.", shelf: "Sennik", title: "Latarnia", suggested: "Pomysły" }]);
+
+  const asked: { text: string; shelves: number; examples: number; date: string | null }[] = [];
+  let fail = false;
+  const ai = {
+    available: true,
+    model: "próbny",
+    transcribePhotos: async () => ({ text: "Znów latarnia, tym razem zgaszona.", date: "2026-03-12", time: "06:15" }),
+    suggestFiling: async (text: string, shelves: unknown[], examples: unknown[], written: { date: string | null }) => {
+      asked.push({ text, shelves: shelves.length, examples: examples.length, date: written.date });
+      if (fail) throw new Error("brak sieci");
+      return { shelf: "Sennik", title: "Zgaszona latarnia", reason: "Podobne zapiski odkładasz do Sennika." };
+    },
+  } as unknown as Ai;
+  new CaptureProcessor(engine, store, ai, null);
+  const settled = async (id: string) => {
+    for (let i = 0; i < 200 && engine.state.captures[id]?.status !== "ready"; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return engine.state.captures[id];
+  };
+
+  engine.dispatch([ev("capture.added", { captureId: "c1", kind: "photo", text: "", blobs: [blob] })], true);
+  const first = await settled("c1");
+  assert.equal(first?.text, "Znów latarnia, tym razem zgaszona.");
+  assert.deepEqual(first?.suggestion, { shelf: "Sennik", title: "Zgaszona latarnia", reason: "Podobne zapiski odkładasz do Sennika.", date: "2026-03-12", time: "06:15" });
+  assert.deepEqual(asked, [{ text: "Znów latarnia, tym razem zgaszona.", shelves: 2, examples: 1, date: "2026-03-12" }]);
+
+  // Gdy podpowiedź się nie uda, zapisek i tak jest przepisany, a data z kartki zostaje.
+  fail = true;
+  engine.dispatch([ev("capture.added", { captureId: "c2", kind: "photo", text: "", blobs: [blob] })], true);
+  const second = await settled("c2");
+  assert.equal(second?.status, "ready");
+  assert.deepEqual(second?.suggestion, { shelf: null, title: "", reason: "", date: "2026-03-12", time: "06:15" });
+  store.close();
 });

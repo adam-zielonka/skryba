@@ -282,6 +282,36 @@ test("zapisek z Zebranych staje się nowym tekstem w wybranym zbiorze", async ()
   expect(sync.getState().library.captures.c1?.status).toBe("filed");
 });
 
+test("zdjęcie kartki: propozycja zbioru i tytułu, data z kartki, odłożenie jednym kliknięciem", async () => {
+  await visit("#/zebrane");
+  await act(async () => {
+    sync.dispatch("capture.added", { captureId: "foto", kind: "photo", text: "", blobs: [] });
+  });
+  const hint = () => host.querySelector('[data-testid="capture-suggestion"]');
+  await until(() => hint() !== null, "propozycja dla zapisku");
+  expect(hint()?.textContent).toContain("Pasuje do: Pomysły (teczka) jako „Schody w latarni”");
+  expect(hint()?.textContent).toMatch(/Na kartce: \d{1,2} \S+ \d{4}, 21:40\./);
+  const card = hint()?.closest("article") as Element;
+
+  // formularz „Nowy tekst” jest wypełniony propozycją, ale autor może ją zmienić
+  await click(button("Nowy tekst", card));
+  expect(card.querySelector<HTMLInputElement>('input[placeholder="Można nadać później"]')?.value).toBe("Schody w latarni");
+  await click(button("Anuluj", card));
+
+  await click(button("Odłóż do: Pomysły", card));
+  await until(() => location.hash.startsWith("#/w/"), "przejście do nowego utworu");
+  const capture = sync.getState().library.captures.foto;
+  const work = sync.getState().library.works[capture?.workId ?? ""];
+  expect([capture?.status, work?.shelf, work?.title, work?.date]).toEqual(["filed", "Pomysły", "Schody w latarni", null]);
+  // zdarzenie dociera do serwera chwilę po zapisaniu na urządzeniu
+  let revisions = await sync.backend.revisions(work?.id ?? "");
+  for (let i = 0; i < 40 && revisions.length === 0; i++) {
+    await wait(50);
+    revisions = await sync.backend.revisions(work?.id ?? "");
+  }
+  expect(revisions[0]?.note).toMatch(/^Z zapisku \(zdjęcie\), na kartce: .*21:40$/);
+});
+
 test("ustawienia: sekcje w oknie nad widokiem, wyszukiwarka i informacje o projekcie", async () => {
   await visit("#/z/Sennik");
   await visit("#/ustawienia");

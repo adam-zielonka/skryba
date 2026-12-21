@@ -1,12 +1,44 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import { promisify } from "node:util";
-import type { Ai } from "./ai.ts";
+import { type Library, excerpt, shelfViews } from "@skryba/core";
+import type { Ai, FilingExample, ShelfBrief } from "./ai.ts";
 import { AiError } from "./ai.ts";
 import type { Engine } from "./engine.ts";
 import type { Store } from "./store.ts";
 
 const run = promisify(execFile);
+
+const KIND_NAMES = { book: "książka", journal: "dziennik", collection: "teczka" };
+const EXAMPLES = 20;
+
+/** Zbiory i wcześniejsze decyzje autora: z tego Claude uczy się, dokąd odkładać zapiski. */
+export function filingContext(library: Library): { shelves: ShelfBrief[]; examples: FilingExample[] } {
+  const shelves = shelfViews(library).map((shelf) => ({
+    name: shelf.name,
+    kind: KIND_NAMES[shelf.kind],
+    description: shelf.meta?.description ?? "",
+    works: shelf.works.length,
+    recentTitles: [...shelf.works]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 5)
+      .map((work) => work.title),
+  }));
+  const examples: FilingExample[] = [];
+  for (const capture of Object.values(library.captures).sort((a, b) => b.at.localeCompare(a.at))) {
+    const work = capture.status === "filed" && capture.workId ? library.works[capture.workId] : undefined;
+    if (!work || work.trashed || !capture.text.trim()) continue;
+    examples.push({ excerpt: excerpt(capture.text, 240), shelf: work.shelf, title: work.title, ...(capture.suggestion ? { suggested: capture.suggestion.shelf } : {}) });
+    if (examples.length === EXAMPLES) break;
+  }
+  return { shelves, examples };
+}
+
+/** Dzisiejsza data w czasie serwera, RRRR-MM-DD. */
+function localToday(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
 
 /**
  * Zamienia zapiski ze zdjęć i nagrań na tekst. Zdjęcia czyta Claude; nagrania
@@ -71,8 +103,9 @@ export class CaptureProcessor {
       });
       if (capture.kind === "photo") {
         const images = files.map((f) => ({ mime: f.ref.mime, data: fs.readFileSync(f.path) }));
-        const text = await this.ai.transcribePhotos(images);
-        this.engine.emit("capture.transcribed", { captureId, text, engine: `Claude (${this.ai.model})` });
+        const reading = await this.ai.transcribePhotos(images, localToday());
+        this.engine.emit("capture.transcribed", { captureId, text: reading.text, engine: `Claude (${this.ai.model})` });
+        await this.suggest(captureId, reading.text, reading.date, reading.time);
         return;
       }
       if (!this.whisperCommand) {
@@ -91,11 +124,30 @@ export class CaptureProcessor {
         }
       }
       this.engine.emit("capture.transcribed", { captureId, text, engine: engineName });
+      await this.suggest(captureId, text, null, null);
     } catch (error) {
       const message = error instanceof AiError ? error.message : "Przepisywanie nie powiodło się. Spróbuj ponownie.";
       if (!(error instanceof AiError)) console.error("Błąd przepisywania zapisku:", error);
       this.engine.emit("capture.failed", { captureId, error: message });
     }
+  }
+
+  /**
+   * Dokłada do zapisku propozycję: datę i godzinę z kartki oraz zbiór i tytuł dobrane
+   * do treści. Nieudana podpowiedź niczego nie psuje — zapisek jest już przepisany.
+   */
+  private async suggest(captureId: string, text: string, date: string | null, time: string | null): Promise<void> {
+    let filing = { shelf: null as string | null, title: "", reason: "" };
+    if (text.trim() && this.ai.available) {
+      try {
+        const { shelves, examples } = filingContext(this.engine.state);
+        filing = await this.ai.suggestFiling(text, shelves, examples, { date });
+      } catch (error) {
+        console.error("Podpowiedź miejsca dla zapisku nie powiodła się:", error);
+      }
+    }
+    if (filing.shelf === null && !filing.title && date === null && time === null) return;
+    this.engine.emit("capture.suggested", { captureId, ...filing, date, time });
   }
 
   private async whisper(file: string): Promise<string> {

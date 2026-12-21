@@ -108,6 +108,22 @@ export interface EventPayloads {
   /** Serwer: wynik przepisania zdjęcia lub nagrania. */
   "capture.transcribed": { captureId: string; text: string; engine: string };
   "capture.failed": { captureId: string; error: string };
+  /**
+   * Serwer: propozycja, co zrobić z zapiskiem — odczytana z kartki data i godzina
+   * pisania oraz zbiór i tytuł dobrane do treści. Autor może ją przyjąć albo zmienić.
+   */
+  "capture.suggested": {
+    captureId: string;
+    /** Nazwa istniejącego zbioru albo null, gdy żaden nie pasuje. */
+    shelf: string | null;
+    title: string;
+    /** Data zapisana przez autora na kartce, RRRR-MM-DD. */
+    date: string | null;
+    /** Godzina zapisana na kartce, GG:MM. */
+    time: string | null;
+    /** Jedno zdanie uzasadnienia wyboru zbioru. */
+    reason: string;
+  };
   "capture.filed": { captureId: string; workId: string };
   "capture.discarded": { captureId: string };
   /** Ustawienia wspólne dla wszystkich urządzeń autora. Pola pominięte zostają bez zmian. */

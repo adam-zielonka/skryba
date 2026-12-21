@@ -137,3 +137,26 @@ test("narzędzia tekstowe", () => {
   assert.equal(countWords("Biało-czerwona flaga, 2 maszty — i nic."), 6);
   assert.equal(excerpt("# Tytuł\n\nPierwsze *zdanie* snu."), "Pierwsze zdanie snu.");
 });
+
+test("propozycja dla zapisku: zbiór, tytuł oraz data i godzina z kartki; zostaje po odłożeniu", () => {
+  let lib = apply(
+    emptyLibrary(),
+    ev("capture.added", { captureId: "c1", kind: "photo", text: "", blobs: [{ sha: "a".repeat(64), mime: "image/jpeg", size: 1, name: "k.jpg" }] }),
+  );
+  const suggested = ev("capture.suggested", { captureId: "c1", shelf: "Sennik", title: "Latarnia", date: "2026-03-12", time: "21:40", reason: "Zapis snu." });
+  assert.match(validate(lib, suggested, true) ?? "", /nie można wysłać/);
+  assert.equal(validate(lib, suggested, false), null);
+  assert.match(validate(lib, ev("capture.suggested", { captureId: "c1", shelf: null, title: "", date: "12.03.2026", time: null, reason: "" }), false) ?? "", /RRRR-MM-DD/);
+  assert.match(validate(lib, ev("capture.suggested", { captureId: "c1", shelf: null, title: "", date: null, time: "25:00", reason: "" }), false) ?? "", /GG:MM/);
+  assert.match(validate(lib, ev("capture.suggested", { captureId: "brak", shelf: null, title: "", date: null, time: null, reason: "" }), false) ?? "", /Nie ma takiego zapisku/);
+
+  lib = apply(lib, ev("capture.transcribed", { captureId: "c1", text: "Sen o latarni", engine: "Claude" }));
+  lib = apply(lib, suggested);
+  assert.deepEqual(lib.captures.c1?.suggestion, { shelf: "Sennik", title: "Latarnia", date: "2026-03-12", time: "21:40", reason: "Zapis snu." });
+  assert.equal(lib.captures.c1?.status, "ready");
+  // Poprawka tekstu przez autora nie kasuje propozycji, a odłożony zapisek ją pamięta: z tego uczy się podpowiedź.
+  lib = apply(lib, ev("capture.text-set", { captureId: "c1", text: "Sen o latarni morskiej" }));
+  lib = apply(lib, created());
+  lib = apply(lib, ev("capture.filed", { captureId: "c1", workId: "w1" }));
+  assert.equal(lib.captures.c1?.suggestion?.shelf, "Sennik");
+});

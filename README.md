@@ -16,7 +16,9 @@ papierze, głosem i na klawiaturze, w jedno miejsce — i pamięta każdą wersj
   i przywrócić. Gdy dwa urządzenia zapiszą co innego, zostają obie wersje.
 - **Z papieru i z głosu.** Zdjęcie rękopisu odczytuje Claude; nagranie
   przepisuje wskazany przez Ciebie program (np. Whisper na własnym serwerze).
-  Wszystko trafia najpierw do „Zebranych”, skąd dołączasz to do utworu.
+  Wszystko trafia najpierw do „Zebranych”, skąd dołączasz to do tekstu. Z kartki
+  Claude odczytuje też dzień i godzinę, które na niej zapisałeś, i podpowiada, do
+  którego zbioru zapisek pasuje — ucząc się z tego, dokąd odkładałeś poprzednie.
 - **Pomoc w pisaniu.** Korekta ortografii i interpunkcji z poprawkami do
   przyjęcia pojedynczo, znaczenie słowa i synonimy, sprawdzenie, czy fragment
   ma sens i zgadza się z resztą utworu, pytania do własnego tekstu.

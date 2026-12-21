@@ -1,11 +1,11 @@
-import { Camera, FilePlus2, Inbox as InboxIcon, Mic, PenLine, RefreshCw, TextCursorInput, Trash2, Type } from "lucide-react";
+import { Camera, FilePlus2, Inbox as InboxIcon, Mic, PenLine, RefreshCw, Sparkles, TextCursorInput, Trash2, Type } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { type BlobRef, type Capture, type ShelfKind, fold, newId, shelfViews } from "@skryba/core";
+import { type BlobRef, type Capture, type ShelfKind, type ShelfView, fold, newId, shelfViews } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { createShelf, today } from "../lib/actions.ts";
-import { formatRelative, plural } from "../lib/history.ts";
+import { formatDay, formatRelative, plural } from "../lib/history.ts";
 import { KIND_META } from "../lib/meta.ts";
 import { go } from "../lib/router.ts";
 import { useShell } from "../shell/context.ts";
@@ -61,6 +61,42 @@ const KIND = {
   audio: { label: "Nagranie", icon: Mic },
 } as const;
 
+/** Data i godzina zapisane przez autora na kartce, słowami. */
+function writtenLabel(capture: Capture): string {
+  const { date = null, time = null } = capture.suggestion ?? {};
+  return [date ? formatDay(`${date}T12:00:00`) : "", time ?? ""].filter(Boolean).join(", ");
+}
+
+/**
+ * Robi z zapisku nowy tekst w zbiorze. Datę dostaje tylko wpis dziennika;
+ * to, co autor zapisał na kartce, zostaje w opisie pierwszej wersji.
+ */
+function fileAsNew(capture: Capture, shelves: ShelfView[], draft: { text: string; title: string; shelf: string; date: string }): string | null {
+  const s = sync();
+  const kind = shelves.find((x) => x.name === draft.shelf)?.kind;
+  if (kind === undefined && !createShelf(draft.shelf, "collection")) return null;
+  const written = writtenLabel(capture);
+  const workId = newId();
+  const reason =
+    s.dispatch("work.created", {
+      workId,
+      revisionId: newId(),
+      title: draft.title.trim(),
+      shelf: draft.shelf,
+      date: kind === "journal" ? draft.date || null : null,
+      text: draft.text.trim(),
+      origin: "capture",
+      note: `Z zapisku (${KIND[capture.kind].label.toLowerCase()})${written ? `, na kartce: ${written}` : ""}`,
+    }) ?? s.dispatch("capture.filed", { captureId: capture.id, workId });
+  if (reason) {
+    s.notify(reason);
+    return null;
+  }
+  localStorage.setItem(LAST_SHELF_KEY, draft.shelf);
+  go({ name: "work", workId });
+  return workId;
+}
+
 export function Inbox() {
   const { library } = useSync();
   const shell = useShell();
@@ -114,6 +150,10 @@ export function Inbox() {
 
 function CaptureCard({ capture }: { capture: Capture }) {
   const { library, link } = useSync();
+  const shelves = useMemo(() => shelfViews(library), [library]);
+  const suggestion = capture.suggestion;
+  const suggested = shelves.find((s) => s.name === suggestion?.shelf);
+  const written = writtenLabel(capture);
   const [text, setText] = useState(capture.text);
   const [mode, setMode] = useState<"idle" | "new" | "append">("idle");
   const kind = KIND[capture.kind];
@@ -178,9 +218,41 @@ function CaptureCard({ capture }: { capture: Capture }) {
         aria-label="Treść zapisku"
       />
 
+      {suggestion && (suggested || written) && (
+        <div className="flex items-start gap-2 rounded-lg bg-primary-soft px-3 py-2 text-sm" data-testid="capture-suggestion">
+          <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
+          <div className="min-w-0">
+            <p>
+              {suggested && (
+                <>
+                  Pasuje do: <strong className="font-semibold">{suggested.name}</strong> ({KIND_META[suggested.kind].label.toLowerCase()})
+                  {suggestion.title && <> jako „{suggestion.title}”</>}
+                  {written && ". "}
+                </>
+              )}
+              {written && <>Na kartce: {written}.</>}
+            </p>
+            {suggested && suggestion.reason && <p className="text-xs text-muted-foreground">{suggestion.reason}</p>}
+          </div>
+        </div>
+      )}
+
       {mode === "idle" && (
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn-primary" disabled={!text.trim()} onClick={() => { saveText(); setMode("new"); }}>
+          {suggested && suggestion && (
+            <button
+              type="button"
+              className="btn-primary"
+              disabled={!text.trim()}
+              onClick={() => {
+                saveText();
+                fileAsNew(capture, shelves, { text, title: suggestion.title, shelf: suggested.name, date: suggestion.date ?? capture.at.slice(0, 10) });
+              }}
+            >
+              <Sparkles className="size-4" aria-hidden /> Odłóż do: {suggested.name}
+            </button>
+          )}
+          <button type="button" className={suggested ? "btn" : "btn-primary"} disabled={!text.trim()} onClick={() => { saveText(); setMode("new"); }}>
             <FilePlus2 className="size-4" aria-hidden /> Nowy tekst
           </button>
           <button type="button" className="btn" disabled={!text.trim() || Object.keys(library.works).length === 0} onClick={() => { saveText(); setMode("append"); }}>
@@ -205,12 +277,15 @@ function NewWorkForm({ capture, text, onCancel }: { capture: Capture; text: stri
   const shelves = useMemo(() => shelfViews(library), [library]);
   // Pierwszy nagłówek Markdown z zapisku staje się propozycją tytułu.
   const heading = /^#{1,3}\s+(.+)$/m.exec(text)?.[1]?.trim() ?? "";
-  const [title, setTitle] = useState(heading);
+  // Propozycja Claude (zbiór, tytuł, data z kartki) wypełnia formularz; autor może wszystko zmienić.
+  const suggestion = capture.suggestion;
+  const [title, setTitle] = useState(suggestion?.title || heading);
   const [shelf, setShelf] = useState(() => {
     const last = localStorage.getItem(LAST_SHELF_KEY);
-    return shelves.find((s) => s.name === last)?.name ?? shelves.find((s) => s.kind === "collection")?.name ?? shelves[0]?.name ?? FALLBACK_SHELF;
+    const pick = (name: string | null | undefined) => shelves.find((s) => s.name === name)?.name;
+    return pick(suggestion?.shelf) ?? pick(last) ?? shelves.find((s) => s.kind === "collection")?.name ?? shelves[0]?.name ?? FALLBACK_SHELF;
   });
-  const [date, setDate] = useState(capture.at.slice(0, 10) || today());
+  const [date, setDate] = useState(suggestion?.date ?? (capture.at.slice(0, 10) || today()));
   const kind: ShelfKind = shelves.find((s) => s.name === shelf)?.kind ?? "collection";
 
   return (
@@ -218,25 +293,7 @@ function NewWorkForm({ capture, text, onCancel }: { capture: Capture; text: stri
       className="flex flex-col gap-3 rounded-lg bg-muted p-3"
       onSubmit={(event) => {
         event.preventDefault();
-        const workId = newId();
-        const s = sync();
-        if (!shelves.some((x) => x.name === shelf) && !createShelf(shelf, "collection")) return;
-        const reason =
-          s.dispatch("work.created", {
-            workId,
-            revisionId: newId(),
-            title: title.trim(),
-            shelf,
-            date: kind === "journal" ? date || null : null,
-            text: text.trim(),
-            origin: "capture",
-            note: `Z zapisku (${KIND[capture.kind].label.toLowerCase()})`,
-          }) ?? s.dispatch("capture.filed", { captureId: capture.id, workId });
-        if (reason) s.notify(reason);
-        else {
-          localStorage.setItem(LAST_SHELF_KEY, shelf);
-          go({ name: "work", workId });
-        }
+        fileAsNew(capture, shelves, { text, title, shelf, date });
       }}
     >
       <label className="block text-sm">
