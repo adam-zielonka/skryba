@@ -62,7 +62,9 @@ export default defineConfig(({ mode }) => {
           // Z krojów pisma w pamięci podręcznej lądują tylko zestawy łacińskie; reszta doczyta się w razie potrzeby.
           globPatterns: ["**/*.{js,css,html,svg,png}", "**/*-latin-wght-*.woff2", "**/*-latin-ext-wght-*.woff2"],
           navigateFallback: `${base}index.html`,
-          navigateFallbackDenylist: [/^\/api\//, /^\/healthz/],
+          // /cdn-cgi/ to adresy Cloudflare, m.in. powrót z logowania Access: muszą trafić do sieci,
+          // inaczej aplikacja z pamięci podręcznej przechwyci je i logowanie nigdy się nie dokończy.
+          navigateFallbackDenylist: [/^\/api\//, /^\/healthz/, /^\/cdn-cgi\//],
           cleanupOutdatedCaches: true,
         },
       }),
