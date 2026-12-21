@@ -10,6 +10,23 @@ export function countWords(text: string): number {
   return m ? m.length : 0;
 }
 
+const counted = new WeakMap<object, number>();
+
+/** Liczba słów utworu, liczona raz dla danej wersji tekstu. */
+export function wordsOf(work: { text: string }): number {
+  let count = counted.get(work);
+  if (count === undefined) {
+    count = countWords(work.text);
+    counted.set(work, count);
+  }
+  return count;
+}
+
+/** Zapamiętuje policzone już słowa, żeby kolejna wersja nie liczyła tego samego tekstu drugi raz. */
+export function rememberWords(work: { text: string }, count: number): void {
+  counted.set(work, count);
+}
+
 /** Pierwsze zdanie lub dwa bez znaczników Markdown, do listy utworów. */
 export function excerpt(text: string, max = 140): string {
   const plain = text

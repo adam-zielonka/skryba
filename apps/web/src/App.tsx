@@ -1,15 +1,14 @@
 import { X } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { type ShelfKind, shelfViews } from "@skryba/core";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { CaptureSheet } from "./components/Capture.tsx";
 import { Inbox } from "./components/Inbox.tsx";
-import { Settings } from "./components/Settings.tsx";
 import { WorkView } from "./components/WorkView.tsx";
 import { NewShelfDialog } from "./components/shelf.tsx";
 import { Hint, Spinner } from "./components/ui.tsx";
-import { go, href, useRoute } from "./lib/router.ts";
+import { type Route, go, href, isOverlay, useRoute } from "./lib/router.ts";
 import { AppSidebar } from "./shell/AppSidebar.tsx";
 import { CommandPalette } from "./shell/CommandPalette.tsx";
 import { MobileTabs } from "./shell/MobileTabs.tsx";
@@ -19,13 +18,19 @@ import { BookView } from "./views/Book.tsx";
 import { CollectionView } from "./views/Collection.tsx";
 import { Home } from "./views/Home.tsx";
 import { JournalView } from "./views/Journal.tsx";
+import { SettingsView } from "./views/Settings.tsx";
+import { StatsView } from "./views/Stats.tsx";
 import { Writing } from "./views/Writing.tsx";
 
 const SIDEBAR_KEY = "skryba.sidebar";
 
 export function App() {
   const state = useSync();
-  const route = useRoute();
+  const address = useRoute();
+  // Ustawienia i statystyki są oknem nad ostatnim zwykłym widokiem; pod spodem zostaje to, co było.
+  const background = useRef<Route>({ name: "home" });
+  if (!isOverlay(address)) background.current = address;
+  const route = background.current;
   const [capturing, setCapturing] = useState(false);
   const [searching, setSearching] = useState(false);
   const [newShelf, setNewShelf] = useState<ShelfKind | null>(null);
@@ -134,12 +139,12 @@ export function App() {
           }}
           className="h-dvh min-h-0 overflow-hidden"
         >
-          {!focus && <AppSidebar route={route} shelves={shelves} activeShelf={activeShelf} inboxCount={inboxCount} state={state} />}
+          {!focus && <AppSidebar route={address} shelves={shelves} activeShelf={activeShelf} inboxCount={inboxCount} state={state} />}
           <SidebarInset className="h-full min-w-0 overflow-hidden">
             {demo && !focus && (
               <p className="shrink-0 border-b bg-muted px-4 py-1.5 text-center text-xs font-medium text-muted-foreground safe-top">
                 Wersja pokazowa z przykładowymi tekstami. Zmiany znikają po odświeżeniu strony, a odpowiedzi Claude są przykładowe.{" "}
-                <a className="underline underline-offset-2 hover:text-foreground" href={href({ name: "settings" })}>
+                <a className="underline underline-offset-2 hover:text-foreground" href={href({ name: "settings", section: "o-projekcie" })}>
                   O projekcie
                 </a>
               </p>
@@ -161,12 +166,13 @@ export function App() {
               {shelf?.kind === "collection" && <CollectionView key={shelf.name} shelf={shelf} />}
               {route.name === "work" && work && !work.trashed && <WorkView key={work.id} work={work} />}
               {route.name === "inbox" && <Inbox />}
-              {route.name === "settings" && <Settings />}
             </div>
             {!writing && <MobileTabs active={tab} inboxCount={inboxCount} />}
           </SidebarInset>
         </SidebarProvider>
 
+        {address.name === "settings" && <SettingsView section={address.section ?? null} library={state.library} shelves={shelves} onClose={() => go(route)} />}
+        {address.name === "stats" && <StatsView library={state.library} shelves={shelves} onClose={() => go(route)} />}
         <CommandPalette open={searching} onOpenChange={setSearching} library={state.library} shelves={shelves} />
         {capturing && <CaptureSheet onClose={() => setCapturing(false)} stay={writing} />}
         {newShelf && <NewShelfDialog initialKind={newShelf} onClose={() => setNewShelf(null)} />}

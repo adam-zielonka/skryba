@@ -7,7 +7,16 @@ export type Route =
   | { name: "shelf"; shelf: string }
   | { name: "work"; workId: string }
   | { name: "inbox" }
-  | { name: "settings" };
+  | { name: "settings"; section?: SettingsSection }
+  | { name: "stats" };
+
+export const SETTINGS_SECTIONS = ["wyglad", "pisanie", "urzadzenie", "biblioteka", "claude", "kosz", "o-projekcie"] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+
+/** Ustawienia i statystyki otwierają się jako okno nad widokiem, z którego przyszedł autor. */
+export function isOverlay(route: Route): boolean {
+  return route.name === "settings" || route.name === "stats";
+}
 
 function parse(hash: string): Route {
   const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean);
@@ -17,7 +26,11 @@ function parse(hash: string): Route {
   if (parts[0] === "pisanie") return { name: "writing" };
   if (parts[0] === "dziennik") return { name: "journal" };
   if (parts[0] === "zebrane" || parts[0] === "skrzynka") return { name: "inbox" };
-  if (parts[0] === "ustawienia") return { name: "settings" };
+  if (parts[0] === "ustawienia") {
+    const section = SETTINGS_SECTIONS.find((id) => id === arg);
+    return section ? { name: "settings", section } : { name: "settings" };
+  }
+  if (parts[0] === "statystyki") return { name: "stats" };
   return { name: "home" };
 }
 
@@ -34,7 +47,9 @@ export function href(route: Route): string {
     case "inbox":
       return "#/zebrane";
     case "settings":
-      return "#/ustawienia";
+      return route.section ? `#/ustawienia/${route.section}` : "#/ustawienia";
+    case "stats":
+      return "#/statystyki";
     case "home":
       return "#/";
   }

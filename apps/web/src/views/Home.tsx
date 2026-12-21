@@ -1,11 +1,12 @@
-import { BookOpenText, CalendarDays, FolderOpen, Inbox, PenLine, Plus, Settings } from "lucide-react";
-import { type Library, type ShelfView, type Work, excerpt, goalProgress, manuscript, onThisDay } from "@skryba/core";
+import { BookOpenText, CalendarDays, ChartColumn, Flame, FolderOpen, Inbox, PenLine, Plus, Settings } from "lucide-react";
+import { useMemo } from "react";
+import { type Library, type ShelfView, type Work, excerpt, goalProgress, manuscript, onThisDay, streaks } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Progress } from "@/components/ui/progress";
 import { Page, PageHeader, SectionTitle, StatusBadge } from "../components/bits.tsx";
 import { createWork, today } from "../lib/actions.ts";
-import { formatRelative, plural } from "../lib/history.ts";
+import { formatRelative, plural, pluralForm } from "../lib/history.ts";
 import { formatLongDate, formatNumber, tintOf, titleOf } from "../lib/meta.ts";
 import { go, href } from "../lib/router.ts";
 import { useShell } from "../shell/context.ts";
@@ -36,6 +37,46 @@ export function BookCard({ shelf, library }: { shelf: ShelfView; library: Librar
           </p>
         </div>
       )}
+    </a>
+  );
+}
+
+/** Dzisiejszy dorobek, dzienny cel i seria; prowadzi do statystyk. */
+function TodayStrip({ library }: { library: Library }) {
+  const date = today();
+  const run = useMemo(() => streaks(library, date), [library, date]);
+  const goal = library.prefs.dailyGoal;
+  if (!run.firstDay) return null;
+  const percent = goal ? Math.min(100, Math.round((run.today / goal) * 100)) : 0;
+  return (
+    <a
+      href={href({ name: "stats" })}
+      aria-label="Dzisiejsze pisanie i statystyki"
+      className="card flex flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3 transition-colors hover:border-ring/60 hover:bg-accent/40"
+    >
+      <div>
+        <p className="text-xs text-muted-foreground">Dziś napisane</p>
+        <p className="text-lg leading-tight font-semibold">
+          {formatNumber(run.today)} <span className="text-sm font-normal text-muted-foreground">{pluralForm(run.today, "słowo", "słowa", "słów")}</span>
+        </p>
+      </div>
+      {goal ? (
+        <div className="flex min-w-40 flex-1 flex-col gap-1.5">
+          <Progress value={percent} aria-label={`Dzienny cel: ${percent}%`} />
+          <p className="text-xs text-muted-foreground">
+            {percent >= 100 ? "Cel na dziś osiągnięty" : `${percent}% dziennego celu`} · {formatNumber(goal)} słów
+          </p>
+        </div>
+      ) : (
+        <span className="flex-1" />
+      )}
+      <p className="flex items-center gap-1.5 text-sm">
+        <Flame className={`size-4 ${run.current > 0 ? "text-primary" : "text-muted-foreground"}`} aria-hidden />
+        {run.current > 0 ? `Seria: ${plural(run.current, "dzień", "dni", "dni")}` : "Zacznij serię dziś"}
+      </p>
+      <span className="flex items-center gap-1.5 text-sm font-medium text-primary max-sm:hidden">
+        <ChartColumn className="size-4" aria-hidden /> Statystyki
+      </span>
     </a>
   );
 }
@@ -72,11 +113,18 @@ export function Home({ library, shelves, inboxCount }: { library: Library; shelv
   };
 
   const settings = (
-    <Button asChild variant="ghost" size="icon" className="md:hidden">
-      <a href={href({ name: "settings" })} aria-label="Ustawienia">
-        <Settings />
-      </a>
-    </Button>
+    <div className="flex md:hidden">
+      <Button asChild variant="ghost" size="icon">
+        <a href={href({ name: "stats" })} aria-label="Statystyki">
+          <ChartColumn />
+        </a>
+      </Button>
+      <Button asChild variant="ghost" size="icon">
+        <a href={href({ name: "settings" })} aria-label="Ustawienia">
+          <Settings />
+        </a>
+      </Button>
+    </div>
   );
 
   if (works.length === 0 && shelves.length === 0) {
@@ -116,6 +164,8 @@ export function Home({ library, shelves, inboxCount }: { library: Library; shelv
   return (
     <Page>
       <PageHeader kicker={formatLongDate(date)} title="Co dziś napiszesz?" actions={settings} />
+
+      <TodayStrip library={library} />
 
       {inboxCount > 0 && (
         <a href={href({ name: "inbox" })} className="flex items-center gap-3 rounded-xl border border-primary/30 bg-primary-soft/60 px-4 py-3 text-sm transition-colors hover:bg-primary-soft">

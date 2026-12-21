@@ -1,6 +1,6 @@
-import type { AnyDraftEvent, BlobRef, CaptureKind, EventType, OutlineItem, ShelfGoal, ShelfKind, WorkRole, WorkStatus } from "./events.ts";
+import type { AnyDraftEvent, BlobRef, CaptureKind, EventType, Origin, OutlineItem, ShelfGoal, ShelfKind, WorkRole, WorkStatus } from "./events.ts";
 import { CLIENT_EVENT_TYPES } from "./events.ts";
-import { isIsoDate } from "./text.ts";
+import { countWords, isIsoDate, rememberWords, wordsOf } from "./text.ts";
 
 export interface Work {
   id: string;
@@ -59,16 +59,72 @@ export interface Shelf {
   createdAt: string;
 }
 
+/** Ślad pisania: zmiana liczby słów jednego tekstu, na jednym urządzeniu, w jednej godzinie. */
+export interface ActivityEntry {
+  /** Godzina w czasie uniwersalnym, RRRR-MM-DDTGG; na czas lokalny przelicza ją widok. */
+  hour: string;
+  workId: string;
+  device: string;
+  origin: Origin;
+  /** Suma przyrostów i ubytków słów między kolejnymi zapisami. */
+  added: number;
+  removed: number;
+  saves: number;
+}
+
+/** Zużycie API w jednej godzinie, w podziale na rodzaj pomocy i model. */
+export interface AiEntry {
+  hour: string;
+  kind: string;
+  model: string;
+  calls: number;
+  costUsd: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+/** Ustawienia autora wspólne dla wszystkich urządzeń. */
+export interface Prefs {
+  dailyGoal?: number;
+}
+
 export interface Library {
   works: Record<string, Work>;
   shelves: Record<string, Shelf>;
   captures: Record<string, Capture>;
   /** Zużycie API w podziale na miesiące, klucz RRRR-MM. */
   usage: Record<string, UsageMonth>;
+  /** Ślad pisania: miesiąc (RRRR-MM, czas uniwersalny) → wpisy. Z niego powstają statystyki. */
+  activity: Record<string, Record<string, ActivityEntry>>;
+  /** Zużycie API godzina po godzinie, ułożone jak `activity`. */
+  aiLog: Record<string, Record<string, AiEntry>>;
+  prefs: Prefs;
 }
 
 export function emptyLibrary(): Library {
-  return { works: {}, shelves: {}, captures: {}, usage: {} };
+  return { works: {}, shelves: {}, captures: {}, usage: {}, activity: {}, aiLog: {}, prefs: {} };
+}
+
+/** Godzina zdarzenia w czasie uniwersalnym; znaczniki ze strefą (np. z historii Gita) są przeliczane. */
+function hourOf(at: string): string {
+  if (at.endsWith("Z") && at.length >= 13) return at.slice(0, 13);
+  const time = Date.parse(at);
+  return Number.isNaN(time) ? at.slice(0, 13) : new Date(time).toISOString().slice(0, 13);
+}
+
+function withActivity(lib: Library, event: AnyDraftEvent, workId: string, origin: Origin, delta: number): Library["activity"] {
+  const hour = hourOf(event.at);
+  const month = hour.slice(0, 7);
+  const key = `${hour}|${workId}|${event.device}|${origin}`;
+  const bucket = lib.activity[month] ?? {};
+  const prev = bucket[key] ?? { hour, workId, device: event.device, origin, added: 0, removed: 0, saves: 0 };
+  const next: ActivityEntry = {
+    ...prev,
+    added: prev.added + Math.max(0, delta),
+    removed: prev.removed + Math.max(0, -delta),
+    saves: prev.saves + 1,
+  };
+  return { ...lib.activity, [month]: { ...bucket, [key]: next } };
 }
 
 const MAX_TEXT = 2_000_000;
@@ -189,6 +245,11 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
     case "capture.failed":
     case "capture.discarded":
       return lib.captures[event.payload.captureId] ? null : "Nie ma takiego zapisku.";
+    case "prefs.set": {
+      const goal = event.payload.dailyGoal;
+      if (goal !== undefined && goal !== null && (!Number.isInteger(goal) || goal < 1 || goal > 100_000)) return "Dzienny cel to liczba słów od 1 do 100 000.";
+      return null;
+    }
     case "ai.used":
       return null;
     default:
@@ -221,17 +282,24 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         ...(p.status ? { status: p.status } : {}),
         ...(p.role && p.role !== "manuscript" ? { role: p.role } : {}),
       };
-      return { ...lib, works: { ...lib.works, [work.id]: work } };
+      const count = countWords(p.text);
+      rememberWords(work, count);
+      return { ...lib, works: { ...lib.works, [work.id]: work }, activity: withActivity(lib, event, work.id, p.origin, count) };
     }
     case "work.revised": {
       const p = event.payload;
-      return patchWork(lib, p.workId, (w) => ({
-        ...w,
+      const previous = lib.works[p.workId];
+      if (!previous) return lib;
+      const work: Work = {
+        ...previous,
         text: p.text,
         headRevisionId: p.revisionId,
-        revisionCount: w.revisionCount + 1,
-        updatedAt: event.at > w.updatedAt ? event.at : w.updatedAt,
-      }));
+        revisionCount: previous.revisionCount + 1,
+        updatedAt: event.at > previous.updatedAt ? event.at : previous.updatedAt,
+      };
+      const count = countWords(p.text);
+      rememberWords(work, count);
+      return { ...lib, works: { ...lib.works, [work.id]: work }, activity: withActivity(lib, event, work.id, p.origin, count - wordsOf(previous)) };
     }
     case "work.updated": {
       const p = event.payload;
@@ -334,12 +402,36 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
       }));
     case "capture.discarded":
       return patchCapture(lib, event.payload.captureId, (c) => ({ ...c, status: "discarded" }));
+    case "prefs.set": {
+      const prefs: Prefs = { ...lib.prefs };
+      const goal = event.payload.dailyGoal;
+      if (goal === null) delete prefs.dailyGoal;
+      else if (goal !== undefined) prefs.dailyGoal = goal;
+      return { ...lib, prefs };
+    }
     case "ai.used": {
       const p = event.payload;
       const month = event.at.slice(0, 7);
       const prev = lib.usage[month] ?? { costUsd: 0, inputTokens: 0, outputTokens: 0, calls: 0 };
+      const hour = hourOf(event.at);
+      const key = `${hour}|${p.kind}|${p.model}`;
+      const bucket = lib.aiLog[hour.slice(0, 7)] ?? {};
+      const entry = bucket[key] ?? { hour, kind: p.kind, model: p.model, calls: 0, costUsd: 0, inputTokens: 0, outputTokens: 0 };
       return {
         ...lib,
+        aiLog: {
+          ...lib.aiLog,
+          [hour.slice(0, 7)]: {
+            ...bucket,
+            [key]: {
+              ...entry,
+              calls: entry.calls + 1,
+              costUsd: entry.costUsd + p.costUsd,
+              inputTokens: entry.inputTokens + p.inputTokens + p.cacheReadTokens + p.cacheWriteTokens,
+              outputTokens: entry.outputTokens + p.outputTokens,
+            },
+          },
+        },
         usage: {
           ...lib.usage,
           [month]: {

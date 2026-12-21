@@ -1,0 +1,125 @@
+// Statystyki liczą dni w czasie lokalnym; test ustala strefę, żeby wynik nie zależał od komputera.
+process.env.TZ = "Europe/Warsaw";
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { type AnyDraftEvent, type Library, aiStats, apply, emptyLibrary, streaks, validate, writingDevices, writingStats } from "../src/index.ts";
+
+let n = 0;
+function ev<T extends AnyDraftEvent["type"]>(type: T, payload: Extract<AnyDraftEvent, { type: T }>["payload"], at: string, device = "Komputer"): AnyDraftEvent {
+  return { id: `st${++n}`, at, device, type, payload } as AnyDraftEvent;
+}
+
+function fold(events: AnyDraftEvent[]): Library {
+  let lib = emptyLibrary();
+  for (const event of events) {
+    assert.equal(validate(lib, event, false), null, `${event.type} powinno przejść`);
+    lib = apply(lib, event);
+  }
+  return lib;
+}
+
+const words = (count: number) => Array.from({ length: count }, (_, i) => `słowo${i}`).join(" ");
+const created = (id: string, shelf: string, count: number, at: string, extra: { device?: string; origin?: "editor" | "import" | "capture"; date?: string } = {}) =>
+  ev("work.created", { workId: id, revisionId: `${id}-1`, title: id, shelf, date: extra.date ?? null, text: words(count), origin: extra.origin ?? "editor" }, at, extra.device);
+let rev = 0;
+const revised = (id: string, count: number, at: string, extra: { device?: string; origin?: "editor" | "restore" | "capture" } = {}) =>
+  ev("work.revised", { workId: id, revisionId: `${id}-r${++rev}`, baseRevisionId: null, text: words(count), origin: extra.origin ?? "editor" }, at, extra.device);
+
+test("ślad pisania: przyrosty i skreślenia trafiają do godziny, tekstu i urządzenia", () => {
+  const lib = fold([
+    created("a", "Powieść", 100, "2026-03-02T09:10:00.000Z"),
+    revised("a", 130, "2026-03-02T09:40:00.000Z"),
+    revised("a", 120, "2026-03-02T09:50:00.000Z"),
+    revised("a", 150, "2026-03-02T10:05:00.000Z", { device: "Telefon" }),
+  ]);
+  const entries = Object.values(lib.activity["2026-03"] ?? {});
+  assert.equal(entries.length, 2);
+  const first = entries.find((e) => e.hour === "2026-03-02T09");
+  assert.deepEqual({ added: first?.added, removed: first?.removed, saves: first?.saves, device: first?.device }, { added: 130, removed: 10, saves: 3, device: "Komputer" });
+  const second = entries.find((e) => e.hour === "2026-03-02T10");
+  assert.deepEqual({ added: second?.added, device: second?.device }, { added: 30, device: "Telefon" });
+});
+
+test("znacznik czasu ze strefą (historia Gita) trafia do właściwej godziny uniwersalnej", () => {
+  const lib = fold([created("g", "Opowiadania", 10, "2019-05-01T23:30:00+02:00", { origin: "import" })]);
+  assert.deepEqual(Object.keys(lib.activity), ["2019-05"]);
+  assert.equal(Object.values(lib.activity["2019-05"] ?? {})[0]?.hour, "2019-05-01T21");
+});
+
+test("napisane słowa to przyrost netto na dzień i tekst; przywrócenie wersji się nie liczy", () => {
+  const lib = fold([
+    ev("shelf.set", { shelf: "Powieść", kind: "book" }, "2026-03-01T08:00:00.000Z"),
+    ev("shelf.set", { shelf: "Sennik", kind: "journal" }, "2026-03-01T08:00:00.000Z"),
+    created("a", "Powieść", 200, "2026-03-02T09:00:00.000Z"),
+    // wycięcie i wklejenie akapitu: licznik nie rośnie
+    revised("a", 120, "2026-03-03T09:00:00.000Z"),
+    revised("a", 200, "2026-03-03T09:20:00.000Z"),
+    revised("a", 260, "2026-03-03T19:00:00.000Z", { device: "Telefon" }),
+    // dzień, w którym tekst tylko skracano
+    revised("a", 240, "2026-03-04T09:00:00.000Z"),
+    // przywrócenie starej wersji
+    revised("a", 400, "2026-03-05T09:00:00.000Z", { origin: "restore" }),
+    created("s", "Sennik", 50, "2026-03-05T06:30:00.000Z", { device: "Telefon", origin: "capture", date: "2026-03-05" }),
+  ]);
+  const stats = writingStats(lib, { from: "2026-03-01", to: "2026-03-07" });
+  assert.deepEqual(stats.days.map((d) => d.words), [0, 200, 60, 0, 50, 0, 0]);
+  assert.equal(stats.total, 310);
+  assert.equal(stats.activeDays, 3);
+  assert.equal(stats.best?.day, "2026-03-02");
+  assert.deepEqual(stats.byKind, { book: 260, journal: 50, collection: 0 });
+  assert.deepEqual(stats.shelves.map((s) => [s.shelf, s.kind, s.words, s.works]), [["Powieść", "book", 260, 1], ["Sennik", "journal", 50, 1]]);
+  assert.deepEqual(stats.bySource, { editor: 260, capture: 50, import: 0, ai: 0 });
+  // 3 marca: 80 + 60 dopisanych przy 80 skreślonych daje 60 netto, podzielone proporcjonalnie między urządzenia
+  const phone = stats.devices.find((d) => d.device === "Telefon")?.words ?? 0;
+  const desk = stats.devices.find((d) => d.device === "Komputer")?.words ?? 0;
+  assert.equal(phone + desk, 310);
+  assert.equal(phone, 50 + 26);
+  // godziny lokalne (Warszawa zimą to UTC+1)
+  assert.equal(stats.hours[10], 200 + 34);
+  assert.equal(stats.hours[7], 50);
+  assert.equal(stats.weekdays[0], 200);
+  assert.equal(stats.created, 2);
+
+  const onlyBook = writingStats(lib, { from: "2026-03-01", to: "2026-03-07", shelf: "Powieść" });
+  assert.equal(onlyBook.total, 260);
+  const onlyPhone = writingStats(lib, { from: "2026-03-01", to: "2026-03-07", device: "Telefon" });
+  assert.equal(onlyPhone.total, 110);
+  assert.deepEqual(writingDevices(lib), ["Komputer", "Telefon"]);
+});
+
+test("serie: dni pisania z rzędu, także gdy dziś jeszcze nic nie powstało", () => {
+  const lib = fold([
+    created("a", "Teczka", 10, "2026-03-01T10:00:00.000Z"),
+    revised("a", 20, "2026-03-02T10:00:00.000Z"),
+    revised("a", 30, "2026-03-03T10:00:00.000Z"),
+    revised("a", 40, "2026-03-06T10:00:00.000Z"),
+    revised("a", 50, "2026-03-07T10:00:00.000Z"),
+  ]);
+  assert.deepEqual(streaks(lib, "2026-03-07"), { current: 2, longest: 3, longestEnd: "2026-03-03", today: 10, firstDay: "2026-03-01" });
+  assert.equal(streaks(lib, "2026-03-08").current, 2);
+  assert.equal(streaks(lib, "2026-03-09").current, 0);
+});
+
+test("dzienny cel jest wspólny dla urządzeń i daje się wyłączyć", () => {
+  let lib = fold([ev("prefs.set", { dailyGoal: 500 }, "2026-03-01T10:00:00.000Z")]);
+  assert.equal(lib.prefs.dailyGoal, 500);
+  assert.match(validate(lib, ev("prefs.set", { dailyGoal: 0 }, "2026-03-01T10:00:00.000Z"), true) ?? "", /Dzienny cel/);
+  lib = apply(lib, ev("prefs.set", { dailyGoal: null }, "2026-03-02T10:00:00.000Z"));
+  assert.equal(lib.prefs.dailyGoal, undefined);
+});
+
+test("zużycie Claude: dzień po dniu, według rodzaju pomocy i modelu", () => {
+  const used = (kind: string, costUsd: number, at: string) =>
+    ev("ai.used", { kind, model: "claude-opus-5-5", inputTokens: 1000, outputTokens: 200, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd }, at, "serwer");
+  const lib = fold([used("korekta", 0.02, "2026-03-02T09:00:00.000Z"), used("korekta", 0.03, "2026-03-02T09:30:00.000Z"), used("słownik", 0.01, "2026-03-04T23:30:00.000Z")]);
+  const stats = aiStats(lib, "2026-03-01", "2026-03-05");
+  assert.equal(stats.calls, 3);
+  assert.ok(Math.abs(stats.costUsd - 0.06) < 1e-9);
+  // 23:30 czasu uniwersalnego to już 5 marca w Warszawie
+  assert.deepEqual(stats.days.map((d) => d.calls), [0, 2, 0, 0, 1]);
+  assert.deepEqual(stats.kinds.map((k) => [k.name, k.calls]), [["korekta", 2], ["słownik", 1]]);
+  assert.equal(stats.inputTokens, 3000);
+  // miesięczne podsumowanie nadal działa
+  assert.equal(lib.usage["2026-03"]?.calls, 3);
+});

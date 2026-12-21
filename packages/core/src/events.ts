@@ -110,6 +110,11 @@ export interface EventPayloads {
   "capture.failed": { captureId: string; error: string };
   "capture.filed": { captureId: string; workId: string };
   "capture.discarded": { captureId: string };
+  /** Ustawienia wspólne dla wszystkich urządzeń autora. Pola pominięte zostają bez zmian. */
+  "prefs.set": {
+    /** Ile słów dziennie autor chce pisać; null wyłącza cel. */
+    dailyGoal?: number | null;
+  };
   /** Serwer: zużycie kredytów API przez jedną operację. */
   "ai.used": {
     kind: string;
@@ -152,6 +157,7 @@ export const CLIENT_EVENT_TYPES: ReadonlySet<EventType> = new Set<EventType>([
   "shelf.set",
   "shelf.renamed",
   "shelf.removed",
+  "prefs.set",
   "capture.added",
   "capture.text-set",
   "capture.filed",

@@ -166,6 +166,63 @@ const TYPOS: Suggestion[] = [
   { original: "sześćdziesiąt lat i rzadnej wnuczki", replacement: "sześćdziesiąt lat i żadnej wnuczki", category: "ortografia", explanation: "„Żaden” piszemy przez „ż”; „rzadki” (nieczęsty) to inne słowo." },
 ];
 
+/** Zdania do „Porannych stron”: wymyślone, układane losowo w codzienne wpisy. */
+const PORANNE = [
+  "Obudziłem się przed budzikiem i przez chwilę nie wiedziałem, który to dzień.",
+  "Za oknem ktoś odśnieżał samochód kartą do bankomatu.",
+  "Kawa wyszła za mocna, ale wypiłem ją do końca z czystego uporu.",
+  "Wczorajszy rozdział wydaje mi się dziś lepszy, niż był wieczorem.",
+  "Lena powinna mówić mniej, a patrzeć dłużej.",
+  "Zapisuję to, żeby nie musieć o tym pamiętać.",
+  "Sąsiad z góry znów przesuwa meble, jakby szukał w podłodze drzwi.",
+  "Nie mam pomysłu na zakończenie i po raz pierwszy mnie to nie martwi.",
+  "W tramwaju kobieta czytała na głos listę zakupów swojemu psu.",
+  "Zdanie, które wczoraj wykreśliłem, wróciło do mnie pod prysznicem.",
+  "Może kantor nie powinien mieć szyldu.",
+  "Trzy strony dziennie to niewiele, dopóki nie trzeba ich napisać.",
+  "Deszcz bębni o parapet w rytmie, którego nie umiem zapisać.",
+  "Witold jest za miły; ktoś, kto sprzedał wszystkie wtorki, musi mieć w sobie złość.",
+  "Zrobiłem listę rzeczy, których dziś nie zrobię, i od razu poczułem się lżej.",
+  "Słowo „właściwie” pojawia się u mnie stanowczo za często.",
+  "Na klatce schodowej pachniało pastą do podłóg i czyimś obiadem.",
+  "Sen uciekł, zanim znalazłem długopis.",
+  "Przeczytałem na głos pierwszy akapit i potknąłem się w trzech miejscach.",
+  "Dobrze byłoby wiedzieć, ile kosztuje wspomnienie pierwszego śniegu.",
+  "Telefon zostawiłem w drugim pokoju i świat się nie skończył.",
+  "Piszę wolniej niż zwykle, za to prawie niczego nie skreślam.",
+  "Stary zeszyt znalazł się w pudle z kablami.",
+  "Dziś tylko notatki: nie każda strona musi być dobra.",
+  "Bohaterka nie może wiedzieć tego, co wiem ja.",
+  "Za torami powinno być ciszej niż w centrum, a nie głośniej.",
+  "Wróciłem do sceny z szufladą i dopisałem jej zapach.",
+  "Okno w kuchni zaparowało od czajnika i narysowałem na nim plan dzielnicy.",
+  "Nie wiem jeszcze, kto opowiada tę historię, ale wiem, komu.",
+  "Pół godziny pisania przed pracą jest warte więcej niż dwie godziny po niej.",
+  "Zegar na wieży spóźnia się od lat i nikt go nie poprawia.",
+  "Jutro spróbuję zacząć od dialogu.",
+  "Odłożyłem fragment o tramwaju; jest ładny, ale niczego nie popycha.",
+  "Sprawdzić, jak naprawdę wygląda wnętrze kantoru.",
+  "Im krótsze zdanie, tym trudniej je obronić.",
+  "Skończyłem stronę i dopiero wtedy zauważyłem, że zrobiło się jasno.",
+];
+
+/** Powtarzalny generator liczb z przedziału [0, 1): ta sama wersja pokazowa przy każdym otwarciu. */
+function generator(seedValue: number): () => number {
+  let state = seedValue;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Początek tekstu obejmujący podaną część słów — wcześniejsza wersja rozdziału. */
+function opening(text: string, fraction: number): string {
+  const words = text.split(/(\s+)/);
+  return words.slice(0, Math.max(2, Math.round(words.length * fraction))).join("").trimEnd();
+}
+
 function seed(): AnyDraftEvent[] {
   let n = 0;
   const event = <T extends AnyDraftEvent["type"]>(
@@ -197,6 +254,8 @@ function seed(): AnyDraftEvent[] {
     event(ago(DAY * 60), "Mac", "shelf.set", { shelf: "Sennik", kind: "journal", color: "plum", description: "Sny zapisywane zaraz po przebudzeniu." }),
     event(ago(DAY * 60), "Mac", "shelf.set", { shelf: "Podróże", kind: "journal", color: "teal" }),
     event(ago(DAY * 60), "Mac", "shelf.set", { shelf: "Codziennik", kind: "journal", color: "amber" }),
+    event(ago(DAY * 95), "Mac", "shelf.set", { shelf: "Poranne strony", kind: "journal", color: "olive", description: "Trzy strony zaraz po przebudzeniu, bez poprawiania." }),
+    event(ago(DAY * 60), "Mac", "prefs.set", { dailyGoal: 300 }),
     event(ago(DAY * 60), "Mac", "shelf.set", { shelf: "Opowiadania", kind: "collection" }),
     event(ago(DAY * 60), "Mac", "shelf.set", { shelf: "Pomysły", kind: "collection", description: "Zalążki, do których warto wrócić." }),
 
@@ -212,17 +271,20 @@ function seed(): AnyDraftEvent[] {
 
   CHAPTERS.forEach((chapter, index) => {
     const at = ago(DAY * (40 - index * 5));
+    // Rozdział rośnie przez trzy wieczory, żeby historia i statystyki miały co pokazać.
     events.push(
       event(at, "Mac", "work.created", {
         workId: chapter.id,
-        revisionId: `${chapter.id}-1`,
+        revisionId: `${chapter.id}-0a`,
         title: chapter.title,
         shelf: BOOK,
         date: null,
-        text: chapter.text,
+        text: opening(chapter.text, 0.45),
         origin: "editor",
         ...(chapter.status ? { status: chapter.status } : {}),
       }),
+      event(ago(DAY * (39 - index * 5) - 40), "Mac", "work.revised", { workId: chapter.id, revisionId: `${chapter.id}-0b`, baseRevisionId: `${chapter.id}-0a`, text: opening(chapter.text, 0.8), origin: "editor" }),
+      event(ago(DAY * (38 - index * 5) - 75), "iPhone", "work.revised", { workId: chapter.id, revisionId: `${chapter.id}-1`, baseRevisionId: `${chapter.id}-0b`, text: chapter.text, origin: "editor" }),
     );
     if (chapter.synopsis) events.push(event(at, "Mac", "work.updated", { workId: chapter.id, synopsis: chapter.synopsis }));
   });
@@ -250,6 +312,55 @@ function seed(): AnyDraftEvent[] {
     const date = dateOf(entry.daysAgo ?? 0, entry.yearsAgo ?? 0);
     const at = entry.yearsAgo ? `${date}T08:30:00.000Z` : ago((entry.daysAgo ?? 0) * DAY + 90);
     events.push(event(at, "iPhone", "work.created", { workId: entry.id, revisionId: `${entry.id}-1`, title: entry.title, shelf: entry.shelf, date, text: entry.text, origin: "editor" }));
+  }
+
+  // „Poranne strony”: prawie codzienny wpis z ostatnich trzech miesięcy.
+  const random = generator(20261221);
+  for (let daysAgo = 88; daysAgo >= 0; daysAgo--) {
+    const skipped = random() < (daysAgo > 60 ? 0.45 : 0.2) && daysAgo > 3;
+    const target = 110 + Math.round(random() * 290);
+    const morning = new Date(now - daysAgo * DAY * 60_000);
+    morning.setHours(6, 20 + Math.round(random() * 130), 0, 0);
+    const dictated = random() < 0.15;
+    const onPhone = dictated || random() < 0.55;
+    const sentences: string[] = [];
+    for (let count = 0; count < target; ) {
+      const sentence = PORANNE[Math.floor(random() * PORANNE.length)] ?? "";
+      sentences.push(sentence);
+      count += sentence.split(" ").length;
+    }
+    if (skipped) continue;
+    const at = new Date(Math.min(morning.getTime(), now - 20 * 60_000)).toISOString();
+    events.push(
+      event(at, onPhone ? "iPhone" : "Mac", "work.created", {
+        workId: `ps-${daysAgo}`,
+        revisionId: `ps-${daysAgo}-1`,
+        title: "",
+        shelf: "Poranne strony",
+        date: dateOf(daysAgo),
+        text: sentences.join(" "),
+        origin: dictated ? "capture" : "editor",
+        ...(dictated ? { note: "Z zapisku (nagranie)" } : {}),
+      }),
+    );
+  }
+
+  // Przykładowe zużycie Claude z ostatniego miesiąca.
+  const AI_KINDS: [string, number][] = [["korekta", 0.034], ["słownik", 0.006], ["spójność", 0.052], ["pytanie", 0.021], ["zdjęcie", 0.043], ["dyktowanie", 0.012]];
+  for (let i = 0; i < 26; i++) {
+    const [kind, cost] = AI_KINDS[Math.floor(random() * AI_KINDS.length)] ?? ["korekta", 0.03];
+    const scale = 0.6 + random() * 0.9;
+    events.push(
+      event(ago(Math.round(random() * 29 * DAY) + 30), "serwer", "ai.used", {
+        kind,
+        model: "claude-opus-5-5",
+        inputTokens: Math.round(cost * scale * 90_000),
+        outputTokens: Math.round(cost * scale * 14_000),
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        costUsd: Math.round(cost * scale * 10_000) / 10_000,
+      }),
+    );
   }
 
   events.push(event(ago(50), "iPhone", "capture.added", { captureId: "c1", kind: "text", text: ZAPISEK, blobs: [] }));

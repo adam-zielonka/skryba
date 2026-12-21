@@ -1,4 +1,4 @@
-import { BookOpenText, CalendarDays, CloudOff, Feather, FolderOpen, Inbox, LoaderCircle, PenLine, Plus, Search, Settings, Sun } from "lucide-react";
+import { BookOpenText, CalendarDays, ChartColumn, CloudOff, Feather, FolderOpen, Inbox, LoaderCircle, PenLine, Plus, Search, Settings, Sun } from "lucide-react";
 import type { ShelfKind, ShelfView } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -159,6 +159,13 @@ export function AppSidebar({
           </p>
         )}
         <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton asChild isActive={route.name === "stats"} tooltip="Statystyki">
+              <a href={href({ name: "stats" })}>
+                <ChartColumn /> <span>Statystyki</span>
+              </a>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton asChild isActive={route.name === "settings"} tooltip="Ustawienia">
               <a href={href({ name: "settings" })}>

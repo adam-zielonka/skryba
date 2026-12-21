@@ -4,9 +4,10 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 import { App } from "../src/App.tsx";
 import { createDemoBackend } from "../src/backend/demo.ts";
 import { strFromU8, unzipSync } from "fflate";
-import { DEFAULT_COMPILE, epubFiles, manuscript, shelfView } from "@skryba/core";
+import { DEFAULT_COMPILE, epubFiles, manuscript, shelfView, writingStats } from "@skryba/core";
 import { locate } from "../src/components/AiPanels.tsx";
 import { groupSessions } from "../src/lib/history.ts";
+import { DEFAULT_PREFS, setPrefs } from "../src/lib/prefs.ts";
 import { type Sync, initSync } from "../src/sync.ts";
 import { bookSource, fileName, zip } from "../src/views/Compile.tsx";
 
@@ -26,7 +27,8 @@ async function until(check: () => boolean, what: string, timeout = 6000): Promis
 
 function button(label: string | RegExp, scope: ParentNode = host.ownerDocument): HTMLButtonElement {
   const found = [...scope.querySelectorAll("button")].find((b) => {
-    const text = b.textContent?.trim() ?? "";
+    // Nazwa dostępna ma pierwszeństwo: przycisk może pokazywać skrót, a nazywać się pełnym słowem.
+    const text = b.getAttribute("aria-label") ?? b.textContent?.trim() ?? "";
     return typeof label === "string" ? text === label : label.test(text);
   });
   if (!found) throw new Error(`Brak przycisku ${label}`);
@@ -55,6 +57,8 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  // ustawienia urządzenia żyją poza biblioteką; każdy test zaczyna od domyślnych
+  setPrefs(DEFAULT_PREFS);
 });
 
 async function visit(hash: string): Promise<void> {
@@ -175,7 +179,10 @@ test("książka składa się w jeden plik, a EPUB ma poprawny początek archiwum
 test("dziennik: wpisy z kilku dzienników na osi czasu, hurtowe przeniesienie do nowego dziennika", async () => {
   await visit("#/dziennik");
   expect(page()).toContain("Wszystkie wpisy");
-  expect(page()).toContain("12 wpisów");
+  const journals = new Set(Object.values(library().shelves).filter((s) => s.kind === "journal").map((s) => s.name));
+  const entries = Object.values(library().works).filter((w) => journals.has(w.shelf)).length;
+  expect(entries).toBeGreaterThan(40);
+  expect(page()).toContain(`${entries} wpis`);
   const months = [...host.querySelectorAll("main section > header h2")].map((el) => el.textContent ?? "");
   expect(months.length).toBeGreaterThanOrEqual(4);
   expect(months.some((m) => m.endsWith(String(new Date().getFullYear() - 3)))).toBe(true);
@@ -275,15 +282,87 @@ test("zapisek z Zebranych staje się nowym tekstem w wybranym zbiorze", async ()
   expect(sync.getState().library.captures.c1?.status).toBe("filed");
 });
 
-test("ustawienia mówią, czym jest projekt i gdzie leży kod", async () => {
+test("ustawienia: sekcje w oknie nad widokiem, wyszukiwarka i informacje o projekcie", async () => {
+  await visit("#/z/Sennik");
   await visit("#/ustawienia");
-  await until(() => page().includes("O projekcie"), "sekcja o projekcie");
-  const about = host.querySelector('section[aria-labelledby="about-heading"]');
-  expect(about?.textContent).toContain("0.0.0 · abc1234 · pokazowa");
-  expect(about?.textContent).toContain("MIT");
-  const links = [...(about?.querySelectorAll("a") ?? [])].map((a) => a.getAttribute("href"));
+  const dialog = () => document.querySelector('[role="dialog"]');
+  await until(() => dialog() !== null, "okno ustawień");
+  // pod oknem zostaje widok, z którego przyszedł autor
+  expect(host.querySelector("h1")?.textContent).toContain("Sennik");
+  const nav = [...(dialog()?.querySelectorAll('nav[aria-label="Sekcje ustawień"] a') ?? [])].map((a) => a.textContent?.trim());
+  expect(nav).toEqual(["Wygląd", "Pisanie", "To urządzenie", "Biblioteka", "Claude i dyktowanie", "Kosz", "O projekcie"]);
+
+  await type(dialog()?.querySelector('input[aria-label="Szukaj w ustawieniach"]'), "licencja");
+  const found = [...(dialog()?.querySelectorAll('nav[aria-label="Sekcje ustawień"] a') ?? [])].map((a) => a.textContent?.trim());
+  expect(found).toEqual(["O projekcie"]);
+
+  await visit("#/ustawienia/o-projekcie");
+  const about = () => document.querySelector('section[aria-labelledby="about-heading"]');
+  await until(() => about() !== null, "sekcja o projekcie");
+  expect(about()?.textContent).toContain("0.0.0 · abc1234 · pokazowa");
+  expect(about()?.textContent).toContain("MIT");
+  const links = [...(about()?.querySelectorAll("a") ?? [])].map((a) => a.getAttribute("href"));
   // wersja pokazowa nie odsyła sama do siebie
   expect(links).toEqual(["https://example.org/skryba", "https://example.org/skryba/issues"]);
+
+  await click(button("Zamknij"));
+  expect(location.hash).toBe("#/z/Sennik");
+  expect(dialog()).toBeNull();
+});
+
+test("ustawienia: paleta i skład tekstu zmieniają wygląd od razu, dzienny cel trafia do biblioteki", async () => {
+  await visit("#/ustawienia/wyglad");
+  await until(() => document.querySelector('[role="radiogroup"][aria-label="Paleta"]') !== null, "palety");
+  const palette = [...document.querySelectorAll('[aria-label="Paleta"] [role="radio"]')].find((el) => el.textContent?.includes("Atrament"));
+  await click(palette as Element);
+  expect(document.documentElement.dataset.palette).toBe("atrament");
+  expect(palette?.getAttribute("aria-checked")).toBe("true");
+
+  await visit("#/ustawienia/pisanie");
+  await until(() => document.querySelector('[aria-label="Krój pisma"]') !== null, "skład tekstu");
+  await click(button("Maszynowy"));
+  expect(document.documentElement.style.getPropertyValue("--editor-font")).toContain("monospace");
+  expect(JSON.parse(localStorage.getItem("skryba.prefs") ?? "{}")).toMatchObject({ palette: "atrament", font: "mono" });
+  await click(button("Przywróć domyślne"));
+  expect(document.documentElement.style.getPropertyValue("--editor-font")).toBe("var(--font-serif)");
+
+  const goal = document.querySelector<HTMLInputElement>('input[aria-label="Dzienny cel słów"]');
+  expect(goal?.value).toBe("300");
+  await type(goal, "750");
+  await act(async () => {
+    goal?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+  });
+  expect(library().prefs.dailyGoal).toBe(750);
+});
+
+test("statystyki: słowa w zakresie, podział na zbiory, filtr zbioru i zużycie Claude", async () => {
+  await visit("#/statystyki");
+  const dialog = () => document.querySelector('[role="dialog"]');
+  await until(() => dialog()?.querySelector('[data-testid="stats-total"]') != null, "statystyki");
+  const total = () => Number((dialog()?.querySelector('[data-testid="stats-total"]')?.textContent ?? "").replace(/\s/g, ""));
+  const now = new Date();
+  const day = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const from = new Date(now);
+  from.setDate(from.getDate() - 29);
+  const expected = writingStats(library(), { from: day(from), to: day(now) });
+  expect(expected.total).toBeGreaterThan(2000);
+  expect(total()).toBe(expected.total);
+  const text = dialog()?.textContent ?? "";
+  for (const part of ["Poranne strony", "Kalendarz pisania", "Pora dnia", "Skąd przyszły słowa", "Na czym piszesz", "Zestawienie", "Seria"]) expect(text).toContain(part);
+
+  await click(button("7 dni"));
+  const week = total();
+  expect(week).toBeLessThan(expected.total);
+  await click(button("Rok"));
+  expect(total()).toBeGreaterThan(expected.total);
+  expect(dialog()?.textContent).toContain("tydzień po tygodniu");
+
+  await click(button("Claude"));
+  expect(dialog()?.textContent).toContain("Koszt w dolarach tydzień po tygodniu");
+  expect(dialog()?.textContent).toContain("26 zapytań");
+  expect(dialog()?.textContent).not.toContain("claude-opus-5-5");
+  await click(button("Model"));
+  expect(dialog()?.textContent).toContain("claude-opus-5-5");
 });
 
 test("locate: poprawki nie nachodzą na siebie i znikają, gdy fragmentu już nie ma", () => {

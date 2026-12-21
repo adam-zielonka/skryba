@@ -63,6 +63,8 @@ export class Sync {
   private listeners = new Set<() => void>();
   private persistTimer: ReturnType<typeof setTimeout> | undefined;
   private flushing = false;
+  /** Lokalna kopia pochodzi ze starszej wersji aplikacji i czeka na świeżą migawkę. */
+  private stale = false;
   readonly backend: Backend;
   private readonly persist: boolean;
 
@@ -92,6 +94,8 @@ export class Sync {
       ]);
       if (snapshot) {
         // Kopia zapisana przez starszą wersję aplikacji może nie mieć nowszych pól biblioteki.
+        // Brakujące pola wyliczane z całej historii (ślad pisania) uzupełni świeża migawka z serwera.
+        this.stale = !("activity" in snapshot.library);
         this.base = { ...emptyLibrary(), ...snapshot.library };
         this.seq = snapshot.seq;
         this.pending = pending ?? [];
@@ -106,7 +110,7 @@ export class Sync {
       (link) => {
         this.publish({ link });
         if (link === "online") {
-          if (!this.state.ready) void this.loadSnapshot();
+          if (!this.state.ready || this.stale) void this.loadSnapshot();
           void this.refreshInfo();
           void this.flush();
         }
@@ -117,12 +121,15 @@ export class Sync {
   private async loadSnapshot(): Promise<void> {
     try {
       const snapshot = await this.backend.snapshot();
-      this.base = snapshot.library;
+      // Zdarzenie, które przyszło kanałem na żywo w trakcie pobierania, jest nowsze niż migawka: zostajemy przy nim.
+      if (this.stale && this.state.ready && snapshot.seq < this.seq) return;
+      this.stale = false;
+      this.base = { ...emptyLibrary(), ...snapshot.library };
       this.seq = snapshot.seq;
       this.publish({ ready: true, needsNetwork: false });
       this.schedulePersist();
     } catch {
-      this.publish({ needsNetwork: true });
+      if (!this.state.ready) this.publish({ needsNetwork: true });
     }
   }
 

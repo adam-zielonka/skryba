@@ -1,8 +1,9 @@
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { search, searchKeymap } from "@codemirror/search";
-import { EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, keymap, placeholder } from "@codemirror/view";
 import { type Ref, useEffect, useImperativeHandle, useRef } from "react";
+import { getPrefs, usePrefs } from "../lib/prefs.ts";
 
 export interface Mark {
   from: number;
@@ -99,7 +100,19 @@ interface Props {
   placeholderText?: string;
 }
 
+/** Atrybuty pola tekstu; podkreślanie błędów zależy od ustawień urządzenia i zmienia się bez odtwarzania edytora. */
+const contentAttributes = new Compartment();
+const attributes = (spellcheck: boolean) =>
+  EditorView.contentAttributes.of({
+    spellcheck: spellcheck ? "true" : "false",
+    lang: "pl",
+    autocorrect: spellcheck ? "on" : "off",
+    autocapitalize: "sentences",
+    "aria-label": "Treść utworu",
+  });
+
 export function Editor({ ref, docKey, initialText, onChange, placeholderText }: Props) {
+  const { spellcheck } = usePrefs();
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
@@ -120,13 +133,7 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText }: 
           search({ top: true }),
           markdownLines,
           EditorView.lineWrapping,
-          EditorView.contentAttributes.of({
-            spellcheck: "true",
-            lang: "pl",
-            autocorrect: "on",
-            autocapitalize: "sentences",
-            "aria-label": "Treść utworu",
-          }),
+          contentAttributes.of(attributes(getPrefs().spellcheck)),
           placeholder(placeholderText ?? "Zacznij pisać…"),
           marksField,
           EditorView.updateListener.of((update) => {
@@ -141,6 +148,10 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText }: 
       view.current = null;
     };
   }, [docKey]);
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: contentAttributes.reconfigure(attributes(spellcheck)) });
+  }, [spellcheck]);
 
   useImperativeHandle(
     ref,

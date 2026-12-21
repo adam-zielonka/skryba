@@ -1,4 +1,4 @@
-import { BookOpenText, CalendarDays, FileText, FolderOpen, Inbox, Moon, PenLine, Plus, Settings, Sun } from "lucide-react";
+import { BookOpenText, CalendarDays, ChartColumn, FileText, FolderOpen, Inbox, Moon, PenLine, Plus, Settings, Sun } from "lucide-react";
 import { useMemo, useState } from "react";
 import { type Library, type ShelfKind, type ShelfView, excerpt, fold, search } from "@skryba/core";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
@@ -37,6 +37,7 @@ export function CommandPalette({ open, onOpenChange, library, shelves }: { open:
     { label: "Nowy dziennik", icon: Plus, run: () => shell.newShelf("journal") },
     { label: "Nowa teczka", icon: Plus, run: () => shell.newShelf("collection") },
     { label: "Zebrane", icon: Inbox, run: () => go({ name: "inbox" }) },
+    { label: "Statystyki", icon: ChartColumn, run: () => go({ name: "stats" }) },
     { label: "Ustawienia", icon: Settings, run: () => go({ name: "settings" }) },
     document.documentElement.classList.contains("dark")
       ? { label: "Motyw: papier (jasny)", icon: Sun, run: () => setTheme("light") }

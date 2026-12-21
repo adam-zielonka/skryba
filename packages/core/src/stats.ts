@@ -1,0 +1,347 @@
+import type { ShelfKind } from "./events.ts";
+import { resolveKind } from "./shelves.ts";
+import type { ActivityEntry, AiEntry, Library, Work } from "./state.ts";
+
+/**
+ * Statystyki pisania liczone ze śladu w bibliotece (`Library.activity`).
+ *
+ * „Napisane słowa” to przyrost netto: dla każdego tekstu i każdego dnia liczy się,
+ * o ile słów tekst urósł — skreślenia z tego samego dnia pomniejszają wynik, a dzień,
+ * w którym tekst się skurczył, daje zero. Dzięki temu wycinanie i wklejanie akapitów
+ * nie pompuje licznika. Przywrócenie starej wersji nie jest pisaniem i się nie liczy.
+ *
+ * Dni i godziny są lokalne: ślad trzyma godziny w czasie uniwersalnym, a tutaj
+ * przelicza je strefa urządzenia, na którym oglądasz statystyki.
+ */
+
+export type WordSource = "editor" | "capture" | "import" | "ai";
+
+export const WORD_SOURCES: readonly WordSource[] = ["editor", "capture", "import", "ai"];
+
+export interface StatsFilter {
+  /** Pierwszy i ostatni dzień zakresu (lokalne, RRRR-MM-DD), oba włącznie. */
+  from: string;
+  to: string;
+  /** Tylko ten zbiór. */
+  shelf?: string | null;
+  /** Tylko to urządzenie. */
+  device?: string | null;
+}
+
+export interface DayStat {
+  day: string;
+  words: number;
+  byKind: Record<ShelfKind, number>;
+  /** Teksty, nad którymi tego dnia pracowano. */
+  works: number;
+}
+
+export interface ShelfStat {
+  shelf: string;
+  kind: ShelfKind;
+  words: number;
+  works: number;
+}
+
+export interface WorkStat {
+  workId: string;
+  title: string;
+  shelf: string;
+  kind: ShelfKind;
+  words: number;
+  days: number;
+}
+
+export interface WritingStats {
+  /** Każdy dzień zakresu, także te bez pisania. */
+  days: DayStat[];
+  total: number;
+  activeDays: number;
+  best: DayStat | null;
+  byKind: Record<ShelfKind, number>;
+  bySource: Record<WordSource, number>;
+  shelves: ShelfStat[];
+  works: WorkStat[];
+  devices: { device: string; words: number }[];
+  /** Słowa pisane w edytorze i dyktowane, według godziny dnia (0–23). Import nie ma prawdziwej godziny. */
+  hours: number[];
+  /** Słowa według dnia tygodnia, od poniedziałku. */
+  weekdays: number[];
+  /** Nowe teksty założone w zakresie. */
+  created: number;
+}
+
+const pad = (value: number) => String(value).padStart(2, "0");
+
+export function dayKey(date: Date): string {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** Dzień przesunięty o podaną liczbę dni; liczy w południe, żeby zmiana czasu nie zgubiła doby. */
+export function shiftDay(day: string, delta: number): string {
+  const date = new Date(`${day}T12:00:00`);
+  date.setDate(date.getDate() + delta);
+  return dayKey(date);
+}
+
+export function daysBetween(from: string, to: string): string[] {
+  const days: string[] = [];
+  for (let day = from; day <= to && days.length < 4000; day = shiftDay(day, 1)) days.push(day);
+  return days;
+}
+
+/** Dzień tygodnia liczony od poniedziałku (0) do niedzieli (6). */
+export function weekdayOf(day: string): number {
+  return (new Date(`${day}T12:00:00`).getDay() + 6) % 7;
+}
+
+interface LocalEntry extends ActivityEntry {
+  day: string;
+  localHour: number;
+}
+
+const localCache = new WeakMap<object, LocalEntry[]>();
+
+/** Ślad pisania z dniem i godziną w czasie lokalnym. */
+function localEntries(lib: Library): LocalEntry[] {
+  const cached = localCache.get(lib.activity);
+  if (cached) return cached;
+  const list: LocalEntry[] = [];
+  for (const bucket of Object.values(lib.activity)) {
+    for (const entry of Object.values(bucket)) {
+      const date = new Date(`${entry.hour}:00:00.000Z`);
+      if (Number.isNaN(date.getTime())) continue;
+      list.push({ ...entry, day: dayKey(date), localHour: date.getHours() });
+    }
+  }
+  localCache.set(lib.activity, list);
+  return list;
+}
+
+const sourceOf = (entry: ActivityEntry): WordSource | null => (entry.origin === "restore" ? null : entry.origin);
+
+const zeroKinds = (): Record<ShelfKind, number> => ({ book: 0, journal: 0, collection: 0 });
+
+/** Rodzaj każdego zbioru, liczony tak samo jak w paskach i listach. */
+function kindsOf(lib: Library): (shelf: string) => ShelfKind {
+  const byShelf = new Map<string, Work[]>();
+  for (const work of Object.values(lib.works)) {
+    if (work.trashed) continue;
+    const list = byShelf.get(work.shelf);
+    if (list) list.push(work);
+    else byShelf.set(work.shelf, [work]);
+  }
+  const cache = new Map<string, ShelfKind>();
+  return (shelf) => {
+    let kind = cache.get(shelf);
+    if (!kind) {
+      kind = resolveKind(lib.shelves[shelf], byShelf.get(shelf) ?? []);
+      cache.set(shelf, kind);
+    }
+    return kind;
+  };
+}
+
+/**
+ * Przyrost netto na parę (dzień, tekst) i współczynnik, którym skaluje się
+ * pojedyncze wpisy, żeby podziały (urządzenie, źródło, godzina) sumowały się do całości.
+ */
+function netByDayAndWork(entries: LocalEntry[]): Map<string, { day: string; workId: string; written: number; factor: number }> {
+  const sums = new Map<string, { day: string; workId: string; added: number; removed: number }>();
+  for (const entry of entries) {
+    if (!sourceOf(entry)) continue;
+    const key = `${entry.day}|${entry.workId}`;
+    const sum = sums.get(key) ?? { day: entry.day, workId: entry.workId, added: 0, removed: 0 };
+    sum.added += entry.added;
+    sum.removed += entry.removed;
+    sums.set(key, sum);
+  }
+  const result = new Map<string, { day: string; workId: string; written: number; factor: number }>();
+  for (const [key, sum] of sums) {
+    const written = Math.max(0, sum.added - sum.removed);
+    result.set(key, { day: sum.day, workId: sum.workId, written, factor: sum.added > 0 ? written / sum.added : 0 });
+  }
+  return result;
+}
+
+export function writingStats(lib: Library, filter: StatsFilter): WritingStats {
+  const kindOf = kindsOf(lib);
+  const all = localEntries(lib).filter((entry) => {
+    if (filter.device && entry.device !== filter.device) return false;
+    if (filter.shelf && lib.works[entry.workId]?.shelf !== filter.shelf) return false;
+    return true;
+  });
+  const net = netByDayAndWork(all);
+
+  const dayMap = new Map<string, DayStat>();
+  for (const day of daysBetween(filter.from, filter.to)) dayMap.set(day, { day, words: 0, byKind: zeroKinds(), works: 0 });
+
+  const byKind = zeroKinds();
+  const bySource: Record<WordSource, number> = { editor: 0, capture: 0, import: 0, ai: 0 };
+  const shelves = new Map<string, ShelfStat & { ids: Set<string> }>();
+  const works = new Map<string, WorkStat>();
+  const devices = new Map<string, number>();
+  const hours = Array.from({ length: 24 }, () => 0);
+  const weekdays = Array.from({ length: 7 }, () => 0);
+  let total = 0;
+
+  for (const cell of net.values()) {
+    const day = dayMap.get(cell.day);
+    if (!day) continue;
+    const work = lib.works[cell.workId];
+    const shelf = work?.shelf ?? "";
+    const kind = kindOf(shelf);
+    day.works += 1;
+    if (cell.written === 0) continue;
+    day.words += cell.written;
+    day.byKind[kind] += cell.written;
+    byKind[kind] += cell.written;
+    total += cell.written;
+    weekdays[weekdayOf(cell.day)] = (weekdays[weekdayOf(cell.day)] ?? 0) + cell.written;
+    const shelfStat = shelves.get(shelf) ?? { shelf, kind, words: 0, works: 0, ids: new Set<string>() };
+    shelfStat.words += cell.written;
+    shelfStat.ids.add(cell.workId);
+    shelves.set(shelf, shelfStat);
+    const workStat = works.get(cell.workId) ?? { workId: cell.workId, title: work?.title ?? "", shelf, kind, words: 0, days: 0 };
+    workStat.words += cell.written;
+    workStat.days += 1;
+    works.set(cell.workId, workStat);
+  }
+
+  for (const entry of all) {
+    const source = sourceOf(entry);
+    const cell = net.get(`${entry.day}|${entry.workId}`);
+    if (!source || !cell || cell.factor === 0 || !dayMap.has(entry.day)) continue;
+    const share = entry.added * cell.factor;
+    bySource[source] += share;
+    devices.set(entry.device, (devices.get(entry.device) ?? 0) + share);
+    if (source !== "import") hours[entry.localHour] = (hours[entry.localHour] ?? 0) + share;
+  }
+
+  const round = (value: number) => Math.round(value);
+  const days = [...dayMap.values()];
+  const active = days.filter((day) => day.words > 0);
+  const created = Object.values(lib.works).filter((work) => {
+    if (filter.shelf && work.shelf !== filter.shelf) return false;
+    const day = dayKey(new Date(work.createdAt));
+    return day >= filter.from && day <= filter.to;
+  }).length;
+
+  return {
+    days,
+    total,
+    activeDays: active.length,
+    best: active.reduce<DayStat | null>((best, day) => (!best || day.words > best.words ? day : best), null),
+    byKind,
+    bySource: { editor: round(bySource.editor), capture: round(bySource.capture), import: round(bySource.import), ai: round(bySource.ai) },
+    shelves: [...shelves.values()].map(({ ids, ...stat }) => ({ ...stat, works: ids.size })).sort((a, b) => b.words - a.words),
+    works: [...works.values()].sort((a, b) => b.words - a.words),
+    devices: [...devices.entries()].map(([device, words]) => ({ device, words: round(words) })).sort((a, b) => b.words - a.words),
+    hours: hours.map(round),
+    weekdays,
+    created,
+  };
+}
+
+/** Słowa napisane każdego dnia w całej historii biblioteki. */
+export function dailyWords(lib: Library): Map<string, number> {
+  const days = new Map<string, number>();
+  for (const cell of netByDayAndWork(localEntries(lib)).values()) {
+    if (cell.written > 0) days.set(cell.day, (days.get(cell.day) ?? 0) + cell.written);
+  }
+  return days;
+}
+
+export interface Streaks {
+  /** Dni pisania z rzędu kończące się dziś albo wczoraj (dzisiejszy dzień jeszcze trwa). */
+  current: number;
+  longest: number;
+  /** Ostatni dzień najdłuższej serii. */
+  longestEnd: string | null;
+  today: number;
+  firstDay: string | null;
+}
+
+export function streaks(lib: Library, today: string): Streaks {
+  const days = dailyWords(lib);
+  const sorted = [...days.keys()].sort();
+  let longest = 0;
+  let longestEnd: string | null = null;
+  let run = 0;
+  let previous: string | null = null;
+  for (const day of sorted) {
+    run = previous && shiftDay(previous, 1) === day ? run + 1 : 1;
+    if (run > longest) {
+      longest = run;
+      longestEnd = day;
+    }
+    previous = day;
+  }
+  let current = 0;
+  for (let day = days.has(today) ? today : shiftDay(today, -1); days.has(day); day = shiftDay(day, -1)) current += 1;
+  return { current, longest, longestEnd, today: days.get(today) ?? 0, firstDay: sorted[0] ?? null };
+}
+
+/** Urządzenia, z których pochodzi jakikolwiek ślad pisania (bez importu). */
+export function writingDevices(lib: Library): string[] {
+  const names = new Set<string>();
+  for (const entry of localEntries(lib)) if (entry.origin !== "import") names.add(entry.device);
+  return [...names].sort((a, b) => a.localeCompare(b, "pl"));
+}
+
+export interface AiDay {
+  day: string;
+  costUsd: number;
+  calls: number;
+}
+
+export interface AiGroup {
+  name: string;
+  calls: number;
+  costUsd: number;
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface AiStats {
+  days: AiDay[];
+  costUsd: number;
+  calls: number;
+  inputTokens: number;
+  outputTokens: number;
+  kinds: AiGroup[];
+  models: AiGroup[];
+}
+
+export function aiStats(lib: Library, from: string, to: string): AiStats {
+  const dayMap = new Map<string, AiDay>();
+  for (const day of daysBetween(from, to)) dayMap.set(day, { day, costUsd: 0, calls: 0 });
+  const kinds = new Map<string, AiGroup>();
+  const models = new Map<string, AiGroup>();
+  const totals = { costUsd: 0, calls: 0, inputTokens: 0, outputTokens: 0 };
+  const add = (map: Map<string, AiGroup>, name: string, entry: AiEntry) => {
+    const group = map.get(name) ?? { name, calls: 0, costUsd: 0, inputTokens: 0, outputTokens: 0 };
+    group.calls += entry.calls;
+    group.costUsd += entry.costUsd;
+    group.inputTokens += entry.inputTokens;
+    group.outputTokens += entry.outputTokens;
+    map.set(name, group);
+  };
+  for (const bucket of Object.values(lib.aiLog)) {
+    for (const entry of Object.values(bucket)) {
+      const date = new Date(`${entry.hour}:00:00.000Z`);
+      const day = dayMap.get(dayKey(date));
+      if (!day) continue;
+      day.costUsd += entry.costUsd;
+      day.calls += entry.calls;
+      totals.costUsd += entry.costUsd;
+      totals.calls += entry.calls;
+      totals.inputTokens += entry.inputTokens;
+      totals.outputTokens += entry.outputTokens;
+      add(kinds, entry.kind, entry);
+      add(models, entry.model, entry);
+    }
+  }
+  const byCost = (a: AiGroup, b: AiGroup) => b.costUsd - a.costUsd || b.calls - a.calls;
+  return { days: [...dayMap.values()], ...totals, kinds: [...kinds.values()].sort(byCost), models: [...models.values()].sort(byCost) };
+}

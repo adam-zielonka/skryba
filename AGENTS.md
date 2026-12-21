@@ -12,7 +12,8 @@ Interfejs i komunikaty są po polsku.
 - `apps/web` — React + CodeMirror. Zmiany idą do lokalnej kolejki (IndexedDB)
   i dopiero potem na serwer, więc pisanie działa bez sieci.
   - `src/shell` — pasek boczny, dolne zakładki telefonu, wyszukiwarka (Ctrl/⌘K).
-  - `src/views` — Dziś, Pisanie, książka, dziennik, teczka; `src/components` — edytor
+  - `src/views` — Dziś, Pisanie, książka, dziennik, teczka, ustawienia i statystyki
+    (dwa ostatnie jako okno nad bieżącym widokiem, `components/Overlay.tsx`); `src/components` — edytor
     z narzędziami, Zebrane, ustawienia i części wspólne (`shelf.tsx`, `bits.tsx`).
   - `src/components/ui` — komponenty shadcn/ui (styl radix-nova) z kolorami
     z `src/styles.css`. Nowe elementy interfejsu buduj z nich, nie od zera.
@@ -26,6 +27,15 @@ Interfejs i komunikaty są po polsku.
   `packages/core/src/manuscript.ts` — bez zależności, więc działa też w przeglądarce.
 - Dziennik: wpisy mają datę (`date`); widoki liczą się z niej, nie z daty utworzenia.
 - Zapisek (`Capture`) czeka w „Zebranych”, aż stanie się tekstem albo dopiskiem.
+- Statystyki powstają ze śladu pisania (`Library.activity`): `apply` dopisuje do niego
+  zmianę liczby słów przy każdym zapisie, w podziale na godzinę (czas uniwersalny), tekst,
+  urządzenie i źródło. Liczy je `packages/core/src/stats.ts`; dni i godziny przelicza na
+  czas lokalny dopiero tam. Nowe pole wyliczane z historii wymaga świeżej migawki
+  u klientów ze starszą kopią — patrz `stale` w `apps/web/src/sync.ts`.
+- Ustawienia są dwojakie: wspólne dla urządzeń (zdarzenie `prefs.set`, np. dzienny cel)
+  i lokalne dla urządzenia (`apps/web/src/lib/prefs.ts`: paleta, skład tekstu w edytorze).
+- Kolory serii na wykresach (`--chart-*`, `--heat-*` w `styles.css`) są sprawdzone pod
+  kątem rozróżnialności przy daltonizmie w obu motywach; zmieniając je, sprawdź ponownie.
 
 ## Zasady
 

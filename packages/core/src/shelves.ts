@@ -1,6 +1,6 @@
 import type { OutlineItem, ShelfGoal, ShelfKind, WorkStatus } from "./events.ts";
 import type { Library, Shelf, Work } from "./state.ts";
-import { countWords } from "./text.ts";
+import { wordsOf } from "./text.ts";
 
 /**
  * Zbiory, czyli sposób porządkowania biblioteki:
@@ -10,18 +10,6 @@ import { countWords } from "./text.ts";
  */
 
 export const STATUSES: readonly WorkStatus[] = ["idea", "draft", "revision", "done"];
-
-const words = new WeakMap<Work, number>();
-
-/** Liczba słów utworu, liczona raz dla danej wersji tekstu. */
-export function wordsOf(work: Work): number {
-  let count = words.get(work);
-  if (count === undefined) {
-    count = countWords(work.text);
-    words.set(work, count);
-  }
-  return count;
-}
 
 export interface ShelfView {
   name: string;

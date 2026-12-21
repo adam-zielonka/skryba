@@ -1,0 +1,628 @@
+import {
+  ArrowLeft,
+  Bug,
+  ChartColumn,
+  Check,
+  ChevronRight,
+  Code,
+  Info,
+  LibraryBig,
+  MonitorPlay,
+  MonitorSmartphone,
+  Moon,
+  Palette as PaletteIcon,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Sun,
+  Trash,
+  Type,
+  Undo2,
+} from "lucide-react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type Library, type ShelfView, fold, wordsOf } from "@skryba/core";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Kbd } from "@/components/ui/kbd";
+import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { cn } from "@/lib/utils";
+import { Crumb, Overlay, OverlayHeader } from "../components/Overlay.tsx";
+import { formatCount } from "../components/charts.tsx";
+import { KIND_ICON, ShelfMenuButton } from "../components/shelf.tsx";
+import { deviceName, setDeviceName } from "../device.ts";
+import { act } from "../lib/actions.ts";
+import { formatRelative, plural } from "../lib/history.ts";
+import { KIND_META } from "../lib/meta.ts";
+import { DEFAULT_PREFS, FONTS, LIMITS, PALETTES, type Palette, resetTypography, setPrefs, usePrefs } from "../lib/prefs.ts";
+import { type SettingsSection, go, href } from "../lib/router.ts";
+import { type Theme, getTheme, setTheme } from "../lib/theme.ts";
+import { sync, useSync } from "../sync.ts";
+
+interface SectionMeta {
+  id: SettingsSection;
+  label: string;
+  icon: typeof Sun;
+  group: string;
+  /** Słowa, po których sekcję znajduje wyszukiwarka ustawień. */
+  keywords: string;
+}
+
+const SECTIONS: SectionMeta[] = [
+  { id: "wyglad", label: "Wygląd", icon: PaletteIcon, group: "Aplikacja", keywords: "motyw jasny ciemny papier przy świecy paleta kolor akcent" },
+  { id: "pisanie", label: "Pisanie", icon: Type, group: "Aplikacja", keywords: "krój pisma czcionka font rozmiar tekstu szerokość kolumny interlinia pisownia dzienny cel słów" },
+  { id: "urzadzenie", label: "To urządzenie", icon: MonitorSmartphone, group: "Aplikacja", keywords: "nazwa urządzenia synchronizacja połączenie niewysłane zmiany offline" },
+  { id: "biblioteka", label: "Biblioteka", icon: LibraryBig, group: "Warsztat", keywords: "zbiory książki dzienniki teczki liczba tekstów słów rodzaj zbioru" },
+  { id: "claude", label: "Claude i dyktowanie", icon: Sparkles, group: "Warsztat", keywords: "claude api klucz model korekta słownik przepisywanie nagrań whisper zużycie koszt logowanie konto" },
+  { id: "kosz", label: "Kosz", icon: Trash, group: "Warsztat", keywords: "usunięte teksty przywróć" },
+  { id: "o-projekcie", label: "O projekcie", icon: Info, group: "Skryba", keywords: "wersja licencja kod źródłowy github błąd pomysł wersja pokazowa" },
+];
+
+const THEMES: { value: Theme; label: string; hint: string }[] = [
+  { value: "auto", label: "Jak w systemie", hint: "Za dnia papier, wieczorem świeca" },
+  { value: "light", label: "Papier", hint: "Jasny" },
+  { value: "dark", label: "Przy świecy", hint: "Ciemny" },
+];
+
+const usd = new Intl.NumberFormat("pl-PL", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+export function SettingsView({ section, library, shelves, onClose }: { section: SettingsSection | null; library: Library; shelves: ShelfView[]; onClose(): void }) {
+  const mobile = useIsMobile();
+  const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement>(null);
+  // Na telefonie najpierw lista sekcji; na komputerze od razu pierwsza z nich.
+  const current = section ?? (mobile ? null : "wyglad");
+  const meta = SECTIONS.find((s) => s.id === current);
+
+  const q = fold(query.trim());
+  const visible = q ? SECTIONS.filter((s) => fold(`${s.label} ${s.keywords}`).includes(q)) : SECTIONS;
+
+  // „/” przenosi do wyszukiwarki, tak jak w wielu programach.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || target?.closest("input, textarea, [contenteditable=true]")) return;
+      event.preventDefault();
+      search.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const nav = (
+    <nav aria-label="Sekcje ustawień" className="flex flex-col gap-4">
+      <div className="relative">
+        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+        <Input
+          ref={search}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && visible[0]) {
+              go({ name: "settings", section: visible[0].id });
+              setQuery("");
+            }
+          }}
+          placeholder="Szukaj w ustawieniach"
+          aria-label="Szukaj w ustawieniach"
+          className="bg-background pr-8 pl-8"
+        />
+        <Kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 max-md:hidden">/</Kbd>
+      </div>
+      {visible.length === 0 && <p className="px-2 text-sm text-muted-foreground">Nic nie pasuje do „{query}”.</p>}
+      {[...new Set(visible.map((s) => s.group))].map((group) => (
+        <div key={group} className="flex flex-col gap-0.5">
+          <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">{group}</p>
+          {visible
+            .filter((s) => s.group === group)
+            .map((s) => (
+              <a
+                key={s.id}
+                href={href({ name: "settings", section: s.id })}
+                aria-current={current === s.id ? "page" : undefined}
+                className={cn(
+                  "flex h-9 items-center gap-2.5 rounded-lg px-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground max-md:h-12 max-md:text-[0.9375rem] max-md:text-foreground",
+                  current === s.id && "bg-accent text-foreground",
+                )}
+              >
+                <s.icon className="size-4 shrink-0" aria-hidden />
+                <span className="flex-1">{s.label}</span>
+                <ChevronRight className="size-4 text-muted-foreground md:hidden" aria-hidden />
+              </a>
+            ))}
+        </div>
+      ))}
+    </nav>
+  );
+
+  return (
+    <Overlay title="Ustawienia" onClose={onClose}>
+      <div className="flex min-h-0 flex-1">
+        <aside className="w-64 shrink-0 overflow-y-auto border-r bg-sidebar p-3 max-md:hidden">{nav}</aside>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <OverlayHeader>
+            {mobile && meta ? (
+              <Button asChild variant="ghost" size="sm" className="-ml-1.5">
+                <a href={href({ name: "settings" })}>
+                  <ArrowLeft /> Ustawienia
+                </a>
+              </Button>
+            ) : (
+              <>
+                <span className={cn(meta ? "text-muted-foreground" : "font-semibold")}>Ustawienia</span>
+                {meta && (
+                  <>
+                    <Crumb />
+                    <span className="font-semibold">{meta.label}</span>
+                  </>
+                )}
+              </>
+            )}
+          </OverlayHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {current === null ? (
+              <div className="p-4 md:hidden">{nav}</div>
+            ) : (
+              <div className="mx-auto flex w-full max-w-3xl flex-col gap-8 px-4 py-6 md:px-8 md:py-8">
+                {mobile && meta && <h2 className="font-serif text-2xl font-semibold">{meta.label}</h2>}
+                {current === "wyglad" && <Appearance />}
+                {current === "pisanie" && <Writing library={library} />}
+                {current === "urzadzenie" && <Device />}
+                {current === "biblioteka" && <LibrarySection library={library} shelves={shelves} />}
+                {current === "claude" && <Claude library={library} />}
+                {current === "kosz" && <TrashSection library={library} />}
+                {current === "o-projekcie" && <About />}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </Overlay>
+  );
+}
+
+/** Grupa ustawień: nagłówek i karta z wierszami. */
+function Group({ title, action, children, plain }: { title: string; action?: ReactNode; children: ReactNode; plain?: boolean }) {
+  return (
+    <section className="flex flex-col gap-3">
+      <header className="flex items-center justify-between gap-3">
+        <h3 className="text-base font-semibold">{title}</h3>
+        {action}
+      </header>
+      {plain ? children : <div className="divide-y rounded-xl border bg-card">{children}</div>}
+    </section>
+  );
+}
+
+/** Wiersz ustawienia: nazwa i wyjaśnienie po lewej, kontrolka po prawej. */
+function Row({ title, hint, children, stack }: { title: string; hint?: ReactNode; children?: ReactNode; stack?: boolean }) {
+  return (
+    <div className={cn("flex gap-x-6 gap-y-2.5 px-4 py-3.5", stack ? "flex-col" : "flex-wrap items-center justify-between")}>
+      <div className="min-w-0 flex-1 basis-56">
+        <p className="text-sm font-medium">{title}</p>
+        {hint && <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-muted-foreground">{hint}</p>}
+      </div>
+      {children && <div className={cn("flex shrink-0 items-center gap-3", stack && "w-full")}>{children}</div>}
+    </div>
+  );
+}
+
+function ThemePreview({ mode }: { mode: Theme }) {
+  const pane = (dark: boolean, className?: string) => (
+    <div className={cn("flex h-full", className)} style={{ background: dark ? "#1b1815" : "#f8f4ec" }}>
+      <div className="flex w-[30%] flex-col gap-1.5 p-2" style={{ background: dark ? "#171512" : "#f1ebdf" }}>
+        <span className="h-2 rounded-full" style={{ background: "var(--primary)" }} />
+        <span className="h-1.5 w-4/5 rounded-full" style={{ background: dark ? "#3a342b" : "#dfd6c5" }} />
+        <span className="h-1.5 w-3/5 rounded-full" style={{ background: dark ? "#3a342b" : "#dfd6c5" }} />
+      </div>
+      <div className="flex flex-1 flex-col gap-1.5 p-2.5">
+        <span className="h-2 w-2/5 rounded-full" style={{ background: dark ? "#ebe3d5" : "#2a2520" }} />
+        <span className="h-1.5 w-full rounded-full" style={{ background: dark ? "#4a4337" : "#cfc5b1" }} />
+        <span className="h-1.5 w-11/12 rounded-full" style={{ background: dark ? "#4a4337" : "#cfc5b1" }} />
+        <span className="h-1.5 w-3/5 rounded-full" style={{ background: dark ? "#4a4337" : "#cfc5b1" }} />
+      </div>
+    </div>
+  );
+  return (
+    <div className="relative h-24 overflow-hidden rounded-lg border" aria-hidden>
+      {mode === "auto" ? (
+        <>
+          {pane(false)}
+          <div className="absolute inset-y-0 right-0 w-1/2 overflow-hidden">{pane(true, "absolute inset-y-0 right-0 w-[200%]")}</div>
+        </>
+      ) : (
+        pane(mode === "dark")
+      )}
+    </div>
+  );
+}
+
+const orb = (color: string) => `radial-gradient(circle at 32% 28%, color-mix(in oklab, ${color} 35%, white), ${color} 62%, color-mix(in oklab, ${color} 75%, black))`;
+
+function Appearance() {
+  const prefs = usePrefs();
+  const [theme, setThemeState] = useState(getTheme);
+  return (
+    <>
+      <Group title="Motyw" plain>
+        <div className="grid grid-cols-3 gap-3" role="radiogroup" aria-label="Motyw">
+          {THEMES.map((option) => (
+            // biome-ignore lint/a11y/useSemanticElements: karta z podglądem zamiast gołego pola wyboru
+            <button
+              key={option.value}
+              type="button"
+              role="radio"
+              aria-checked={theme === option.value}
+              onClick={() => {
+                setTheme(option.value);
+                setThemeState(option.value);
+              }}
+              className={cn(
+                "flex flex-col gap-2 rounded-xl border bg-card p-2 text-left transition-colors hover:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
+                theme === option.value && "border-primary ring-1 ring-primary",
+              )}
+            >
+              <ThemePreview mode={option.value} />
+              <span className="px-1 pb-1">
+                <span className="block text-sm font-medium">{option.label}</span>
+                <span className="block text-xs text-muted-foreground max-sm:hidden">{option.hint}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </Group>
+
+      <Group title="Paleta" plain>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Paleta">
+          {PALETTES.map((palette) => {
+            const active = prefs.palette === palette.id;
+            return (
+              // biome-ignore lint/a11y/useSemanticElements: karta z próbką kolorów zamiast gołego pola wyboru
+              <button
+                key={palette.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => setPrefs({ palette: palette.id as Palette })}
+                className={cn(
+                  "flex flex-col gap-3 rounded-xl border bg-card p-4 text-left transition-colors hover:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
+                  active && "border-primary ring-1 ring-primary",
+                )}
+              >
+                <span className="flex justify-center gap-4" aria-hidden>
+                  <span className="grid size-12 place-items-center rounded-full ring-4 ring-[#f8f4ec]" style={{ background: orb(palette.light) }}>
+                    <Sun className="size-4 text-white/90" />
+                  </span>
+                  <span className="grid size-12 place-items-center rounded-full ring-4 ring-[#1b1815]" style={{ background: orb(palette.dark) }}>
+                    <Moon className="size-4 text-black/70" />
+                  </span>
+                </span>
+                <span className="flex items-center justify-between text-sm font-medium">
+                  {palette.label}
+                  {active && <Check className="size-4 text-primary" aria-hidden />}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">
+          Paleta zmienia kolor przewodni przycisków, zaznaczeń i kursora. Papier i atrament zostają takie same. Wybór dotyczy tylko tego urządzenia.
+        </p>
+      </Group>
+    </>
+  );
+}
+
+function SliderRow({
+  title,
+  hint,
+  value,
+  limits,
+  step,
+  format,
+  onChange,
+}: {
+  title: string;
+  hint?: string;
+  value: number;
+  limits: readonly [number, number];
+  step: number;
+  format(value: number): string;
+  onChange(value: number): void;
+}) {
+  return (
+    <Row title={title} hint={hint}>
+      <span className="w-16 rounded-md bg-muted px-2 py-1 text-center text-xs font-medium tabular-nums">{format(value)}</span>
+      <Slider className="w-40 sm:w-48" min={limits[0]} max={limits[1]} step={step} value={[value]} onValueChange={([next]) => next !== undefined && onChange(next)} aria-label={title} />
+    </Row>
+  );
+}
+
+function Writing({ library }: { library: Library }) {
+  const prefs = usePrefs();
+  const [goal, setGoal] = useState(library.prefs.dailyGoal ? String(library.prefs.dailyGoal) : "");
+  const saved = library.prefs.dailyGoal ?? null;
+  const saveGoal = () => {
+    const parsed = goal.trim() === "" ? null : Math.round(Number(goal));
+    if (parsed !== null && (!Number.isFinite(parsed) || parsed < 1)) {
+      setGoal(saved ? String(saved) : "");
+      return;
+    }
+    if (parsed !== saved) act("prefs.set", { dailyGoal: parsed });
+  };
+  const changed = (["font", "size", "width", "leading", "spellcheck"] as const).some((key) => prefs[key] !== DEFAULT_PREFS[key]);
+  const chars = Math.round((prefs.width * 16) / (prefs.size * (prefs.font === "mono" ? 0.6 : 0.47)));
+
+  return (
+    <>
+      <Group
+        title="Skład tekstu"
+        action={
+          changed ? (
+            <Button variant="ghost" size="sm" onClick={resetTypography}>
+              <RotateCcw /> Przywróć domyślne
+            </Button>
+          ) : undefined
+        }
+      >
+        <div className="px-4 py-5" aria-hidden>
+          <p
+            className="mx-auto text-foreground"
+            style={{ fontFamily: "var(--editor-font)", fontSize: "var(--editor-size)", lineHeight: "var(--editor-leading)", maxWidth: "var(--editor-width)" }}
+          >
+            Latarnik zapalał lampę, zanim ktokolwiek zdążył zauważyć zmierzch. Mówił, że światło trzeba mieć gotowe wcześniej niż ciemność.
+          </p>
+        </div>
+        <Row title="Krój pisma" hint="Dotyczy edytora; tytuły i interfejs zostają bez zmian.">
+          <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={prefs.font} onValueChange={(value) => value && setPrefs({ font: value as typeof prefs.font })} aria-label="Krój pisma">
+            {FONTS.map((font) => (
+              <ToggleGroupItem key={font.id} value={font.id} className="px-2.5" style={{ fontFamily: font.stack }}>
+                {font.label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        </Row>
+        <SliderRow title="Rozmiar tekstu" hint="Na telefonie tekst jest o punkt mniejszy." value={prefs.size} limits={LIMITS.size} step={1} format={(v) => `${v} px`} onChange={(size) => setPrefs({ size })} />
+        <SliderRow
+          title="Szerokość kolumny"
+          hint={`Około ${chars} znaków w wierszu. Najwygodniej czyta się przy 60–80.`}
+          value={prefs.width}
+          limits={LIMITS.width}
+          step={1}
+          format={(v) => `${v} rem`}
+          onChange={(width) => setPrefs({ width })}
+        />
+        <SliderRow title="Interlinia" value={prefs.leading} limits={LIMITS.leading} step={0.05} format={(v) => v.toFixed(2).replace(".", ",")} onChange={(leading) => setPrefs({ leading: Math.round(leading * 100) / 100 })} />
+        <Row title="Podkreślanie błędów przez przeglądarkę" hint="Słownik przeglądarki albo telefonu. Korekta Claude działa niezależnie od tego.">
+          <Switch checked={prefs.spellcheck} onCheckedChange={(spellcheck) => setPrefs({ spellcheck })} aria-label="Podkreślanie błędów przez przeglądarkę" />
+        </Row>
+      </Group>
+
+      <Group title="Cel">
+        <Row title="Dzienny cel słów" hint="Wspólny dla wszystkich urządzeń. Widać go na stronie Dziś i jako linię na wykresie statystyk. Puste pole wyłącza cel.">
+          <Input
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={100000}
+            step={50}
+            value={goal}
+            onChange={(event) => setGoal(event.target.value)}
+            onBlur={saveGoal}
+            onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()}
+            placeholder="np. 500"
+            aria-label="Dzienny cel słów"
+            className="w-28 bg-background text-right tabular-nums"
+          />
+        </Row>
+        <Row title="Cel książki" hint="Liczbę słów i termin każdej książki ustawiasz w jej „Ustawieniach zbioru”." />
+      </Group>
+    </>
+  );
+}
+
+function Device() {
+  const { link, pendingCount } = useSync();
+  const [device, setDevice] = useState(deviceName);
+  const connection = link === "online" ? "Połączono z serwerem" : link === "auth" ? "Logowanie wygasło" : "Brak połączenia z serwerem";
+  return (
+    <Group title="To urządzenie">
+      <Row title="Nazwa urządzenia" hint="Widać ją w historii zmian przy każdej wersji i w statystykach.">
+        <Input
+          value={device}
+          onChange={(event) => setDevice(event.target.value)}
+          onBlur={() => {
+            setDeviceName(device);
+            setDevice(deviceName());
+          }}
+          maxLength={40}
+          aria-label="Nazwa urządzenia"
+          className="w-48 bg-background"
+        />
+      </Row>
+      <Row title="Połączenie" hint="Pisać można także bez sieci: zmiany czekają na urządzeniu i dosyłają się same.">
+        <span className="flex items-center gap-2 text-sm">
+          <span className={cn("size-2 rounded-full", link === "online" ? "bg-add" : "bg-warn")} aria-hidden />
+          {connection}
+        </span>
+        {link === "auth" && (
+          <Button asChild size="sm">
+            <a href="/api/login">Zaloguj się ponownie</a>
+          </Button>
+        )}
+      </Row>
+      <Row title="Niewysłane zmiany" hint={pendingCount > 0 ? "Nie czyść danych przeglądarki, dopóki się nie wyślą." : "Wszystkie zmiany są na serwerze."}>
+        <span className="text-sm font-medium tabular-nums">{pendingCount}</span>
+      </Row>
+    </Group>
+  );
+}
+
+function LibrarySection({ library, shelves }: { library: Library; shelves: ShelfView[] }) {
+  const live = useMemo(() => Object.values(library.works).filter((w) => !w.trashed), [library.works]);
+  const words = useMemo(() => live.reduce((sum, w) => sum + wordsOf(w), 0), [live]);
+  return (
+    <>
+      <Group title="W liczbach">
+        <Row title={`${plural(live.length, "tekst", "teksty", "tekstów")} · ${formatCount(words)} słów`} hint={`${plural(shelves.length, "zbiór", "zbiory", "zbiorów")}. Ile i kiedy piszesz, pokazują statystyki.`}>
+          <Button asChild variant="outline" size="sm">
+            <a href={href({ name: "stats" })}>
+              <ChartColumn /> Statystyki
+            </a>
+          </Button>
+        </Row>
+      </Group>
+      <Group title="Zbiory">
+        {shelves.length === 0 && <Row title="Nie ma jeszcze żadnego zbioru" hint="Książkę, dziennik albo teczkę założysz z paska bocznego." />}
+        {shelves.map((shelf) => {
+          const Icon = KIND_ICON[shelf.kind];
+          return (
+            <div key={shelf.name} className="flex items-center gap-3 px-4 py-2.5">
+              <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              <a href={href({ name: "shelf", shelf: shelf.name })} className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-medium underline-offset-2 hover:underline">{shelf.name}</span>
+                <span className="text-xs text-muted-foreground">
+                  {KIND_META[shelf.kind].label} · {plural(shelf.works.length, "tekst", "teksty", "tekstów")} · {formatCount(shelf.words)} słów
+                </span>
+              </a>
+              <ShelfMenuButton shelf={shelf} />
+            </div>
+          );
+        })}
+      </Group>
+    </>
+  );
+}
+
+function Claude({ library }: { library: Library }) {
+  const { info } = useSync();
+  const usage = library.usage[new Date().toISOString().slice(0, 7)];
+  if (!info) {
+    return (
+      <Group title="Claude i dyktowanie">
+        <Row title="Brak połączenia" hint="Informacje o serwerze pojawią się po połączeniu." />
+      </Group>
+    );
+  }
+  return (
+    <>
+      <Group title="Pomoc w pisaniu">
+        <Row title="Korekta, słownik, spójność, zdjęcia rękopisów" hint={info.ai.available ? `Model ${info.ai.model}.` : "Wyłączone: na serwerze nie ma klucza API Anthropic."}>
+          <Status on={info.ai.available} />
+        </Row>
+        <Row title="Przepisywanie nagrań" hint={info.transcription.available ? `Silnik: ${info.transcription.engine}.` : "Nie skonfigurowano programu do przepisywania."}>
+          <Status on={info.transcription.available} />
+        </Row>
+      </Group>
+      <Group title="Zużycie">
+        <Row
+          title="Ten miesiąc"
+          hint="Szacunek z liczby tokenów według cennika; dokładny rachunek pokazuje konsola Anthropic."
+        >
+          <span className="text-sm font-medium tabular-nums">{usage ? `${usd.format(usage.costUsd)} · ${plural(usage.calls, "zapytanie", "zapytania", "zapytań")}` : "jeszcze nic"}</span>
+          <Button asChild variant="outline" size="sm">
+            <a href={href({ name: "stats" })}>
+              <ChartColumn /> Szczegóły
+            </a>
+          </Button>
+        </Row>
+      </Group>
+      <Group title="Konto">
+        <Row title="Zalogowano jako" hint="Logowaniem zarządza serwer, na którym działa Skryba.">
+          <span className="max-w-64 truncate text-sm">{info.user}</span>
+        </Row>
+      </Group>
+    </>
+  );
+}
+
+function Status({ on }: { on: boolean }) {
+  return (
+    <span className="flex items-center gap-2 text-sm">
+      <span className={cn("size-2 rounded-full", on ? "bg-add" : "bg-ink-3")} aria-hidden />
+      {on ? "Włączone" : "Wyłączone"}
+    </span>
+  );
+}
+
+function TrashSection({ library }: { library: Library }) {
+  const trashed = Object.values(library.works)
+    .filter((w) => w.trashed)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return (
+    <Group title="Kosz">
+      {trashed.length === 0 && <Row title="Kosz jest pusty" hint="Teksty w koszu zachowują całą historię. Nic nie jest usuwane na stałe." />}
+      {trashed.map((work) => (
+        <Row key={work.id} title={work.title || "Bez tytułu"} hint={`${work.shelf} · zmieniono ${formatRelative(work.updatedAt)}`}>
+          <Button variant="outline" size="sm" onClick={() => sync().dispatch("work.untrashed", { workId: work.id })}>
+            <Undo2 /> Przywróć
+          </Button>
+        </Row>
+      ))}
+      {trashed.length > 0 && <Row title="Nic nie znika na stałe" hint="Teksty w koszu zachowują całą historię wersji." />}
+    </Group>
+  );
+}
+
+/** Czym jest Skryba, która wersja działa i gdzie szukać kodu. */
+function About() {
+  const { version, commit, license, repository, demo } = __PROJECT__;
+  return (
+    <section className="flex flex-col gap-3" aria-labelledby="about-heading">
+      <h3 id="about-heading" className="text-base font-semibold">
+        O projekcie
+      </h3>
+      <div className="flex flex-col gap-4 rounded-xl border bg-card p-4 md:p-5">
+        <div className="flex flex-col gap-1.5">
+          <p className="font-serif text-xl">Skryba</p>
+          <p className="text-[0.9375rem] leading-relaxed">
+            Warsztat pisarski na komputer i telefon. Książki z konspektem, dzienniki i luźne teksty trzyma w jednym miejscu, pamięta każdą
+            wersję i przyjmuje zapiski pisane, dyktowane albo sfotografowane z kartki.
+          </p>
+        </div>
+        <p className="text-sm leading-relaxed text-muted-foreground">
+          Skryba jest wolnym oprogramowaniem: każdy może uruchomić ją na własnym serwerze i zmieniać według potrzeb. Teksty zostają w bazie
+          tego serwera. Do Claude trafia tylko to, co wyślesz narzędziem — korektą, słownikiem, pytaniem o spójność albo zdjęciem do
+          przepisania.
+        </p>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+          <dt className="text-muted-foreground">Wersja</dt>
+          <dd className="tabular-nums">
+            {version || "nieznana"}
+            {commit && <span className="text-ink-3"> · {commit}</span>}
+            {__DEMO__ && <span className="text-ink-3"> · pokazowa</span>}
+          </dd>
+          {license && (
+            <>
+              <dt className="text-muted-foreground">Licencja</dt>
+              <dd>{license}</dd>
+            </>
+          )}
+        </dl>
+        {repository && (
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline" size="sm">
+              <a href={repository} target="_blank" rel="noreferrer">
+                <Code aria-hidden /> Kod źródłowy i instrukcja
+              </a>
+            </Button>
+            {demo && !__DEMO__ && (
+              <Button asChild variant="outline" size="sm">
+                <a href={demo} target="_blank" rel="noreferrer">
+                  <MonitorPlay aria-hidden /> Wersja pokazowa
+                </a>
+              </Button>
+            )}
+            <Button asChild variant="outline" size="sm">
+              <a href={`${repository}/issues`} target="_blank" rel="noreferrer">
+                <Bug aria-hidden /> Zgłoś błąd lub pomysł
+              </a>
+            </Button>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

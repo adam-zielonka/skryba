@@ -8,6 +8,8 @@ papierze, głosem i na klawiaturze, w jedno miejsce — i pamięta każdą wersj
   notatki obok rękopisu, cel słów z terminem i składanie do EPUB, DOCX, PDF
   lub Markdown. Dziennik porządkuje wpisy w czasie — oś miesięcy, kalendarz,
   „tego dnia” — i można prowadzić ich kilka. Teczka zbiera luźne teksty.
+- **Statystyki.** Ile słów powstaje dzień po dniu, w których zbiorach, o jakiej
+  porze i na czym; kalendarz pisania, serie dni, dzienny cel i zużycie Claude.
 - **Komputer i telefon.** Aplikacja WWW, którą można zainstalować na ekranie
   głównym. Pisanie działa bez sieci; zmiany dosyłają się, gdy sieć wróci.
 - **Historia zmian.** Każdy zapis to wersja. Można je porównać, nazwać

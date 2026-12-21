@@ -80,10 +80,15 @@ export function formatRelative(iso: string, now = Date.now()): string {
   return formatShortDate(iso);
 }
 
-export function plural(n: number, one: string, few: string, many: string): string {
-  if (n === 1) return `${n} ${one}`;
+/** Sama forma rzeczownika pasująca do liczby: 1 słowo, 2 słowa, 5 słów. */
+export function pluralForm(n: number, one: string, few: string, many: string): string {
+  if (n === 1) return one;
   const lastTwo = n % 100;
   const last = n % 10;
-  if (last >= 2 && last <= 4 && !(lastTwo >= 12 && lastTwo <= 14)) return `${n} ${few}`;
-  return `${n} ${many}`;
+  if (last >= 2 && last <= 4 && !(lastTwo >= 12 && lastTwo <= 14)) return few;
+  return many;
+}
+
+export function plural(n: number, one: string, few: string, many: string): string {
+  return `${n} ${pluralForm(n, one, few, many)}`;
 }

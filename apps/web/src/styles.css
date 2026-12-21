@@ -55,6 +55,20 @@
   --tint-blue: #3b6ea5;
   --tint-plum: #7d4a86;
   --tint-slate: #5f6772;
+  /* wykresy: trzy rodzaje zbiorów i czwarta seria; zestaw sprawdzony pod kątem daltonizmu */
+  --chart-book: #b8502e;
+  --chart-journal: #2a78b8;
+  --chart-collection: #b07c10;
+  --chart-extra: #7b52ab;
+  --heat-1: #dfa58f;
+  --heat-2: #cc7a59;
+  --heat-3: #b8502e;
+  --heat-4: #7f3219;
+  /* skład tekstu w edytorze; nadpisują je ustawienia urządzenia */
+  --editor-font: var(--font-serif);
+  --editor-size: 18px;
+  --editor-width: 44rem;
+  --editor-leading: 1.75;
   color-scheme: light;
 }
 
@@ -100,7 +114,33 @@
   --tint-blue: #84b1e0;
   --tint-plum: #c391cb;
   --tint-slate: #a3abb6;
+  --chart-book: #d9734f;
+  --chart-journal: #4a94d4;
+  --chart-collection: #bd8c28;
+  --chart-extra: #a383d6;
+  --heat-1: #8a4631;
+  --heat-2: #ad583c;
+  --heat-3: #d9734f;
+  --heat-4: #f4b29a;
   color-scheme: dark;
+}
+
+/* Palety akcentu. Papier i atrament zostają, zmienia się kolor przewodni. */
+:root[data-palette="atrament"] { --primary: #2f4f7f; }
+:root[data-palette="mech"] { --primary: #3f6b3a; }
+:root[data-palette="wrzos"] { --primary: #6f4a86; }
+:root[data-palette="morze"] { --primary: #1f6f6a; }
+:root[data-palette="grafit"] { --primary: #45403a; }
+.dark[data-palette="atrament"] { --primary: #8fb4e6; }
+.dark[data-palette="mech"] { --primary: #a3c48a; }
+.dark[data-palette="wrzos"] { --primary: #c7a0d6; }
+.dark[data-palette="morze"] { --primary: #6fc7bd; }
+.dark[data-palette="grafit"] { --primary: #d9d2c5; }
+:root[data-palette] {
+  --primary-soft: color-mix(in oklab, var(--primary) 20%, var(--background));
+  --ring: color-mix(in oklab, var(--primary) 60%, var(--background));
+  --sidebar-primary: var(--primary);
+  --sidebar-ring: var(--ring);
 }
 
 @theme inline {
@@ -134,6 +174,10 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --color-chart-book: var(--chart-book);
+  --color-chart-journal: var(--chart-journal);
+  --color-chart-collection: var(--chart-collection);
+  --color-chart-extra: var(--chart-extra);
   /* nazwy używane w starszych widokach */
   --color-paper: var(--background);
   --color-paper-2: var(--muted);
@@ -263,14 +307,14 @@
   outline: none;
 }
 .cm-editor .cm-scroller {
-  font-family: var(--font-serif);
-  font-size: 18px;
-  line-height: 1.75;
+  font-family: var(--editor-font);
+  font-size: var(--editor-size);
+  line-height: var(--editor-leading);
   overflow: auto;
   -webkit-overflow-scrolling: touch;
 }
 .cm-editor .cm-scroller .cm-content {
-  max-width: 44rem;
+  max-width: var(--editor-width);
   margin: 0 auto;
   padding: 1.25rem 1.25rem 40vh;
   caret-color: var(--primary);
@@ -337,7 +381,7 @@
 
 @media (max-width: 899px) {
   .cm-editor .cm-scroller {
-    font-size: 17px;
+    font-size: calc(var(--editor-size) - 1px);
   }
   .cm-editor .cm-scroller .cm-content {
     padding: 1rem 1rem 45vh;
