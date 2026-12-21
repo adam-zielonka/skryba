@@ -14,6 +14,15 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.9.0 — 2026-12-21
+
+### Nowe
+
+- **Przycisk „Sprawdź aktualizacje”** w Ustawieniach → O projekcie. Od razu pyta serwer o nowszą
+  aplikację, pobiera ją i przeładowuje stronę. Bez niego nowa wersja pojawia się dopiero wtedy,
+  gdy przeglądarka sama sprawdzi serwer, a aplikacja przypięta do ekranu telefonu potrafi z tym
+  czekać. Gdy nic nowego nie ma albo serwer jest niedostępny, przycisk mówi to wprost.
+
 ## 0.8.2 — 2026-12-21
 
 ### Poprawione

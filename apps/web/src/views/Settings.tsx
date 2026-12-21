@@ -12,6 +12,7 @@ import {
   MonitorSmartphone,
   Moon,
   Palette as PaletteIcon,
+  RefreshCw,
   RotateCcw,
   Search,
   Sparkles,
@@ -57,6 +58,7 @@ import { KIND_META } from "../lib/meta.ts";
 import { DEFAULT_PREFS, FONTS, LIMITS, PALETTES, type Palette, resetTypography, setPrefs, usePrefs } from "../lib/prefs.ts";
 import { type SettingsSection, go, href } from "../lib/router.ts";
 import { type Theme, getTheme, setTheme } from "../lib/theme.ts";
+import { type UpdateCheck, checkForUpdate } from "../lib/update.ts";
 import { sync, useSync } from "../sync.ts";
 
 interface SectionMeta {
@@ -75,7 +77,7 @@ const SECTIONS: SectionMeta[] = [
   { id: "biblioteka", label: "Biblioteka", icon: LibraryBig, group: "Warsztat", keywords: "zbiory książki dzienniki teczki liczba tekstów słów rodzaj zbioru" },
   { id: "claude", label: "Claude i dyktowanie", icon: Sparkles, group: "Warsztat", keywords: "claude api klucz model rozumowanie namysł haiku sonnet opus fable korekta słownik spójność zdjęcia przepisywanie nagrań whisper zużycie koszt logowanie konto" },
   { id: "kosz", label: "Kosz", icon: Trash, group: "Warsztat", keywords: "usunięte teksty przywróć" },
-  { id: "o-projekcie", label: "O projekcie", icon: Info, group: "Skryba", keywords: "wersja licencja kod źródłowy github błąd pomysł wersja pokazowa" },
+  { id: "o-projekcie", label: "O projekcie", icon: Info, group: "Skryba", keywords: "wersja aktualizacja aktualizacje sprawdź nowa wersja licencja kod źródłowy github błąd pomysł wersja pokazowa" },
 ];
 
 const THEMES: { value: Theme; label: string; hint: string }[] = [
@@ -698,6 +700,35 @@ function TrashSection({ library }: { library: Library }) {
   );
 }
 
+const UPDATE_NOTE: Record<UpdateCheck, string> = {
+  current: "Masz najnowszą wersję.",
+  reloading: "Jest nowa wersja. Pobieram ją, aplikacja zaraz się przeładuje.",
+  failed: "Nie udało się sprawdzić. Sprawdź połączenie, a jeśli logowanie wygasło, zaloguj się ponownie.",
+};
+
+/** Przycisk, który od razu pyta serwer o nowszą aplikację zamiast czekać na przeglądarkę. */
+function UpdateButton() {
+  const [state, setState] = useState<UpdateCheck | "checking" | null>(null);
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={state === "checking" || state === "reloading"}
+        onClick={() => {
+          setState("checking");
+          void checkForUpdate().then(setState, () => setState("failed"));
+        }}
+      >
+        <RefreshCw className={state === "checking" || state === "reloading" ? "animate-spin" : undefined} aria-hidden /> Sprawdź aktualizacje
+      </Button>
+      <p className="text-sm text-muted-foreground" role="status">
+        {state === "checking" ? "Sprawdzam…" : state ? UPDATE_NOTE[state] : ""}
+      </p>
+    </div>
+  );
+}
+
 /** Czym jest Skryba, która wersja działa i gdzie szukać kodu. */
 function About() {
   const { version, commit, license, repository, demo } = __PROJECT__;
@@ -733,6 +764,7 @@ function About() {
             </>
           )}
         </dl>
+        <UpdateButton />
         {repository && (
           <div className="flex flex-wrap gap-2">
             <Button asChild variant="outline" size="sm">

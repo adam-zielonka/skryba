@@ -390,6 +390,10 @@ test("ustawienia: sekcje w oknie nad widokiem, wyszukiwarka i informacje o proje
   // wersja pokazowa nie odsyła sama do siebie
   expect(links).toEqual(["https://example.org/skryba", "https://example.org/skryba/blob/main/CHANGELOG.md", "https://example.org/skryba/issues"]);
 
+  // sprawdzenie aktualizacji zawsze kończy się czytelną odpowiedzią; tutaj nie ma serwera, więc odmowną
+  await click(button("Sprawdź aktualizacje"));
+  await until(() => /Nie udało się sprawdzić|Masz najnowszą wersję/.test(about()?.querySelector('[role="status"]')?.textContent ?? ""), "wynik sprawdzenia aktualizacji");
+
   await click(button("Zamknij"));
   expect(location.hash).toBe("#/z/Sennik");
   expect(dialog()).toBeNull();

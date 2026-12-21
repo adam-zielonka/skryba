@@ -65,7 +65,9 @@ answers "what is running" on the host.
   (`projectInfo` in `apps/web/vite.config.ts`). A bump made after the build
   does not show up until the next build.
 - Open tabs keep the old bundle until reloaded, so "the number did not change"
-  right after a deploy usually means the page has not been reloaded.
+  right after a deploy usually means the page has not been reloaded. Settings →
+  O projekcie → „Sprawdź aktualizacje” (since 0.9.0) fetches the new bundle and
+  reloads; an installed phone app may otherwise wait until its next cold start.
 - Versions before 0.7.0 were numbered in the changelog after the fact and have
   no tags. Do not add tags for them: their `package.json` says `0.1.0`.
 - Never reuse or move a pushed tag. A mistake in a released version is fixed by
