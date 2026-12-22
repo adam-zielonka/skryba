@@ -76,6 +76,11 @@ export function href(route: Route): string {
   }
 }
 
+/** Trasa zapisana w adresie; nieznany adres to strona główna. */
+export function routeOf(hash: string): Route {
+  return parse(hash);
+}
+
 export function go(route: Route): void {
   location.hash = href(route);
 }

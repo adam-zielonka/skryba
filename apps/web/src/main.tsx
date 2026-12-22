@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { registerSW } from "virtual:pwa-register";
 import { App } from "./App.tsx";
 import { remoteBackend } from "./backend/remote.ts";
+import { resumePlace } from "./lib/place.ts";
 import { watchPrefs } from "./lib/prefs.ts";
 import { watchTheme } from "./lib/theme.ts";
 import { initSync } from "./sync.ts";
@@ -11,6 +12,7 @@ import "./styles.css";
 async function boot(): Promise<void> {
   watchPrefs();
   watchTheme();
+  resumePlace();
   // Wersja pokazowa ładuje swój „serwer” osobno, żeby nie obciążał prawdziwej aplikacji.
   const backend = __DEMO__ ? (await import("./backend/demo.ts")).createDemoBackend() : remoteBackend;
   const sync = initSync(backend);

@@ -14,6 +14,35 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.14.0 — 2026-12-22
+
+### Nowe
+
+- **Skryba pamięta, gdzie skończyłeś.** Aplikacja otwarta od nowa (z ikony na ekranie
+  telefonu, z samego adresu strony albo po ponownym zalogowaniu) wraca do tekstu, zbioru
+  albo dziennika, w którym byłeś ostatnio na tym urządzeniu, zamiast na stronę główną.
+  Jeśli sam wyszedłeś na stronę główną, zaczyna od niej. Adres wpisany lub otwarty wprost
+  prowadzi tam, dokąd wskazuje.
+- **Tekst otwiera się w miejscu, w którym go zostawiłeś.** Kursor i przewinięcie wracają
+  po odświeżeniu strony, po ponownym otwarciu aplikacji i po powrocie do tekstu z innego
+  widoku. Pamięć obejmuje 80 ostatnio otwieranych tekstów i jest osobna dla każdego urządzenia.
+  Przejście do tekstu z wyszukiwania nadal otwiera go na trafieniu.
+
+### Poprawione
+
+- Po odświeżeniu strony z otwartymi ustawieniami, statystykami albo wyszukiwaniem
+  (tak działa też „Sprawdź aktualizacje”) zamknięcie okna wraca do miejsca, w którym
+  byłeś, a nie na stronę główną.
+- Adres tekstu albo zbioru, który powstał na innym urządzeniu i jeszcze nie dotarł na to,
+  nie odsyła już na stronę główną: aplikacja czeka chwilę na serwer i otwiera go.
+- Powrót ze strony nieistniejącego tekstu przyciskiem „wstecz” nie wpada już w pętlę.
+
+### Dla prowadzących serwer
+
+- Zmiana dotyczy tylko aplikacji w przeglądarce: bez nowych zdarzeń i bez zmian w danych
+  na serwerze. Miejsce zapisuje się w pamięci przeglądarki, nie w bibliotece. Cofnięcie
+  do 0.13.0 jest bezpieczne.
+
 ## 0.13.0 — 2026-12-22
 
 ### Nowe

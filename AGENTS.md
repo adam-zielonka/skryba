@@ -81,6 +81,11 @@ Interfejs i komunikaty są po polsku.
   (`locateQuote`); niedosłowny znika, zostaje wskazanie miejsca.
 - Ustawienia są dwojakie: wspólne dla urządzeń (zdarzenie `prefs.set`, np. dzienny cel)
   i lokalne dla urządzenia (`apps/web/src/lib/prefs.ts`: paleta, skład tekstu w edytorze).
+- Miejsce autora też jest lokalne dla urządzenia (`apps/web/src/lib/place.ts`): ostatni widok
+  i położenie w ostatnio otwieranych tekstach. Adres strony (`#/…`) zawsze wygrywa; pamięć
+  działa tylko, gdy aplikacja startuje bez adresu (ikona na ekranie telefonu, powrót
+  z logowania) albo z oknem nad widokiem. Adres tekstu, którego kopia na urządzeniu nie zna,
+  czeka na serwer (`caughtUp` w `apps/web/src/sync.ts`), zanim zostanie uznany za nieistniejący.
 - Kolory serii na wykresach (`--chart-*`, `--heat-*` w `styles.css`) są sprawdzone pod
   kątem rozróżnialności przy daltonizmie w obu motywach; zmieniając je, sprawdź ponownie.
 

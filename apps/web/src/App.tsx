@@ -8,7 +8,8 @@ import { Inbox } from "./components/Inbox.tsx";
 import { WorkView } from "./components/WorkView.tsx";
 import { NewShelfDialog } from "./components/shelf.tsx";
 import { Hint, Spinner } from "./components/ui.tsx";
-import { type Route, currentRoute, go, href, isOverlay, useRoute } from "./lib/router.ts";
+import { lastPlace, rememberPlace } from "./lib/place.ts";
+import { type Route, currentRoute, go, href, isOverlay, replaceRoute, useRoute } from "./lib/router.ts";
 import { warmSearch } from "./lib/search.ts";
 import { AppSidebar } from "./shell/AppSidebar.tsx";
 import { CommandPalette } from "./shell/CommandPalette.tsx";
@@ -25,6 +26,9 @@ import { StatsView } from "./views/Stats.tsx";
 import { Writing } from "./views/Writing.tsx";
 
 const SIDEBAR_KEY = "skryba.sidebar";
+
+/** Tyle czeka adres tekstu albo zbioru, którego kopia na urządzeniu nie zna, zanim serwer się odezwie. */
+const UNKNOWN_WAIT_MS = 6000;
 
 /** Pełne wyszukiwanie; zaznaczony kawałek tekstu staje się szukanym wyrażeniem. */
 function openSearch(): void {
@@ -50,9 +54,12 @@ export function App() {
   const state = useSync();
   const address = useRoute();
   // Ustawienia, statystyki i wyszukiwanie są oknem nad ostatnim zwykłym widokiem; pod spodem zostaje to, co było.
-  const background = useRef<Route>({ name: "home" });
+  // Po przeładowaniu strony z otwartym oknem pod spodem jest miejsce zapamiętane na urządzeniu.
+  const background = useRef<Route | null>(null);
+  background.current ??= lastPlace() ?? { name: "home" };
   if (!isOverlay(address)) background.current = address;
   const route = background.current;
+  useEffect(() => rememberPlace(route), [route]);
   const [capturing, setCapturing] = useState(false);
   const [searching, setSearching] = useState(false);
   const [newShelf, setNewShelf] = useState<ShelfKind | null>(null);
@@ -66,11 +73,19 @@ export function App() {
   const journals = shelves.filter((s) => s.kind === "journal");
   const inboxCount = useMemo(() => Object.values(state.library.captures).filter((c) => c.status !== "filed" && c.status !== "discarded").length, [state.library.captures]);
 
-  // Adres nieistniejącego tekstu albo zbioru prowadzi z powrotem na stronę główną.
-  const lost = state.ready && ((route.name === "work" && (!work || work.trashed)) || (route.name === "shelf" && !shelf));
+  // Adres nieistniejącego tekstu albo zbioru prowadzi z powrotem na stronę główną. Kopia z urządzenia
+  // może jednak nie znać jeszcze tego, co powstało gdzie indziej: taki adres czeka, aż serwer się odezwie.
+  const unknown = state.ready && ((route.name === "work" && !work) || (route.name === "shelf" && !shelf));
+  const awaited = unknown && !state.caughtUp;
+  const lost = state.ready && !awaited && (unknown || (route.name === "work" && work?.trashed === true));
   useEffect(() => {
-    if (lost) go({ name: "home" });
+    if (lost) replaceRoute({ name: "home" });
   }, [lost]);
+  useEffect(() => {
+    if (!awaited) return;
+    const timer = setTimeout(() => replaceRoute({ name: "home" }), UNKNOWN_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [awaited, route]);
 
   // Tryb skupienia dotyczy tylko pisania.
   useEffect(() => {
@@ -202,6 +217,11 @@ export function App() {
               {shelf?.kind === "collection" && <CollectionView key={shelf.name} shelf={shelf} />}
               {route.name === "work" && work && !work.trashed && <WorkView key={work.id} work={work} find={route.find} at={route.at} />}
               {route.name === "inbox" && <Inbox />}
+              {awaited && (
+                <div className="grid h-full place-items-center">
+                  <Spinner label="Otwieram…" />
+                </div>
+              )}
             </div>
             {!writing && <MobileTabs active={tab} inboxCount={inboxCount} />}
           </SidebarInset>

@@ -33,6 +33,7 @@ import { cn } from "@/lib/utils";
 import { act, dropIfUntouched, moveWorks } from "../lib/actions.ts";
 import { formatDay, formatRelative, plural } from "../lib/history.ts";
 import { ROLE_LABEL } from "../lib/meta.ts";
+import { type Spot, rememberSpot, spotOf } from "../lib/place.ts";
 import { type Route, go, href, replaceRoute } from "../lib/router.ts";
 import { highlighterFor } from "../lib/search.ts";
 import { useShell } from "../shell/context.ts";
@@ -74,6 +75,9 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
   const [incoming, setIncoming] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [, tick] = useState(0);
+  // Tekst otwiera się tam, gdzie autor go zostawił; trafienie z wyszukiwania ma pierwszeństwo.
+  const [initialSpot] = useState(() => (find ? null : spotOf(work.id)));
+  const onSpot = useCallback((spot: Spot) => rememberSpot(work.id, spot), [work.id]);
 
   /** Treść ostatniej wersji zapisanej z tego edytora (albo wczytanej z biblioteki). */
   const committed = useRef(work.text);
@@ -466,7 +470,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
 
         <div className="relative min-h-0 flex-1">
           <div className={`h-full ${selectedRevision ? "hidden" : ""}`}>
-            <Editor ref={editor} docKey={work.id} initialText={work.text} onChange={onChange} />
+            <Editor ref={editor} docKey={work.id} initialText={work.text} onChange={onChange} initialSpot={initialSpot} onSpot={onSpot} />
           </div>
           {selectedRevision && (
             <div className="absolute inset-0 bg-background">

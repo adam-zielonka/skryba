@@ -2,7 +2,8 @@ import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { search, searchKeymap } from "@codemirror/search";
 import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, keymap, placeholder } from "@codemirror/view";
-import { type Ref, useEffect, useImperativeHandle, useRef } from "react";
+import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
+import type { Spot } from "../lib/place.ts";
 import { getPrefs, usePrefs } from "../lib/prefs.ts";
 
 export interface Mark {
@@ -127,7 +128,14 @@ interface Props {
   initialText: string;
   onChange(text: string): void;
   placeholderText?: string;
+  /** Miejsce, w którym edytor ma się otworzyć: kursor i pierwszy widoczny wiersz. */
+  initialSpot?: Spot | null;
+  /** Autor przesunął kursor albo przewinął tekst. */
+  onSpot?(spot: Spot): void;
 }
+
+/** Po tylu milisekundach spokoju miejsce w tekście zostaje zapamiętane. */
+const SPOT_DELAY_MS = 300;
 
 /** Atrybuty pola tekstu; podkreślanie błędów zależy od ustawień urządzenia i zmienia się bez odtwarzania edytora. */
 const contentAttributes = new Compartment();
@@ -140,22 +148,44 @@ const attributes = (spellcheck: boolean) =>
     "aria-label": "Treść utworu",
   });
 
-export function Editor({ ref, docKey, initialText, onChange, placeholderText }: Props) {
+export function Editor({ ref, docKey, initialText, onChange, placeholderText, initialSpot, onSpot }: Props) {
   const { spellcheck } = usePrefs();
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const onSpotRef = useRef(onSpot);
+  onSpotRef.current = onSpot;
+  /** Zapisuje od razu miejsce, które czeka na zapis. */
+  const flushSpot = useRef<() => void>(() => {});
   /** Zmiany wprowadzone przez `setText` nie są pisaniem autora i nie wywołują zapisu. */
   const silent = useRef(false);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: edytor odtwarzamy tylko przy zmianie utworu
   useEffect(() => {
     if (!host.current) return;
+    const within = (pos: number) => Math.min(Math.max(0, pos), initialText.length);
+    let spotTimer: ReturnType<typeof setTimeout> | undefined;
+    let top = initialSpot ? within(initialSpot.top) : 0;
+    const reportSpot = () => {
+      clearTimeout(spotTimer);
+      spotTimer = undefined;
+      // Pierwszy widoczny wiersz: znak pod górną krawędzią okna, o ile tekst jest w ogóle przewinięty.
+      // Edytor schowany (podgląd wersji) albo zdjęty ze strony nie ma układu: zostaje ostatnie znane przewinięcie.
+      const edge = editor.scrollDOM.getBoundingClientRect();
+      if (edge.height > 0) top = edge.top > editor.documentTop ? editor.posAtCoords({ x: editor.contentDOM.getBoundingClientRect().left + 1, y: edge.top + 1 }, false) : 0;
+      onSpotRef.current?.({ head: editor.state.selection.main.head, top: Math.min(top, editor.state.doc.length) });
+    };
+    const spotSoon = () => {
+      clearTimeout(spotTimer);
+      spotTimer = setTimeout(reportSpot, SPOT_DELAY_MS);
+    };
     const editor = new EditorView({
       parent: host.current,
+      ...(initialSpot ? { scrollTo: EditorView.scrollIntoView(within(initialSpot.top), { y: "start" }) } : {}),
       state: EditorState.create({
         doc: initialText,
+        ...(initialSpot ? { selection: { anchor: within(initialSpot.head) } } : {}),
         extensions: [
           history(),
           keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
@@ -168,16 +198,36 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText }: 
           hitsField,
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !silent.current) onChangeRef.current(update.state.doc.toString());
+            if (update.selectionSet || update.docChanged) spotSoon();
           }),
         ],
       }),
     });
     view.current = editor;
+    // Miejsce zapisuje się też, gdy karta lub aplikacja znika z ekranu: telefon potrafi ją potem zamknąć bez ostrzeżenia.
+    const onHide = () => {
+      if (document.visibilityState === "hidden" && spotTimer !== undefined) reportSpot();
+    };
+    const onLeave = () => {
+      if (spotTimer !== undefined) reportSpot();
+    };
+    flushSpot.current = onLeave;
+    editor.scrollDOM.addEventListener("scroll", spotSoon, { passive: true });
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onLeave);
     return () => {
+      onLeave();
+      flushSpot.current = () => {};
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", onLeave);
       editor.destroy();
       view.current = null;
     };
   }, [docKey]);
+
+  // Przy wychodzeniu z tekstu miejsce zapisuje się, póki edytor jest jeszcze na stronie i da się je zmierzyć.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: sprzątanie ma się wykonać przy zmianie utworu
+  useLayoutEffect(() => () => flushSpot.current(), [docKey]);
 
   useEffect(() => {
     view.current?.dispatch({ effects: contentAttributes.reconfigure(attributes(spellcheck)) });

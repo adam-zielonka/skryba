@@ -28,6 +28,11 @@ export interface SyncState {
   ready: boolean;
   /** Pierwsze uruchomienie bez sieci: nie ma jeszcze żadnej kopii do pokazania. */
   needsNetwork: boolean;
+  /**
+   * Kopia choć raz w tej sesji dogoniła serwer: czego w niej nie ma, tego nie ma też na serwerze.
+   * Dopóki to nieprawda, kopia z urządzenia może nie znać tekstu, który powstał gdzie indziej.
+   */
+  caughtUp: boolean;
   library: Library;
   link: LinkStatus;
   pendingCount: number;
@@ -58,6 +63,7 @@ export class Sync {
   private state: SyncState = {
     ready: false,
     needsNetwork: false,
+    caughtUp: false,
     library: this.base,
     link: "offline",
     pendingCount: 0,
@@ -132,7 +138,7 @@ export class Sync {
       if (this.stale && this.state.ready && snapshot.seq < this.seq) return;
       this.stale = false;
       this.adopt(snapshot);
-      this.publish({ ready: true, needsNetwork: false });
+      this.publish({ ready: true, needsNetwork: false, caughtUp: true });
       this.schedulePersist();
     } catch {
       if (!this.state.ready) this.publish({ needsNetwork: true });
@@ -186,6 +192,7 @@ export class Sync {
       // Kanał dogonił serwer: wszystko, co serwer przyjął wcześniej, już tu dotarło.
       // Reszta kolejki idzie jeszcze raz; serwer rozpoznaje powtórki po identyfikatorze.
       this.inFlight.clear();
+      if (!this.state.caughtUp) this.publish({ caughtUp: true });
       void this.flush();
       return;
     }
