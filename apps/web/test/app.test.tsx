@@ -609,35 +609,35 @@ test("ustawienia: model i rozumowanie Claude raz dla wszystkich albo osobno dla 
   await until(() => selects("Model: ").length > 0, "wybór modelu");
   expect(selects("Model: ")).toEqual(["Model: Wszystkie zadania"]);
   expect(selects("Rozumowanie: ")).toEqual(["Rozumowanie: Wszystkie zadania"]);
-  expect(page()).toContain("Model Claude Opus 5.5.");
+  expect(page()).toContain("Model Claude Opus 5.6.");
   expect(page()).toContain("Dobrane do zadania");
 
   // wspólny wybór zapisany na innym urządzeniu widać od razu
   await act(async () => {
-    expect(sync.dispatch("prefs.set", { ai: { all: { model: "claude-sonnet-5-5", effort: "high" } } })).toBeNull();
+    expect(sync.dispatch("prefs.set", { ai: { all: { model: "claude-sonnet-5-6", effort: "high" } } })).toBeNull();
   });
-  await until(() => page().includes("Model Claude Sonnet 5.5."), "podsumowanie po zmianie");
+  await until(() => page().includes("Model Claude Sonnet 5.6."), "podsumowanie po zmianie");
   expect(document.querySelector('[aria-label="Rozumowanie: Wszystkie zadania"]')?.textContent).toContain("Wnikliwe");
 
   // podział na zadania zaczyna od wspólnego wyboru, więc nic nie zmienia się bez decyzji autora
   const scope = [...document.querySelectorAll('[aria-label="Zakres wyboru modelu"] [role="radio"]')];
   await click(scope.find((el) => el.textContent?.includes("Osobno")) as Element);
   expect(library().prefs.ai?.perTask).toBe(true);
-  expect(library().prefs.ai?.tasks?.photo).toEqual({ model: "claude-sonnet-5-5", effort: "high" });
+  expect(library().prefs.ai?.tasks?.photo).toEqual({ model: "claude-sonnet-5-6", effort: "high" });
   expect(selects("Model: ")).toEqual(["Model: Korekta", "Model: Słownik", "Model: Spójność", "Model: Pytania do tekstu", "Model: Pytania do biblioteki", "Model: Zdjęcia rękopisów", "Model: Porządkowanie zapisków"]);
 
   await act(async () => {
     sync.dispatch("prefs.set", { ai: { ...library().prefs.ai, tasks: { ...library().prefs.ai?.tasks, define: { model: "claude-haiku-5-5" } } } });
   });
   await until(() => page().includes("Modele dobrane do zadań"), "różne modele");
-  expect(page()).toContain("Claude Haiku 5.5, Claude Sonnet 5.5");
+  expect(page()).toContain("Claude Haiku 5.5, Claude Sonnet 5.6");
   // słownik bez własnego namysłu pokazuje, jaki jest dla niego domyślny
   expect(document.querySelector('[aria-label="Rozumowanie: Słownik"]')?.textContent).toContain("Szybkie (domyślne)");
 
   await click(button("Przywróć domyślne"));
   expect(library().prefs.ai).toBeUndefined();
   expect(selects("Model: ")).toEqual(["Model: Wszystkie zadania"]);
-  expect(page()).toContain("Model Claude Opus 5.5.");
+  expect(page()).toContain("Model Claude Opus 5.6.");
 });
 
 test("statystyki: słowa w zakresie, podział na zbiory, filtr zbioru i zużycie Claude", async () => {
@@ -665,9 +665,9 @@ test("statystyki: słowa w zakresie, podział na zbiory, filtr zbioru i zużycie
   await click(button("Claude"));
   expect(dialog()?.textContent).toContain("Koszt w dolarach tydzień po tygodniu");
   expect(dialog()?.textContent).toContain("26 zapytań");
-  expect(dialog()?.textContent).not.toContain("claude-opus-5-5");
+  expect(dialog()?.textContent).not.toContain("claude-opus-5-6");
   await click(button("Model"));
-  expect(dialog()?.textContent).toContain("claude-opus-5-5");
+  expect(dialog()?.textContent).toContain("claude-opus-5-6");
 });
 
 test("locate: poprawki nie nachodzą na siebie i znikają, gdy fragmentu już nie ma", () => {

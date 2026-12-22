@@ -30,10 +30,22 @@ export interface AiModel {
 /** Modele do wyboru, od najtańszego do najmocniejszego. */
 export const AI_MODELS: readonly AiModel[] = [
   { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", note: "najszybszy i wielokrotnie tańszy od pozostałych" },
-  { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", note: "szybki, o połowę tańszy od Opusa" },
-  { id: "claude-opus-5-5", name: "Claude Opus 5.5", note: "wyważony: dobra jakość przy umiarkowanej cenie" },
+  { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", note: "szybki, o połowę tańszy od Opusa" },
+  { id: "claude-opus-5-6", name: "Claude Opus 5.6", note: "wyważony: dobra jakość przy umiarkowanej cenie" },
   { id: "claude-fable-5-2", name: "Claude Fable 5.2", note: "najmocniejszy, dwa razy droższy od Opusa" },
 ];
+
+/**
+ * Modele, które zeszły z listy, bo wyszedł ich następca w tej samej cenie. Wybór zapisany, gdy
+ * jeszcze na niej były, przechodzi na następcę: kto wybrał Sonneta, ma dalej Sonneta, tylko nowszego.
+ */
+const AI_SUCCESSORS: ReadonlyMap<string, string> = new Map([
+  ["claude-opus-5-5", "claude-opus-5-6"],
+  ["claude-sonnet-5-5", "claude-sonnet-5-6"],
+]);
+
+/** Model, którym dziś wykonuje się wybór zapisany pod tą nazwą. */
+export const currentAiModel = (id: string): string => AI_SUCCESSORS.get(id) ?? id;
 
 export const AI_TASK_META: Record<AiTask, { label: string; hint: string; effort: AiEffort }> = {
   proofread: { label: "Korekta", hint: "Ortografia, interpunkcja i gramatyka z poprawkami do przyjęcia.", effort: "medium" },
@@ -58,7 +70,7 @@ export interface AiPrefs {
   tasks?: Partial<Record<AiTask, AiChoice>>;
 }
 
-const isModel = (value: unknown): boolean => AI_MODELS.some((model) => model.id === value);
+const isModel = (value: unknown): boolean => typeof value === "string" && AI_MODELS.some((model) => model.id === currentAiModel(value));
 const isEffort = (value: unknown): value is AiEffort => (AI_EFFORTS as readonly unknown[]).includes(value);
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -91,7 +103,7 @@ export function aiPrefsError(value: unknown): string | null {
 function cleanChoice(value: unknown): AiChoice {
   const choice: AiChoice = {};
   if (!isRecord(value)) return choice;
-  if (typeof value.model === "string") choice.model = value.model;
+  if (typeof value.model === "string") choice.model = currentAiModel(value.model);
   if (isEffort(value.effort)) choice.effort = value.effort;
   return choice;
 }
@@ -113,12 +125,13 @@ export function cleanAiPrefs(value: AiPrefs): AiPrefs {
 
 /**
  * Model i namysł dla jednego zadania. Model, którego ta wersja nie zna (wybrany w nowszej),
- * ustępuje domyślnemu z serwera — zadanie ma się wykonać, a nie odbić od nazwy.
+ * ustępuje domyślnemu z serwera — zadanie ma się wykonać, a nie odbić od nazwy. Model zastąpiony
+ * nowszym wydaniem ustępuje następcy.
  */
 export function aiChoice(prefs: AiPrefs | undefined, task: AiTask, defaultModel: string): { model: string; effort: AiEffort } {
   const choice = (prefs?.perTask ? prefs.tasks?.[task] : prefs?.all) ?? {};
   return {
-    model: choice.model !== undefined && isModel(choice.model) ? choice.model : defaultModel,
+    model: choice.model !== undefined && isModel(choice.model) ? currentAiModel(choice.model) : defaultModel,
     effort: choice.effort ?? AI_TASK_META[task].effort,
   };
 }

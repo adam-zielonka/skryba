@@ -111,7 +111,7 @@ test("dzienny cel jest wspólny dla urządzeń i daje się wyłączyć", () => {
 
 test("zużycie Claude: dzień po dniu, według rodzaju pomocy i modelu", () => {
   const used = (kind: string, costUsd: number, at: string) =>
-    ev("ai.used", { kind, model: "claude-opus-5-5", inputTokens: 1000, outputTokens: 200, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd }, at, "serwer");
+    ev("ai.used", { kind, model: "claude-opus-5-6", inputTokens: 1000, outputTokens: 200, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd }, at, "serwer");
   const lib = fold([used("korekta", 0.02, "2026-03-02T09:00:00.000Z"), used("korekta", 0.03, "2026-03-02T09:30:00.000Z"), used("słownik", 0.01, "2026-03-04T23:30:00.000Z")]);
   const stats = aiStats(lib, "2026-03-01", "2026-03-05");
   assert.equal(stats.calls, 3);

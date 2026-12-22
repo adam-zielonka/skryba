@@ -12,12 +12,21 @@ import type {
 } from "@skryba/core";
 import type { Engine } from "./engine.ts";
 
-/** Ceny w USD za milion tokenów: wejście, wyjście, odczyt z cache, zapis do cache. */
+/**
+ * Ceny w USD za milion tokenów: wejście, wyjście, odczyt z cache, zapis do cache. Poza modelami
+ * z listy wyboru są tu te, na które API samo przechodzi po odmowie (`fallbacks`), bo koszt liczy
+ * się według modelu, który faktycznie odpowiedział.
+ */
 const PRICES: Record<string, [number, number, number, number]> = {
-  "claude-opus-5-5": [4, 20, 0.2, 5],
-  "claude-sonnet-5-5": [2, 10, 0.1, 2.5],
+  "claude-opus-5-6": [4, 20, 0.2, 5],
+  "claude-sonnet-5-6": [2, 10, 0.1, 2.5],
   "claude-haiku-5-5": [0.1, 0.5, 0.01, 0.125],
   "claude-fable-5-2": [8, 40, 0.2, 10],
+  "claude-opus-5-5": [4, 20, 0.2, 5],
+  "claude-sonnet-5-5": [2, 10, 0.1, 2.5],
+  "claude-opus-5": [5, 25, 0.5, 6.25],
+  "claude-opus-4-8": [5, 25, 0.5, 6.25],
+  "claude-sonnet-5": [2, 10, 0.2, 2.5],
 };
 
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
@@ -248,6 +257,11 @@ export class Ai {
       throw new AiError("Claude odmówił przetworzenia tego fragmentu.", 422);
     }
     if (response.stop_reason === "max_tokens") throw new AiTruncated();
+    // Modele od 5.6 potrafią przerwać odpowiedź, gdy nie mieści się w zadanym kształcie.
+    // Nazwy tej nie ma jeszcze w typach używanej wersji biblioteki, stąd porównanie napisów.
+    if ((response.stop_reason as string | null) === "schema_enforcement_failed") {
+      throw new AiError("Claude nie zdołał ułożyć odpowiedzi w oczekiwanej postaci. Spróbuj ponownie.");
+    }
     const text = response.content.find((block) => block.type === "text")?.text;
     try {
       if (text === undefined) throw new Error("brak tekstu");

@@ -56,6 +56,11 @@ Interfejs i komunikaty są po polsku.
   w `packages/core/src/assistant.ts`; serwer pyta o nie przy każdym wywołaniu (`Ai.choice`).
   Nowe wywołanie Claude podaje `task`, nie własny poziom namysłu. Odpowiedzi narzędzi wracają
   przez `slowJson` w `apps/server/src/http.ts`, bo pośrednik przed serwerem zrywa ciche połączenia.
+  Gdy wychodzi nowsze wydanie modelu w tej samej cenie, zastępuje poprzednie na liście `AI_MODELS`,
+  a poprzednie trafia do `AI_SUCCESSORS`: dziennik i kolejki urządzeń mogą dalej nieść stary
+  identyfikator, więc `validate` go przyjmuje, a `apply` i `aiChoice` zamieniają na następcę.
+  Przy takiej zmianie dopisz ceny w `PRICES` (`apps/server/src/ai.ts`), także dla modeli, na które
+  API przechodzi po odmowie, i sprawdź identyfikatory w Models API zamiast je zgadywać.
 - Wyszukiwanie (`packages/core/src/search`) działa na kopii biblioteki w przeglądarce, więc także bez
   sieci i w wersji pokazowej. `SearchIndex` to słownik słów i tablice ich numerów dla każdego tekstu;
   `sync` dogania bibliotekę po tożsamości obiektów (`apply` zostawia nietknięte teksty tymi samymi

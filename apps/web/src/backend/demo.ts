@@ -357,7 +357,7 @@ function seed(): AnyDraftEvent[] {
     events.push(
       event(ago(Math.round(random() * 29 * DAY) + 30), "serwer", "ai.used", {
         kind,
-        model: "claude-opus-5-5",
+        model: "claude-opus-5-6",
         inputTokens: Math.round(cost * scale * 90_000),
         outputTokens: Math.round(cost * scale * 14_000),
         cacheReadTokens: 0,
@@ -409,7 +409,7 @@ export function createDemoBackend(): Backend {
     demo: true,
     info: async () => ({
       user: "wersja pokazowa",
-      ai: { available: true, model: "claude-opus-5-5" },
+      ai: { available: true, model: "claude-opus-5-6" },
       transcription: { available: true, engine: "przykładowe" },
     }),
     snapshot: async () => ({ library, seq: log.length }),

@@ -14,6 +14,31 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.13.0 — 2026-12-22
+
+### Nowe
+
+- **Nowe modele Claude: Opus 5.6 i Sonnet 5.6.** Zastępują na liście wyboru Opusa 5.5
+  i Sonneta 5.5, w tej samej cenie. Bez własnego wyboru Skryba pracuje teraz Opusem 5.6.
+  Haiku 5.5 i Fable 5.2 zostają: nowszych wydań tych modeli nie ma.
+- Kto wcześniej wybrał w ustawieniach Opusa 5.5 albo Sonneta 5.5, ma teraz jego następcę
+  i nie musi niczego przestawiać. Głębokość rozumowania zostaje taka, jaka była.
+
+### Poprawione
+
+- Nowe modele potrafią przerwać odpowiedź, gdy nie umieją ułożyć jej w postaci, której Skryba
+  potrzebuje (lista poprawek, wpisy z kartek). Skryba mówi wtedy wprost, że trzeba spróbować
+  ponownie, zamiast pokazywać ogólny błąd.
+- Gdy Claude odmówi i zapytanie samo przejdzie na starszy model, koszt w statystykach liczy się
+  po cenie modelu, który faktycznie odpowiedział.
+
+### Dla prowadzących serwer
+
+- Domyślny model to teraz `claude-opus-5-6`. Wartość `SKRYBA_MODEL` z konfiguracji zostaje taka,
+  jak ją wpisano: jeśli stoi tam `claude-opus-5-5`, zmień ją albo usuń tę linię.
+- Do serwera 0.12.0 da się wrócić bez szkody dla dziennika. Starszy serwer nie zna modeli 5.6,
+  więc zapisany wybór takiego modelu pominie i użyje swojego domyślnego.
+
 ## 0.12.0 — 2026-12-22
 
 ### Nowe

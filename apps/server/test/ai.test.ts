@@ -26,6 +26,8 @@ interface Asked {
 
 /** Odpowiedź urwana na limicie długości: początek JSON-u bez końca. */
 const CUT = Symbol("urwana");
+/** Odpowiedź przerwana, bo nie mieściła się w zadanym kształcie. */
+const MISFIT = Symbol("nie w kształcie");
 
 /**
  * Udaje API Anthropic: zapamiętuje zapytania i odpowiada strumieniem z gotowym JSON-em.
@@ -40,7 +42,7 @@ function fakeApi(answer: unknown | ((asked: Asked) => unknown)) {
       const asked = JSON.parse(body) as Asked;
       requests.push(asked);
       const reply = typeof answer === "function" ? (answer as (asked: Asked) => unknown)(asked) : answer;
-      const cut = reply === CUT;
+      const cut = reply === CUT || reply === MISFIT;
       const send = (type: string, data: object) => response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
       response.writeHead(200, { "content-type": "text/event-stream" });
       send("message_start", {
@@ -49,7 +51,7 @@ function fakeApi(answer: unknown | ((asked: Asked) => unknown)) {
       send("content_block_start", { index: 0, content_block: { type: "text", text: "" } });
       send("content_block_delta", { index: 0, delta: { type: "text_delta", text: cut ? '{"entries":[{"text":"Zaczęło się i urw' : JSON.stringify(reply) } });
       send("content_block_stop", { index: 0 });
-      send("message_delta", { delta: { stop_reason: cut ? "max_tokens" : "end_turn", stop_sequence: null }, usage: { output_tokens: 50 } });
+      send("message_delta", { delta: { stop_reason: reply === MISFIT ? "schema_enforcement_failed" : cut ? "max_tokens" : "end_turn", stop_sequence: null }, usage: { output_tokens: 50 } });
       send("message_stop", {});
       response.end();
     });
@@ -65,13 +67,13 @@ test("Claude dostaje model i namysł wybrane przez autora, a zużycie zapisuje s
   process.env.ANTHROPIC_BASE_URL = api.url;
   const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "skryba-ai-")));
   const engine = new Engine(store);
-  const ai = new Ai(engine, "claude-opus-5-5", true, "");
+  const ai = new Ai(engine, "claude-opus-5-6", true, "");
   try {
     // bez ustawień: model serwera, słownik szybko
-    assert.deepEqual(ai.choice("define"), { model: "claude-opus-5-5", effort: "low" });
+    assert.deepEqual(ai.choice("define"), { model: "claude-opus-5-6", effort: "low" });
     const result = await ai.define("latarnia", "");
     assert.equal(result.lemma, "latarnia");
-    assert.deepEqual([api.requests[0]?.model, api.requests[0]?.output_config.effort, api.requests[0]?.max_tokens, api.requests[0]?.stream], ["claude-opus-5-5", "low", 16000, true]);
+    assert.deepEqual([api.requests[0]?.model, api.requests[0]?.output_config.effort, api.requests[0]?.max_tokens, api.requests[0]?.stream], ["claude-opus-5-6", "low", 16000, true]);
 
     // jeden wybór dla wszystkich zadań
     assert.deepEqual(engine.dispatch([prefs({ all: { model: "claude-fable-5-2", effort: "max" } })], true).rejected, []);
@@ -84,15 +86,39 @@ test("Claude dostaje model i namysł wybrane przez autora, a zużycie zapisuje s
     engine.dispatch([prefs({ perTask: true, all: { model: "claude-fable-5-2", effort: "max" }, tasks: { define: { model: "claude-haiku-5-5" }, coherence: { effort: "xhigh" } } })], true);
     await ai.define("latarnia", "");
     assert.deepEqual([api.requests[2]?.model, api.requests[2]?.output_config.effort], ["claude-haiku-5-5", "low"]);
-    assert.deepEqual(ai.choice("coherence"), { model: "claude-opus-5-5", effort: "xhigh" });
-    assert.deepEqual(ai.choice("proofread"), { model: "claude-opus-5-5", effort: "medium" });
+    assert.deepEqual(ai.choice("coherence"), { model: "claude-opus-5-6", effort: "xhigh" });
+    assert.deepEqual(ai.choice("proofread"), { model: "claude-opus-5-6", effort: "medium" });
 
     const used = Object.values(engine.state.aiLog).flat();
     assert.equal(JSON.stringify(engine.state.aiLog).includes("claude-haiku-5-5"), true, "zużycie pod wybranym modelem");
     assert.ok(used.length > 0);
 
+    // wybór sprzed aktualizacji modeli idzie do następcy, nie do modelu, który zszedł z listy
+    assert.deepEqual(engine.dispatch([prefs({ all: { model: "claude-sonnet-5-5" } })], true).rejected, []);
+    assert.deepEqual(ai.choice("ask"), { model: "claude-sonnet-5-6", effort: "medium" });
+    await ai.define("latarnia", "");
+    assert.equal(api.requests[3]?.model, "claude-sonnet-5-6");
+
     // przeglądarka nie wybierze modelu spoza listy
     assert.match(engine.dispatch([prefs({ all: { model: "obcy-model" } })], true).rejected[0]?.reason ?? "", /nie zna takiego modelu/);
+  } finally {
+    api.close();
+    store.close();
+    delete process.env.ANTHROPIC_BASE_URL;
+    delete process.env.ANTHROPIC_API_KEY;
+  }
+});
+
+test("odpowiedź przerwana, bo nie mieściła się w zadanym kształcie, kończy się zrozumiałym błędem, a zużycie się liczy", async () => {
+  const api = await fakeApi(MISFIT);
+  process.env.ANTHROPIC_API_KEY = "proba";
+  process.env.ANTHROPIC_BASE_URL = api.url;
+  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "skryba-ai-")));
+  const engine = new Engine(store);
+  const ai = new Ai(engine, "claude-opus-5-6", true, "");
+  try {
+    await assert.rejects(ai.define("latarnia", ""), (error: unknown) => error instanceof AiError && !(error instanceof AiTruncated) && /oczekiwanej postaci/.test(error.message));
+    assert.deepEqual(Object.values(engine.state.usage).map((month) => month.calls), [1]);
   } finally {
     api.close();
     store.close();
@@ -114,7 +140,7 @@ test("seria gęstych kartek: urwana odpowiedź dzieli zdjęcia na mniejsze czę�
   process.env.ANTHROPIC_BASE_URL = api.url;
   const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "skryba-ai-")));
   const engine = new Engine(store);
-  const ai = new Ai(engine, "claude-opus-5-5", true, "");
+  const ai = new Ai(engine, "claude-opus-5-6", true, "");
   try {
     const images = Array.from({ length: 6 }, () => ({ mime: "image/jpeg", data: Buffer.from("kartka") }));
     const reading = await ai.transcribePhotos(images, "2026-12-21", true);
@@ -151,7 +177,7 @@ test("pytanie do biblioteki: Claude podpowiada słowa, serwer dobiera fragmenty,
   process.env.ANTHROPIC_BASE_URL = api.url;
   const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "skryba-ai-")));
   const engine = new Engine(store);
-  const ai = new Ai(engine, "claude-opus-5-5", true, "");
+  const ai = new Ai(engine, "claude-opus-5-6", true, "");
   const text = "Wieczorem przyszła mgła. Latarnik wspinał się po schodach wolno, licząc stopnie, choć znał je na pamięć. Na górze ktoś już był.";
   const created = (workId: string, shelf: string, title: string, body: string): AnyDraftEvent =>
     ({ id: `w${++n}`, at: "2026-12-21T10:00:00.000Z", device: "test", type: "work.created", payload: { workId, revisionId: `${workId}-1`, title, shelf, date: null, text: body, origin: "editor" } }) as AnyDraftEvent;

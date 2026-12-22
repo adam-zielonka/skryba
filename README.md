@@ -86,7 +86,7 @@ Wszystkie zmienne z opisem są w [.env.example](.env.example). Najważniejsze:
 | --- | --- |
 | `SKRYBA_DATA_DIR` | Katalog z bazą i załącznikami. To jego kopie zapasowe chronią Twoje teksty. |
 | `ANTHROPIC_API_KEY` | Klucz API Claude. Bez niego działa wszystko poza funkcjami Claude. |
-| `SKRYBA_MODEL` | Model Claude, gdy autor nie wybrał innego w ustawieniach aplikacji (domyślnie `claude-opus-5-5`). |
+| `SKRYBA_MODEL` | Model Claude, gdy autor nie wybrał innego w ustawieniach aplikacji (domyślnie `claude-opus-5-6`). |
 | `SKRYBA_AUTHOR_NOTE` | Kilka zdań o Tobie i Twoim pisaniu, dołączanych do próśb do Claude. |
 | `SKRYBA_WHISPER_CMD` | Polecenie przepisujące nagrania; `{file}` to ścieżka pliku, tekst na standardowe wyjście. |
 

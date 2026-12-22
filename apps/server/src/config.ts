@@ -51,7 +51,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     auth,
     ai: {
       apiKeyPresent: Boolean(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN),
-      model: env.SKRYBA_MODEL ?? "claude-opus-5-5",
+      model: env.SKRYBA_MODEL ?? "claude-opus-5-6",
       authorNote: env.SKRYBA_AUTHOR_NOTE?.trim() || DEFAULT_AUTHOR_NOTE,
     },
     whisperCommand: env.SKRYBA_WHISPER_CMD?.trim() || null,
