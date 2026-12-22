@@ -11,9 +11,9 @@ Interfejs i komunikaty są po polsku.
   jedynym źródłem prawdy; stan biblioteki powstaje z jego odtworzenia.
 - `apps/web` — React + CodeMirror. Zmiany idą do lokalnej kolejki (IndexedDB)
   i dopiero potem na serwer, więc pisanie działa bez sieci.
-  - `src/shell` — pasek boczny, dolne zakładki telefonu, wyszukiwarka (Ctrl/⌘K).
-  - `src/views` — Dziś, Pisanie, książka, dziennik, teczka, ustawienia i statystyki
-    (dwa ostatnie jako okno nad bieżącym widokiem, `components/Overlay.tsx`); `src/components` — edytor
+  - `src/shell` — pasek boczny, dolne zakładki telefonu, szybkie przejście (Ctrl/⌘K).
+  - `src/views` — Dziś, Pisanie, książka, dziennik, teczka, wyszukiwanie, ustawienia i statystyki
+    (trzy ostatnie jako okno nad bieżącym widokiem, `components/Overlay.tsx`); `src/components` — edytor
     z narzędziami, Zebrane, ustawienia i części wspólne (`shelf.tsx`, `bits.tsx`).
   - `src/components/ui` — komponenty shadcn/ui (styl radix-nova) z kolorami
     z `src/styles.css`. Nowe elementy interfejsu buduj z nich, nie od zera.
@@ -56,6 +56,24 @@ Interfejs i komunikaty są po polsku.
   w `packages/core/src/assistant.ts`; serwer pyta o nie przy każdym wywołaniu (`Ai.choice`).
   Nowe wywołanie Claude podaje `task`, nie własny poziom namysłu. Odpowiedzi narzędzi wracają
   przez `slowJson` w `apps/server/src/http.ts`, bo pośrednik przed serwerem zrywa ciche połączenia.
+- Wyszukiwanie (`packages/core/src/search`) działa na kopii biblioteki w przeglądarce, więc także bez
+  sieci i w wersji pokazowej. `SearchIndex` to słownik słów i tablice ich numerów dla każdego tekstu;
+  `sync` dogania bibliotekę po tożsamości obiektów (`apply` zostawia nietknięte teksty tymi samymi
+  obiektami), a `apps/web/src/lib/search.ts` buduje indeks w tle małymi porcjami. Nic z indeksu nie
+  trafia do dziennika zdarzeń ani na dysk. Składnię zapytań opisuje `query.ts`.
+- Odmiana w wyszukiwaniu to trzy warstwy w `search/tokens.ts` (`stemsOf`): krótka lista form
+  nieregularnych (`irregular-pl.ts`: sen – snu), stemmer Snowball przeniesiony ręcznie
+  (`stem-pl.ts`, licencja w `LICENSES/snowball.txt`) i poprawki po nim (`unify`). Słowo może mieć
+  rdzeń dodatkowy, gdy forma nie mówi, od czego pochodzi („ręce”: ręka; „ulice”: ulica); dopasowanie
+  przez taki rdzeń waży mniej. Każda poprawka musi działać na wszystkie rdzenie jednakowo, inaczej
+  rozdzieli formy, które dotąd były razem; zmianę sprawdza test rodzin wyrazów w `test/search.test.ts`.
+- Literówki wyszukiwarka wybacza tylko słowu, którego w bibliotece nie ma wcale, i zawsze mówi o tym
+  wprost (`corrections`). Wyniki mają poziomy: wszystkie słowa, podobne słowa, część słów; przy
+  części słów nie liczą się słowa pomocnicze (`stopwords-pl.ts`).
+- Pytanie do całej biblioteki (`apps/server/src/library.ts`) to dwa wywołania Claude: najpierw słowa
+  do szukania, potem odpowiedź z fragmentów, które wybrała ta sama wyszukiwarka (`findPassages`).
+  Do Claude idą tylko te fragmenty, nigdy cała biblioteka. Cytat ze źródła jest sprawdzany w tekście
+  (`locateQuote`); niedosłowny znika, zostaje wskazanie miejsca.
 - Ustawienia są dwojakie: wspólne dla urządzeń (zdarzenie `prefs.set`, np. dzienny cel)
   i lokalne dla urządzenia (`apps/web/src/lib/prefs.ts`: paleta, skład tekstu w edytorze).
 - Kolory serii na wykresach (`--chart-*`, `--heat-*` w `styles.css`) są sprawdzone pod

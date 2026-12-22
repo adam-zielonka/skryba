@@ -18,7 +18,7 @@ test("bez ustawień działa model serwera i namysł dobrany do zadania", () => {
 
 test("jeden wybór dla wszystkich zadań, z pominiętym polem zostającym domyślnym", () => {
   let lib = fold(emptyLibrary(), set({ all: { model: "claude-fable-5-2", effort: "xhigh" } }));
-  for (const task of ["proofread", "define", "coherence", "ask", "photo", "filing"] as const) {
+  for (const task of ["proofread", "define", "coherence", "ask", "library", "photo", "filing"] as const) {
     assert.deepEqual(aiChoice(lib.prefs.ai, task, "claude-opus-5-5"), { model: "claude-fable-5-2", effort: "xhigh" });
   }
   // sam model: namysł dalej dobiera się do zadania

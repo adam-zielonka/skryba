@@ -157,6 +157,7 @@ export const remoteBackend: Backend = {
   define: (word, context) => postSlow("/api/ai/define", { word, context }),
   coherence: (workId, text, focus, withShelf) => postSlow("/api/ai/coherence", { workId, text, focus, withShelf }),
   ask: (workId, text, question) => postSlow("/api/ai/ask", { workId, text, question }),
+  askLibrary: (question, shelves) => postSlow("/api/ai/library", { question, shelves }),
 };
 
 export type { LinkStatus };

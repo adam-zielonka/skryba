@@ -8,7 +8,8 @@ import { Inbox } from "./components/Inbox.tsx";
 import { WorkView } from "./components/WorkView.tsx";
 import { NewShelfDialog } from "./components/shelf.tsx";
 import { Hint, Spinner } from "./components/ui.tsx";
-import { type Route, go, href, isOverlay, useRoute } from "./lib/router.ts";
+import { type Route, currentRoute, go, href, isOverlay, useRoute } from "./lib/router.ts";
+import { warmSearch } from "./lib/search.ts";
 import { AppSidebar } from "./shell/AppSidebar.tsx";
 import { CommandPalette } from "./shell/CommandPalette.tsx";
 import { MobileTabs } from "./shell/MobileTabs.tsx";
@@ -18,16 +19,37 @@ import { BookView } from "./views/Book.tsx";
 import { CollectionView } from "./views/Collection.tsx";
 import { Home } from "./views/Home.tsx";
 import { JournalView } from "./views/Journal.tsx";
+import { SearchView } from "./views/Search.tsx";
 import { SettingsView } from "./views/Settings.tsx";
 import { StatsView } from "./views/Stats.tsx";
 import { Writing } from "./views/Writing.tsx";
 
 const SIDEBAR_KEY = "skryba.sidebar";
 
+/** Pełne wyszukiwanie; zaznaczony kawałek tekstu staje się szukanym wyrażeniem. */
+function openSearch(): void {
+  // Już otwarte: skrót wraca do pola, nie kasuje zapytania.
+  if (currentRoute().name === "search") {
+    const field = document.querySelector<HTMLInputElement>('input[role="searchbox"]');
+    field?.focus();
+    field?.select();
+    return;
+  }
+  const picked = (window.getSelection()?.toString() ?? "").trim();
+  const phrase = picked && picked.length <= 80 && !picked.includes("\n") ? picked.replace(/["„”“]/g, "") : "";
+  go(phrase ? { name: "search", query: /\s/.test(phrase) ? `"${phrase}"` : phrase } : { name: "search" });
+}
+
+/** Czy fokus jest w miejscu, w którym się pisze: tam „/” jest zwykłym znakiem. */
+function typingSomewhere(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
+}
+
 export function App() {
   const state = useSync();
   const address = useRoute();
-  // Ustawienia i statystyki są oknem nad ostatnim zwykłym widokiem; pod spodem zostaje to, co było.
+  // Ustawienia, statystyki i wyszukiwanie są oknem nad ostatnim zwykłym widokiem; pod spodem zostaje to, co było.
   const background = useRef<Route>({ name: "home" });
   if (!isOverlay(address)) background.current = address;
   const route = background.current;
@@ -62,14 +84,27 @@ export function App() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
+      const mod = event.metaKey || event.ctrlKey;
+      if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setSearching((open) => !open);
+      } else if ((mod && event.shiftKey && !event.altKey && event.key.toLowerCase() === "f") || (event.key === "/" && !mod && !event.altKey && !typingSomewhere(event.target))) {
+        event.preventDefault();
+        // Edytor ma własne „znajdź w tekście” pod Ctrl+F i brałby ten skrót za swój.
+        event.stopPropagation();
+        setSearching(false);
+        openSearch();
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    // Faza przechwytywania: skrót ma zadziałać, zanim zobaczy go edytor.
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
+
+  // Indeks wyszukiwarki buduje się w tle, gdy tylko biblioteka jest na miejscu.
+  useEffect(() => {
+    if (state.ready) warmSearch();
+  }, [state.ready]);
 
   // Komunikaty znikają same; dłuższe zostają dłużej.
   const notice = state.notice;
@@ -82,7 +117,8 @@ export function App() {
   const shell = useMemo<Shell>(
     () => ({
       capture: () => setCapturing(true),
-      search: () => setSearching(true),
+      search: openSearch,
+      jump: () => setSearching(true),
       newShelf: setNewShelf,
       focus,
       setFocus,
@@ -164,7 +200,7 @@ export function App() {
               {shelf?.kind === "book" && <BookView key={shelf.name} shelf={shelf} library={state.library} />}
               {shelf?.kind === "journal" && <JournalView key={shelf.name} shelves={shelves} current={shelf} />}
               {shelf?.kind === "collection" && <CollectionView key={shelf.name} shelf={shelf} />}
-              {route.name === "work" && work && !work.trashed && <WorkView key={work.id} work={work} />}
+              {route.name === "work" && work && !work.trashed && <WorkView key={work.id} work={work} find={route.find} at={route.at} />}
               {route.name === "inbox" && <Inbox />}
             </div>
             {!writing && <MobileTabs active={tab} inboxCount={inboxCount} />}
@@ -173,6 +209,7 @@ export function App() {
 
         {address.name === "settings" && <SettingsView section={address.section ?? null} library={state.library} shelves={shelves} onClose={() => go(route)} />}
         {address.name === "stats" && <StatsView library={state.library} shelves={shelves} onClose={() => go(route)} />}
+        {address.name === "search" && <SearchView initial={address.query ?? ""} library={state.library} shelves={shelves} onClose={() => go(route)} />}
         <CommandPalette open={searching} onOpenChange={setSearching} library={state.library} shelves={shelves} />
         {capturing && <CaptureSheet onClose={() => setCapturing(false)} stay={writing} />}
         {newShelf && <NewShelfDialog initialKind={newShelf} onClose={() => setNewShelf(null)} />}

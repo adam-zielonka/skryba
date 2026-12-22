@@ -14,6 +14,55 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.12.0 — 2026-12-22
+
+### Nowe
+
+- **Wyszukiwanie w całej bibliotece.** Nowy widok pod przyciskiem „Szukaj…”, klawiszem `/`
+  albo Ctrl/⌘+Shift+F (zaznaczony w tekście fragment od razu staje się szukanym wyrażeniem);
+  na telefonie pod lupą na stronie „Dziś”. Wyniki pojawiają się w trakcie pisania, z fragmentami
+  tekstu i wyróżnionymi słowami, liczbą tekstów i trafień. Na komputerze obok listy stoi podgląd
+  całego tekstu, po którym można przechodzić od trafienia do trafienia, zanim się go otworzy.
+- **Polska odmiana.** Słowo wystarczy wpisać w jednej formie: „droga” znajdzie „w drodze”,
+  „ręka” — „w ręce”, „sen” — „snu” i „śnie”, „moment” — „w tym momencie”, „rozdział” —
+  „w rozdziale”. Wielkość liter i polskie znaki nie mają znaczenia („zolw” znajdzie „żółwia”).
+- **Literówki.** Gdy wpisanego słowa nie ma w bibliotece wcale, Skryba pokazuje wyniki dla
+  najbliższego słowa i mówi o tym wprost: „Nie ma słowa «latrania». Pokazuję podobne: latarnia”.
+  Słowo, które w bibliotece jest, nie ściąga podobnych („morze” nie pokaże „może”).
+- **Zapis zapytań.** `"dokładne wyrażenie"`, `-bez tego słowa`, `począt*`, `morze LUB ocean`,
+  `tytuł:burza`, `w:Sennik`, `#etykieta`, `miejsce:Hel`, `data:2026-07`, `od:` i `do:`.
+  Ściągawka jest w widoku wyszukiwania; obok są filtry: rodzaj zbioru, zbiór z liczbą wyników,
+  kolejność (najtrafniejsze, najnowsze, najstarsze) i „też w koszu”. Szukane są też zapiski
+  czekające w Zebranych.
+- **Otwarty tekst pamięta, czego szukano.** Tekst otwiera się na wybranym trafieniu, wszystkie
+  są wyróżnione, a pasek nad tekstem prowadzi do następnego i poprzedniego. „Wstecz” wraca
+  do tych samych wyników.
+- **Zapytaj Claude.** Pytanie wpisane zwykłym zdaniem („w którym wpisie była burza nad morzem?”)
+  można przekazać Claude. Claude dobiera słowa do szukania, dostaje fragmenty, które znalazła
+  wyszukiwarka, i odpowiada na ich podstawie, wskazując teksty i cytaty; kliknięcie cytatu otwiera
+  tekst w tym miejscu. Do Claude trafia pytanie i znalezione fragmenty, nie cała biblioteka.
+  Model i namysł dla tych pytań ustawia się osobno: Ustawienia → Claude → „Pytania do biblioteki”.
+- **Szybkie przejście (Ctrl/⌘K)** korzysta z tej samej wyszukiwarki: pokazuje kilka najlepszych
+  tekstów z fragmentem i prowadzi do pełnych wyników.
+
+### Jak to działa
+
+- Wyszukiwarka pracuje na kopii biblioteki w przeglądarce: odpowiada w kilka milisekund,
+  działa bez sieci i w wersji pokazowej, a zwykłe szukanie niczego nie wysyła. Indeks powstaje
+  w tle po otwarciu aplikacji i nie jest nigdzie zapisywany.
+- Gdy żaden tekst nie ma wszystkich wpisanych słów, wyniki pokazują te, w których jest część —
+  pod nagłówkiem „Pasuje tylko część słów” i bez liczenia słów pomocniczych („w”, „się”, „czy”).
+- Odmianę liczy algorytm Snowball dla języka polskiego, uzupełniony o wymiany głosek i listę
+  najczęstszych form nieregularnych. Rzadkie formy nieregularne spoza listy (np. „orzeł” – „orła”)
+  mogą wymagać wpisania drugiej formy.
+
+### Dla prowadzących serwer
+
+- Nowe wywołania Claude zapisują zużycie pod nazwą „biblioteka”. Jedno pytanie to dwa wywołania:
+  krótkie (dobór słów) i właściwe (odpowiedź z fragmentów, do ok. 18 tys. znaków tekstu).
+- Ustawienia Claude mają nową grupę zadań `library`. Starszy serwer odrzuci zdarzenie `prefs.set`
+  z wyborem modelu dla tej grupy, więc po takim wyborze nie cofaj serwera poniżej 0.12.0.
+
 ## 0.11.1 — 2026-12-21
 
 ### Poprawione

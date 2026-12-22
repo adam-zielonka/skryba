@@ -4,6 +4,7 @@ import type {
   BlobRef,
   CoherenceResult,
   DefinitionResult,
+  LibraryAnswer,
   PostEventsResponse,
   ProofreadResult,
   RevisionMeta,
@@ -34,6 +35,8 @@ export interface Backend {
   define(word: string, context: string): Promise<DefinitionResult>;
   coherence(workId: string, text: string, focus: string | null, withShelf: boolean): Promise<CoherenceResult>;
   ask(workId: string, text: string, question: string): Promise<AskResult>;
+  /** Pytanie do całej biblioteki; `shelves` zawęża je do wskazanych zbiorów. */
+  askLibrary(question: string, shelves: string[] | null): Promise<LibraryAnswer>;
 }
 
 export class BackendError extends Error {

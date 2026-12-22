@@ -116,18 +116,150 @@ test("strona główna prowadzi do książek, dzienników i zebranych zapisków",
   expect(groups).toEqual(["Książki", "Teczki", "Dzienniki"]);
 });
 
-test("wyszukiwarka pod Ctrl+K znajduje tekst bez polskich znaków", async () => {
+test("szybkie przejście pod Ctrl+K znajduje tekst bez polskich znaków i otwiera go na trafieniu", async () => {
   await act(async () => {
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", ctrlKey: true, bubbles: true }));
   });
   const input = document.querySelector('[data-slot="command-input"]');
   expect(input).not.toBeNull();
   await type(input, "dziewczynka zoltym");
-  const items = [...document.querySelectorAll('[data-slot="command-item"]')].map((el) => el.textContent ?? "");
-  expect(items).toHaveLength(1);
-  expect(items[0]).toContain("Latarnik");
-  await click(document.querySelector('[data-slot="command-item"]') as Element);
-  expect(location.hash).toBe("#/w/latarnik");
+  const items = () => [...document.querySelectorAll('[data-slot="command-item"]')];
+  // jeden tekst i przejście do pełnego wyszukiwania
+  expect(items()).toHaveLength(2);
+  expect(items()[0]?.textContent).toContain("Latarnik");
+  expect([...(items()[0]?.querySelectorAll("mark.hit") ?? [])].map((mark) => mark.textContent)).toEqual(["Dziewczynka", "żółtym"]);
+  expect(items()[1]?.textContent).toContain("w całej bibliotece");
+  await click(items()[0] as Element);
+  await until(() => location.hash.startsWith("#/w/latarnik?szukaj=dziewczynka%20zoltym&m="), "tekst z wyróżnieniami");
+  await until(() => host.querySelectorAll(".cm-hit").length === 2, "wyróżnienia w edytorze");
+});
+
+const searchInput = () => document.querySelector('input[aria-label="Szukaj w bibliotece"]');
+const searchHits = () => [...document.querySelectorAll('[data-testid="search-hit"]')];
+const marksOf = (element: Element | undefined) => [...(element?.querySelectorAll("mark.hit") ?? [])].map((mark) => mark.textContent?.toLowerCase() ?? "");
+
+test("wyszukiwanie: odmiana słów i wyróżnione fragmenty, a otwarty tekst prowadzi od trafienia do trafienia", async () => {
+  // „/” poza polem tekstowym otwiera wyszukiwanie
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true }));
+  });
+  await until(() => searchInput() !== null, "pole szukania");
+  expect(location.hash).toBe("#/szukaj");
+  expect(page()).toContain("Jak szukać");
+
+  await type(searchInput(), "latarnik mgly");
+  await until(() => searchHits().length > 0, "wyniki");
+  expect(searchHits()[0]?.textContent).toContain("Latarnik");
+  // „mgly” bez polskich znaków znajduje „mgły” i „mgła”
+  expect(marksOf(searchHits()[0])).toEqual(expect.arrayContaining(["latarnik", "mgły", "mgła"]));
+  expect(document.querySelector('[data-testid="search-summary"]')?.textContent).toMatch(/^\d+ tekst/);
+
+  // na szerokim ekranie obok listy stoi podgląd całego tekstu ze wszystkimi trafieniami
+  const preview = () => document.querySelector('[data-testid="search-preview"]');
+  await until(() => preview() !== null, "podgląd");
+  expect(preview()?.textContent).toContain("Dziewczynka w żółtym płaszczu");
+  const inPreview = preview()?.querySelectorAll("mark.hit").length ?? 0;
+  expect(inPreview).toBeGreaterThan(3);
+  expect(preview()?.querySelector('[data-testid="preview-counter"]')?.textContent).toBe(`1 z ${inPreview}`);
+  await click(button("Następne trafienie", preview() as Element));
+  expect(preview()?.querySelector('[data-testid="preview-counter"]')?.textContent).toBe(`2 z ${inPreview}`);
+  expect(preview()?.querySelectorAll("mark.hit[data-active]")).toHaveLength(1);
+
+  await click(button(/^Otwórz tekst/, preview() as Element));
+  await until(() => location.hash.startsWith("#/w/latarnik?szukaj=latarnik%20mgly"), "otwarty tekst");
+  await until(() => host.querySelectorAll(".cm-hit").length > 2, "wyróżnienia w edytorze");
+  const count = () => host.querySelector('[data-testid="find-count"]')?.textContent ?? "";
+  const total = host.querySelectorAll(".cm-hit").length;
+  // tekst otwiera się na trafieniu wybranym w podglądzie
+  expect(total).toBe(inPreview);
+  expect(count()).toBe(`2 z ${total}`);
+  expect(host.querySelectorAll(".cm-hit-active")).toHaveLength(1);
+  await click(button("Następne trafienie", host));
+  expect(count()).toBe(`3 z ${total}`);
+  await click(button("Poprzednie trafienie", host));
+  await click(button("Poprzednie trafienie", host));
+  await click(button("Poprzednie trafienie", host));
+  expect(count()).toBe(`${total} z ${total}`);
+
+  // „wstecz” wraca do tych samych wyników
+  await act(async () => {
+    history.back();
+  });
+  await until(() => location.hash === "#/szukaj/latarnik%20mgly", "powrót do wyników");
+  await until(() => searchHits().length > 0, "wyniki po powrocie");
+  await act(async () => {
+    history.forward();
+  });
+  await until(() => location.hash.startsWith("#/w/latarnik?szukaj="), "znów w tekście");
+
+  // zdjęcie wyróżnień zostawia tekst pod zwykłym adresem
+  await click(button("Zdejmij wyróżnienia szukanych słów"));
+  await until(() => location.hash === "#/w/latarnik", "zwykły adres tekstu");
+  expect(host.querySelectorAll(".cm-hit")).toHaveLength(0);
+  expect(host.querySelector('[data-testid="find-bar"]')).toBeNull();
+});
+
+test("wyszukiwanie: wyrażenie w cudzysłowie, literówka, wykluczenie, rodzaj zbioru i kosz", async () => {
+  await visit("#/szukaj");
+  await until(() => searchInput() !== null, "pole szukania");
+
+  // wyrażenie: dokładnie te słowa obok siebie
+  await type(searchInput(), '"sto dwadzieścia trzy"');
+  await until(() => searchHits().length === 1, "jeden tekst z wyrażeniem");
+  expect(marksOf(searchHits()[0])).toContain("sto dwadzieścia trzy");
+
+  // literówka: słowa nie ma w bibliotece, więc pokazują się podobne, z wyjaśnieniem
+  await type(searchInput(), "latrania");
+  await until(() => page().includes("Pokazuję podobne"), "podpowiedź poprawki");
+  expect(searchHits().length).toBeGreaterThan(0);
+  expect(page()).toContain("Podobne słowa");
+
+  // wykluczenie zdejmuje teksty z tym słowem
+  await type(searchInput(), "latarnia");
+  await until(() => searchHits().length > 1 && !page().includes("Pokazuję podobne"), "wyniki dla latarni");
+  const all = searchHits().length;
+  // trafienie poza treścią mówi, gdzie jest: tu w miejscu pisania
+  expect(page()).toContain("Miejsce: Rozewie, pod latarnią");
+  await type(searchInput(), "latarnia -tęsknota");
+  await until(() => searchHits().length === all - 1, "o jeden tekst mniej");
+
+  // rodzaj zbioru: same dzienniki
+  await type(searchInput(), "latarnia");
+  await until(() => searchHits().length === all, "znów wszystkie");
+  await click(button("Dzienniki"));
+  await until(() => searchHits().length > 0 && searchHits().length < all, "tylko dzienniki");
+  expect(searchHits().every((hit) => hit.textContent?.includes("Podróże"))).toBe(true);
+  await click(button("Wszystko"));
+  await until(() => searchHits().length === all, "wszystkie rodzaje");
+
+  // tekst w koszu jest poza wynikami, dopóki autor nie poprosi
+  await act(async () => {
+    sync.dispatch("work.trashed", { workId: "pod1" });
+  });
+  await until(() => searchHits().length === all - 1, "bez tekstu z kosza");
+  await click(button("Też w koszu"));
+  await until(() => searchHits().length === all, "z koszem");
+  expect(page()).toContain("w koszu");
+
+  // nic nie pasuje: jasny komunikat zamiast pustej listy
+  await type(searchInput(), "hipopotam");
+  await until(() => page().includes("Nic nie pasuje do „hipopotam”"), "brak wyników");
+});
+
+test("wyszukiwanie: pytanie do Claude daje odpowiedź ze źródłami, a źródło otwiera tekst na cytacie", async () => {
+  await visit("#/szukaj/kto%20pilnuje%20latarni");
+  await until(() => searchInput() !== null, "pole szukania");
+  expect((searchInput() as HTMLInputElement).value).toBe("kto pilnuje latarni");
+  await click(button(/Zapytaj Claude/));
+  const answer = () => document.querySelector('[data-testid="search-answer"]');
+  await until(() => answer()?.textContent?.includes("przykładowa odpowiedź") ?? false, "odpowiedź");
+  const sources = [...(answer()?.querySelectorAll("ol button") ?? [])];
+  expect(sources.length).toBeGreaterThan(0);
+  expect(answer()?.textContent).toContain("„");
+  await click(sources[0] as Element);
+  await until(() => /^#\/w\/[^?]+\?szukaj=%22/.test(location.hash), "tekst otwarty na cytacie");
+  await until(() => host.querySelectorAll(".cm-hit").length > 0, "cytat wyróżniony w tekście");
+  expect(host.querySelector('[data-testid="find-count"]')?.textContent).toMatch(/^1 z \d+$/);
 });
 
 test("książka: konspekt trzyma kolejność, przyjmuje nowe rozdziały i daje się przestawiać", async () => {
@@ -492,7 +624,7 @@ test("ustawienia: model i rozumowanie Claude raz dla wszystkich albo osobno dla 
   await click(scope.find((el) => el.textContent?.includes("Osobno")) as Element);
   expect(library().prefs.ai?.perTask).toBe(true);
   expect(library().prefs.ai?.tasks?.photo).toEqual({ model: "claude-sonnet-5-5", effort: "high" });
-  expect(selects("Model: ")).toEqual(["Model: Korekta", "Model: Słownik", "Model: Spójność", "Model: Pytania do tekstu", "Model: Zdjęcia rękopisów", "Model: Porządkowanie zapisków"]);
+  expect(selects("Model: ")).toEqual(["Model: Korekta", "Model: Słownik", "Model: Spójność", "Model: Pytania do tekstu", "Model: Pytania do biblioteki", "Model: Zdjęcia rękopisów", "Model: Porządkowanie zapisków"]);
 
   await act(async () => {
     sync.dispatch("prefs.set", { ai: { ...library().prefs.ai, tasks: { ...library().prefs.ai?.tasks, define: { model: "claude-haiku-5-5" } } } });

@@ -1,4 +1,4 @@
-import { BookOpenText, CalendarDays, ChartColumn, Flame, FolderOpen, Inbox, PenLine, Plus, Settings } from "lucide-react";
+import { BookOpenText, CalendarDays, ChartColumn, Flame, FolderOpen, Inbox, PenLine, Plus, Search, Settings } from "lucide-react";
 import { useMemo } from "react";
 import { type Library, type ShelfView, type Work, excerpt, goalProgress, manuscript, onThisDay, streaks } from "@skryba/core";
 import { Button } from "@/components/ui/button";
@@ -114,6 +114,11 @@ export function Home({ library, shelves, inboxCount }: { library: Library; shelv
 
   const settings = (
     <div className="flex md:hidden">
+      <Button asChild variant="ghost" size="icon">
+        <a href={href({ name: "search" })} aria-label="Szukaj w bibliotece">
+          <Search />
+        </a>
+      </Button>
       <Button asChild variant="ghost" size="icon">
         <a href={href({ name: "stats" })} aria-label="Statystyki">
           <ChartColumn />

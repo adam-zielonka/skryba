@@ -60,6 +60,7 @@ import { deviceName, setDeviceName } from "../device.ts";
 import { act } from "../lib/actions.ts";
 import { formatRelative, plural } from "../lib/history.ts";
 import { KIND_META, titleOf } from "../lib/meta.ts";
+import snowballLicense from "../../../../LICENSES/snowball.txt?raw";
 import { DEFAULT_PREFS, FONTS, LIMITS, PALETTES, type Palette, resetTypography, setPrefs, usePrefs } from "../lib/prefs.ts";
 import { type SettingsSection, go, href } from "../lib/router.ts";
 import { type Theme, getTheme, setTheme } from "../lib/theme.ts";
@@ -82,7 +83,7 @@ const SECTIONS: SectionMeta[] = [
   { id: "biblioteka", label: "Biblioteka", icon: LibraryBig, group: "Warsztat", keywords: "zbiory książki dzienniki teczki liczba tekstów słów rodzaj zbioru" },
   { id: "claude", label: "Claude i dyktowanie", icon: Sparkles, group: "Warsztat", keywords: "claude api klucz model rozumowanie namysł haiku sonnet opus fable korekta słownik spójność zdjęcia przepisywanie nagrań whisper zużycie koszt logowanie konto" },
   { id: "kosz", label: "Kosz", icon: Trash, group: "Warsztat", keywords: "usunięte teksty przywróć" },
-  { id: "o-projekcie", label: "O projekcie", icon: Info, group: "Skryba", keywords: "wersja aktualizacja aktualizacje sprawdź nowa wersja licencja kod źródłowy github błąd pomysł wersja pokazowa" },
+  { id: "o-projekcie", label: "O projekcie", icon: Info, group: "Skryba", keywords: "wersja aktualizacja aktualizacje sprawdź nowa wersja licencja licencje snowball kod źródłowy github błąd pomysł wersja pokazowa" },
 ];
 
 const THEMES: { value: Theme; label: string; hint: string }[] = [
@@ -759,6 +760,9 @@ function UpdateButton() {
   );
 }
 
+/** Tekst licencji idzie razem z aplikacją, tak jak wymaga tego licencja BSD. */
+const SNOWBALL_LICENSE = snowballLicense.slice(snowballLicense.indexOf("Copyright")).trim();
+
 /** Czym jest Skryba, która wersja działa i gdzie szukać kodu. */
 function About() {
   const { version, commit, license, repository, demo } = __PROJECT__;
@@ -778,7 +782,8 @@ function About() {
         <p className="text-sm leading-relaxed text-muted-foreground">
           Skryba jest wolnym oprogramowaniem: każdy może uruchomić ją na własnym serwerze i zmieniać według potrzeb. Teksty zostają w bazie
           tego serwera. Do Claude trafia tylko to, co wyślesz narzędziem — korektą, słownikiem, pytaniem o spójność albo zdjęciem do
-          przepisania.
+          przepisania. Pytanie do całej biblioteki wysyła samo pytanie i fragmenty tekstów, które znalazła do niego wyszukiwarka;
+          zwykłe wyszukiwanie nie wysyła niczego.
         </p>
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
           <dt className="text-muted-foreground">Wersja</dt>
@@ -794,6 +799,13 @@ function About() {
             </>
           )}
         </dl>
+        <details className="text-sm">
+          <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Licencje wykorzystanych rozwiązań</summary>
+          <p className="mt-2 leading-relaxed text-muted-foreground">
+            Odmianę słów w wyszukiwarce liczy algorytm Snowball dla języka polskiego, przeniesiony na TypeScript. Jego licencja:
+          </p>
+          <pre className="mt-2 max-h-64 overflow-auto rounded-lg border bg-muted/50 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">{SNOWBALL_LICENSE}</pre>
+        </details>
         <UpdateButton />
         {repository && (
           <div className="flex flex-wrap gap-2">

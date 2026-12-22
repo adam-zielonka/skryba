@@ -21,7 +21,7 @@ interface PanelProps {
 }
 
 /** Wspólny komunikat, gdy funkcje Claude nie są teraz dostępne. */
-function useAiBlocked(): string | null {
+export function useAiBlocked(): string | null {
   const { link, info } = useSync();
   if (link !== "online") return "Do tej funkcji potrzebne jest połączenie z serwerem. Pisać możesz bez niego.";
   if (info && !info.ai.available) return "Na serwerze nie ustawiono klucza API Anthropic, więc funkcje Claude są wyłączone.";

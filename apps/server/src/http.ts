@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 import { Hono } from "hono";
 import {
   MAX_BLOB_BYTES,
+  SearchIndex,
   type AnyDraftEvent,
   type PostEventsRequest,
   type RevisionList,
@@ -17,6 +18,7 @@ import { AiError } from "./ai.ts";
 import type { Verifier } from "./auth.ts";
 import type { CaptureProcessor } from "./captures.ts";
 import type { Engine } from "./engine.ts";
+import { askLibrary } from "./library.ts";
 import type { Store } from "./store.ts";
 
 const BLOB_MIME = /^(image\/(jpeg|png|webp|gif)|audio\/[\w.+-]+|video\/(webm|mp4))$/;
@@ -95,6 +97,8 @@ type Env = { Variables: { user: string } };
 export function createApp(deps: AppDeps): Hono<Env> {
   const { engine, store, ai, captures, verify, webDir } = deps;
   const app = new Hono<Env>();
+  /** Indeks do pytań o całą bibliotekę; powstaje przy pierwszym pytaniu i dogania zmiany przy kolejnych. */
+  const searchIndex = new SearchIndex();
 
   app.get("/healthz", (c) => c.text("ok"));
   app.get("/robots.txt", (c) => c.text("User-agent: *\nDisallow: /\n"));
@@ -240,6 +244,14 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const question = typeof body.question === "string" ? body.question.trim().slice(0, 4000) : "";
     if (!question) return c.json({ error: "Wpisz pytanie." }, 400);
     return slowJson(() => ai.ask(work, text, question));
+  });
+
+  app.post("/api/ai/library", async (c) => {
+    const body = (await c.req.json()) as { question?: unknown; shelves?: unknown };
+    const question = typeof body.question === "string" ? body.question.trim().slice(0, 2000) : "";
+    if (!question) return c.json({ error: "Wpisz pytanie." }, 400);
+    const shelves = Array.isArray(body.shelves) ? body.shelves.filter((name): name is string => typeof name === "string").slice(0, 500) : null;
+    return slowJson(() => askLibrary(ai, searchIndex, () => engine.state, question, shelves));
   });
 
   // Adres do ponownego logowania: nawigacja tutaj omija pamięć podręczną aplikacji,

@@ -27,6 +27,13 @@ export interface EditorHandle {
   replace(from: number, to: number, insert: string): void;
   reveal(from: number, to: number): void;
   setMarks(marks: Mark[]): void;
+  /**
+   * Wyróżnia trafienia wyszukiwania; pusta lista zdejmuje wyróżnienia. Z `reveal` przewija do
+   * wskazanego trafienia i stawia przy nim kursor (bez przenoszenia fokusu).
+   */
+  setHits(hits: readonly (readonly [number, number])[], active: number, reveal?: boolean): void;
+  /** Położenie kursora w treści. */
+  cursor(): number;
   focus(): void;
 }
 
@@ -43,6 +50,28 @@ const marksField = StateField.define<DecorationSet>({
             .filter((m) => m.to > m.from)
             .sort((a, b) => a.from - b.from)
             .map((m) => Decoration.mark({ class: m.active ? "cm-suggestion-active" : "cm-suggestion" }).range(m.from, m.to)),
+        );
+      }
+    }
+    return next;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+const setHits = StateEffect.define<{ hits: readonly (readonly [number, number])[]; active: number }>();
+
+const hitsField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, transaction) {
+    let next = value.map(transaction.changes);
+    for (const effect of transaction.effects) {
+      if (effect.is(setHits)) {
+        next = Decoration.set(
+          effect.value.hits
+            .map(([from, to], index) => ({ from, to, index }))
+            .filter((hit) => hit.to > hit.from)
+            .sort((a, b) => a.from - b.from)
+            .map((hit) => Decoration.mark({ class: hit.index === effect.value.active ? "cm-hit cm-hit-active" : "cm-hit" }).range(hit.from, hit.to)),
         );
       }
     }
@@ -136,6 +165,7 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText }: 
           contentAttributes.of(attributes(getPrefs().spellcheck)),
           placeholder(placeholderText ?? "Zacznij pisać…"),
           marksField,
+          hitsField,
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !silent.current) onChangeRef.current(update.state.doc.toString());
           }),
@@ -211,6 +241,18 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText }: 
         if (!editor) return;
         const length = editor.state.doc.length;
         editor.dispatch({ effects: setMarks.of(marks.filter((m) => m.to <= length)) });
+      },
+      cursor: () => view.current?.state.selection.main.head ?? 0,
+      setHits(hits, active, reveal = true) {
+        const editor = view.current;
+        if (!editor) return;
+        const length = editor.state.doc.length;
+        const inside = hits.filter(([, to]) => to <= length);
+        const target = reveal ? inside[active] : undefined;
+        editor.dispatch({
+          effects: [setHits.of({ hits: inside, active }), ...(target ? [EditorView.scrollIntoView(target[0], { y: "center" })] : [])],
+          ...(target ? { selection: { anchor: target[0] } } : {}),
+        });
       },
       focus: () => view.current?.focus(),
     }),

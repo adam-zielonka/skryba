@@ -97,6 +97,25 @@ export interface AskResult {
   answer: string;
 }
 
+/** Tekst, na który Claude powołał się w odpowiedzi na pytanie o bibliotekę. */
+export interface LibrarySource {
+  workId: string;
+  title: string;
+  shelf: string;
+  date: string | null;
+  /** Dosłowny cytat z tekstu, na którym opiera się odpowiedź; pusty, gdy nie dało się go odnaleźć znak w znak. */
+  quote: string;
+  /** Położenie cytatu w treści, a bez cytatu początek fragmentu, który czytał Claude. */
+  at: number;
+}
+
+export interface LibraryAnswer {
+  answer: string;
+  sources: LibrarySource[];
+  /** Słowa, którymi Claude przeszukał bibliotekę, zanim odpowiedział. */
+  queries: string[];
+}
+
 export interface AiRequestBase {
   workId: string;
   /** Aktualna treść z edytora (może być nowsza niż zapisana wersja). */

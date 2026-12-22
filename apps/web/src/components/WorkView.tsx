@@ -14,12 +14,14 @@ import {
   Minimize2,
   MoreHorizontal,
   ScanSearch,
+  Search,
   SpellCheck,
   Trash2,
   TriangleAlert,
+  X,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type Origin, type ShelfView, type Work, type WorkRole, byEntryTime, countWords, manuscript, newId, shelfViews } from "@skryba/core";
+import { type Origin, type Range, type ShelfView, type Work, type WorkRole, byEntryTime, countWords, manuscript, matchRanges, newId, shelfViews } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -31,7 +33,8 @@ import { cn } from "@/lib/utils";
 import { act, dropIfUntouched, moveWorks } from "../lib/actions.ts";
 import { formatDay, formatRelative, plural } from "../lib/history.ts";
 import { ROLE_LABEL } from "../lib/meta.ts";
-import { type Route, go, href } from "../lib/router.ts";
+import { type Route, go, href, replaceRoute } from "../lib/router.ts";
+import { highlighterFor } from "../lib/search.ts";
 import { useShell } from "../shell/context.ts";
 import { sync, useSync } from "../sync.ts";
 import { AskPanel, CoherencePanel, DictionaryPanel, ProofreadPanel } from "./AiPanels.tsx";
@@ -56,7 +59,10 @@ const TOOLS: { name: PanelName; label: string; icon: typeof History }[] = [
   { name: "ask", label: "Zapytaj", icon: MessageCircleQuestion },
 ];
 
-export function WorkView({ work }: { work: Work }) {
+/** Po tylu milisekundach bez pisania wyróżnienia szukanych słów doganiają zmieniony tekst. */
+const HITS_REFRESH_MS = 400;
+
+export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z którego autor przyszedł: jego trafienia są wyróżnione. */ find?: string; /** Położenie trafienia, od którego zacząć. */ at?: number }) {
   const { library, link, pendingCount } = useSync();
   const shell = useShell();
   const [dialog, setDialog] = useState<"details" | "move" | null>(null);
@@ -110,6 +116,42 @@ export function WorkView({ work }: { work: Work }) {
     setIncoming(false);
   }, [workId]);
 
+  // Trafienia wyszukiwania w tym tekście. Bieżące to zawsze to, przy którym stoi kursor.
+  const highlighter = useMemo(() => (find ? highlighterFor(find) : null), [find]);
+  const [hitCount, setHitCount] = useState(0);
+  const [activeHit, setActiveHit] = useState(-1);
+  const hitsTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const paintHits = useCallback(
+    (pick: (ranges: Range[], cursor: number) => number, reveal: boolean) => {
+      const ranges = highlighter ? matchRanges(latest.current, highlighter) : [];
+      const active = ranges.length > 0 ? pick(ranges, editor.current?.cursor() ?? 0) : -1;
+      editor.current?.setHits(ranges, active, reveal);
+      setHitCount(ranges.length);
+      setActiveHit(active);
+    },
+    [highlighter],
+  );
+  const underCursor = useCallback((ranges: Range[], cursor: number) => ranges.findIndex(([from, to]) => from <= cursor && cursor <= to), []);
+
+  useEffect(() => {
+    paintHits((ranges) => {
+      if (at === undefined) return 0;
+      const index = ranges.findIndex(([, to]) => to > at);
+      return index < 0 ? ranges.length - 1 : index;
+    }, true);
+    return () => clearTimeout(hitsTimer.current);
+  }, [paintHits, at]);
+
+  const stepHit = (delta: 1 | -1) =>
+    paintHits((ranges, cursor) => {
+      if (delta > 0) {
+        const next = ranges.findIndex(([from]) => from > cursor);
+        return next < 0 ? 0 : next;
+      }
+      const previous = ranges.findLastIndex(([from]) => from < cursor);
+      return previous < 0 ? ranges.length - 1 : previous;
+    }, true);
+
   const onChange = useCallback(
     (text: string) => {
       latest.current = text;
@@ -118,8 +160,12 @@ export function WorkView({ work }: { work: Work }) {
       clearTimeout(idleTimer.current);
       idleTimer.current = setTimeout(commit, IDLE_SAVE_MS);
       maxTimer.current ??= setTimeout(commit, MAX_UNSAVED_MS);
+      if (highlighter) {
+        clearTimeout(hitsTimer.current);
+        hitsTimer.current = setTimeout(() => paintHits(underCursor, false), HITS_REFRESH_MS);
+      }
     },
-    [commit],
+    [commit, highlighter, paintHits, underCursor],
   );
 
   // Zapis przy wyjściu z utworu i gdy karta lub aplikacja znika z ekranu.
@@ -152,10 +198,11 @@ export function WorkView({ work }: { work: Work }) {
       base.current = work.headRevisionId;
       setWords(countWords(work.text));
       setIncoming(false);
+      paintHits(underCursor, false);
     } else {
       setIncoming(true);
     }
-  }, [work.headRevisionId, work.text]);
+  }, [work.headRevisionId, work.text, paintHits, underCursor]);
 
   // Odświeżanie napisu „zapisano … temu”.
   useEffect(() => {
@@ -182,6 +229,7 @@ export function WorkView({ work }: { work: Work }) {
     setWords(countWords(work.text));
     setDirty(false);
     setIncoming(false);
+    paintHits(underCursor, false);
   };
 
   const toggle = (name: PanelName) => {
@@ -363,6 +411,28 @@ export function WorkView({ work }: { work: Work }) {
           </header>
         )}
 
+        {find && !focus && (
+          <div className="flex shrink-0 items-center gap-1 border-b bg-muted/60 py-1 pr-1.5 pl-3 text-sm md:pl-5" role="search" aria-label="Szukane w tym tekście" data-testid="find-bar">
+            <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <a href={href({ name: "search", query: find })} className="min-w-0 truncate rounded px-1 font-medium hover:bg-accent" title="Wróć do wyników wyszukiwania">
+              {find}
+            </a>
+            <span className="shrink-0 text-xs text-muted-foreground tabular-nums" aria-live="polite" data-testid="find-count">
+              {hitCount === 0 ? "brak w treści" : activeHit >= 0 ? `${activeHit + 1} z ${hitCount}` : plural(hitCount, "trafienie", "trafienia", "trafień")}
+            </span>
+            <span className="flex-1" />
+            <Button variant="ghost" size="icon-sm" disabled={hitCount === 0} onClick={() => stepHit(-1)} aria-label="Poprzednie trafienie">
+              <ChevronLeft className="rotate-90" />
+            </Button>
+            <Button variant="ghost" size="icon-sm" disabled={hitCount === 0} onClick={() => stepHit(1)} aria-label="Następne trafienie">
+              <ChevronRight className="rotate-90" />
+            </Button>
+            <Button variant="ghost" size="icon-sm" onClick={() => replaceRoute({ name: "work", workId })} aria-label="Zdejmij wyróżnienia szukanych słów">
+              <X />
+            </Button>
+          </div>
+        )}
+
         {work.conflict && (
           <Banner>
             <span>Ten tekst zapisano równolegle na dwóch urządzeniach. Obie wersje są w historii — nic nie przepadło.</span>
@@ -415,6 +485,7 @@ export function WorkView({ work }: { work: Work }) {
                   setWords(countWords(text));
                   setDirty(false);
                   setSelectedRevision(null);
+                  paintHits(underCursor, false);
                 }}
               />
             </div>

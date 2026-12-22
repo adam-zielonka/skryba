@@ -38,7 +38,6 @@ export function AppSidebar({
   state: SyncState;
 }) {
   const shell = useShell();
-  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 
   const group = (kind: ShelfKind) => {
     const list = shelves.filter((s) => s.kind === kind);
@@ -112,7 +111,7 @@ export function AppSidebar({
           </Button>
           <Button variant="outline" onClick={shell.search} className="justify-start bg-background text-muted-foreground">
             <Search data-icon="inline-start" /> <span className="flex-1 text-left">Szukaj…</span>
-            <Kbd>{mac ? "⌘K" : "Ctrl K"}</Kbd>
+            <Kbd>/</Kbd>
           </Button>
         </div>
       </SidebarHeader>

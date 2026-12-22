@@ -2,12 +2,14 @@ import {
   type AnyDraftEvent,
   type Library,
   type RevisionMeta,
+  SearchIndex,
   type ServerMessage,
   type StoredEvent,
   type Suggestion,
   apply,
   countWords,
   emptyLibrary,
+  findPassages,
   newId,
   validate,
 } from "@skryba/core";
@@ -348,7 +350,7 @@ function seed(): AnyDraftEvent[] {
   }
 
   // Przykładowe zużycie Claude z ostatniego miesiąca.
-  const AI_KINDS: [string, number][] = [["korekta", 0.034], ["słownik", 0.006], ["spójność", 0.052], ["pytanie", 0.021], ["zdjęcie", 0.043], ["dyktowanie", 0.012]];
+  const AI_KINDS: [string, number][] = [["korekta", 0.034], ["słownik", 0.006], ["spójność", 0.052], ["pytanie", 0.021], ["biblioteka", 0.038], ["zdjęcie", 0.043], ["dyktowanie", 0.012]];
   for (let i = 0; i < 26; i++) {
     const [kind, cost] = AI_KINDS[Math.floor(random() * AI_KINDS.length)] ?? ["korekta", 0.03];
     const scale = 0.6 + random() * 0.9;
@@ -559,6 +561,27 @@ export function createDemoBackend(): Backend {
       return {
         answer:
           "To przykładowa odpowiedź wersji pokazowej. W prawdziwej aplikacji Claude odpowiada na pytanie o Twój tekst, cytując jego fragmenty.",
+      };
+    },
+
+    // Fragmenty dobiera ten sam kod co na serwerze; zmyślona jest tylko odpowiedź.
+    async askLibrary(question, shelves) {
+      await delay(1500);
+      const index = new SearchIndex();
+      index.sync(library);
+      const passages = findPassages(index, library, [question], { shelves, limit: 4 });
+      if (passages.length === 0) {
+        return { answer: "W bibliotece nie ma fragmentów, które pasowałyby do tego pytania. Spróbuj użyć słów, które mogły paść w tekście.", sources: [], queries: [] };
+      }
+      return {
+        answer:
+          "To przykładowa odpowiedź wersji pokazowej. W prawdziwej aplikacji Claude sam dobiera słowa do szukania, czyta znalezione fragmenty i odpowiada na ich podstawie, wskazując teksty. Poniżej są fragmenty, które znalazła tutaj wyszukiwarka.",
+        sources: passages.map((passage) => {
+          const quote = (passage.text.split(/(?<=[.!?…])\s+|\n+/).find((sentence) => sentence.trim().length > 20) ?? "").trim().slice(0, 200);
+          const offset = quote ? passage.text.indexOf(quote) : -1;
+          return { workId: passage.workId, title: passage.title, shelf: passage.shelf, date: passage.date, quote: offset < 0 ? "" : quote, at: passage.from + Math.max(0, offset) };
+        }),
+        queries: [],
       };
     },
   };

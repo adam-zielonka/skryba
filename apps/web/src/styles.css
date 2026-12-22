@@ -363,6 +363,20 @@
   border-radius: 2px;
 }
 
+/* Trafienia wyszukiwania: w edytorze i na liście wyników */
+.cm-hit,
+mark.hit {
+  background: var(--warn-soft);
+  color: inherit;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px var(--warn-soft);
+}
+.cm-hit-active,
+mark.hit[data-active] {
+  background: var(--primary-soft);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+
 /* Porównanie wersji */
 .diff ins {
   background: var(--add-soft);

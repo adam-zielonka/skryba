@@ -5,10 +5,11 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import type { AnyDraftEvent } from "@skryba/core";
+import { type AnyDraftEvent, SearchIndex } from "@skryba/core";
 import { Ai, AiError, AiTruncated } from "../src/ai.ts";
 import { Engine } from "../src/engine.ts";
 import { slowJson } from "../src/http.ts";
+import { askLibrary } from "../src/library.ts";
 import { Store } from "../src/store.ts";
 
 let n = 0;
@@ -125,6 +126,83 @@ test("seria gęstych kartek: urwana odpowiedź dzieli zdjęcia na mniejsze czę�
 
     // jedna kartka, której nie da się już podzielić, kończy się błędem z czytelnym powodem
     await assert.rejects(ai.transcribePhotos(images.slice(0, 1), "2026-12-21"), (error: unknown) => error instanceof AiTruncated && /nie zmieściła się w limicie/.test(error.message));
+  } finally {
+    api.close();
+    store.close();
+    delete process.env.ANTHROPIC_BASE_URL;
+    delete process.env.ANTHROPIC_API_KEY;
+  }
+});
+
+test("pytanie do biblioteki: Claude podpowiada słowa, serwer dobiera fragmenty, a odpowiedź wskazuje miejsca w tekstach", async () => {
+  const said = (asked: Asked) => asked.messages[0]?.content.map((block) => block.text ?? "").join("\n") ?? "";
+  const api = await fakeApi((asked: Asked) => {
+    if (!said(asked).includes("<fragment")) return { queries: ["latarnia schody", "liczenie stopni"] };
+    return {
+      answer: "Latarnik liczył stopnie, choć znał je na pamięć [1].",
+      sources: [
+        { fragment: 1, quote: "licząc stopnie,  choć znał je na pamięć" },
+        { fragment: 1, quote: "zdanie, którego w tekście nie ma" },
+        { fragment: 9, quote: "fragment, którego nie było" },
+      ],
+    };
+  });
+  process.env.ANTHROPIC_API_KEY = "proba";
+  process.env.ANTHROPIC_BASE_URL = api.url;
+  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "skryba-ai-")));
+  const engine = new Engine(store);
+  const ai = new Ai(engine, "claude-opus-5-5", true, "");
+  const text = "Wieczorem przyszła mgła. Latarnik wspinał się po schodach wolno, licząc stopnie, choć znał je na pamięć. Na górze ktoś już był.";
+  const created = (workId: string, shelf: string, title: string, body: string): AnyDraftEvent =>
+    ({ id: `w${++n}`, at: "2026-12-21T10:00:00.000Z", device: "test", type: "work.created", payload: { workId, revisionId: `${workId}-1`, title, shelf, date: null, text: body, origin: "editor" } }) as AnyDraftEvent;
+  try {
+    assert.deepEqual(
+      engine.dispatch(
+        [
+          created("latarnik", "Opowiadania", "Latarnik", text),
+          created("ogrod", "Pomysły", "Ogród", "Grządki trzeba przekopać przed zimą, a jabłonie przyciąć."),
+        ],
+        true,
+      ).rejected,
+      [],
+    );
+    const index = new SearchIndex();
+    const reply = await askLibrary(ai, index, () => engine.state, "Co robił latarnik na schodach?", null);
+
+    assert.equal(api.requests.length, 2, "dwa zapytania: słowa do szukania i odpowiedź");
+    assert.equal(api.requests[0]?.output_config.effort, "low", "dobór słów jest szybki");
+    assert.equal(api.requests[1]?.output_config.effort, "medium", "odpowiedź dostaje namysł ustawiony dla pytań do biblioteki");
+    const second = said(api.requests[1] as Asked);
+    assert.match(second, /tytuł="Latarnik"/);
+    assert.match(second, /licząc stopnie/);
+    assert.equal(second.includes("Grządki"), false, "tekst nie na temat nie trafia do Claude");
+
+    assert.equal(reply.answer, "Latarnik liczył stopnie, choć znał je na pamięć.", "numer fragmentu nie trafia do autora");
+    assert.deepEqual(reply.queries, ["latarnia schody", "liczenie stopni"]);
+    // cytat dosłowny prowadzi w swoje miejsce; zmyślony zostaje wskazaniem fragmentu; nieistniejący fragment znika
+    assert.deepEqual(reply.sources, [
+      { workId: "latarnik", title: "Latarnik", shelf: "Opowiadania", date: null, quote: "licząc stopnie,  choć znał je na pamięć", at: text.indexOf("licząc stopnie") },
+      { workId: "latarnik", title: "Latarnik", shelf: "Opowiadania", date: null, quote: "", at: 0 },
+    ]);
+    assert.equal(Object.values(engine.state.usage).reduce((sum, month) => sum + month.calls, 0), 2);
+    assert.equal(JSON.stringify(engine.state.aiLog).includes("biblioteka"), true, "zużycie pod własną nazwą");
+
+    // zawężenie do zbioru, w którym nic nie pasuje: bez drugiego zapytania i bez zmyślania
+    const none = await askLibrary(ai, index, () => engine.state, "Co robił latarnik na schodach?", ["Nie ma takiego zbioru"]);
+    assert.deepEqual(none.sources, []);
+    assert.match(none.answer, /nie ma tekstów/);
+    assert.equal(api.requests.length, 3, "tylko dobór słów");
+
+    // wybór modelu dla tego zadania obowiązuje w obu krokach
+    assert.deepEqual(engine.dispatch([prefs({ perTask: true, tasks: { library: { model: "claude-haiku-5-5", effort: "high" } } })], true).rejected, []);
+    await askLibrary(ai, index, () => engine.state, "Co robił latarnik na schodach?", ["Opowiadania"]);
+    assert.deepEqual(
+      api.requests.slice(3).map((asked) => [asked.model, asked.output_config.effort]),
+      [
+        ["claude-haiku-5-5", "low"],
+        ["claude-haiku-5-5", "high"],
+      ],
+    );
   } finally {
     api.close();
     store.close();

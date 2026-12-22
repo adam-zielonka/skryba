@@ -9,6 +9,12 @@ papierze, głosem i na klawiaturze, w jedno miejsce — i pamięta każdą wersj
   lub Markdown. Dziennik porządkuje wpisy w czasie — oś miesięcy, kalendarz,
   „tego dnia” — i można prowadzić ich kilka; wpis pamięta też godzinę i miejsce
   pisania. Teczka zbiera luźne teksty.
+- **Wyszukiwanie.** Słowa w dowolnej odmianie („droga” znajdzie „w drodze”, „sen” — „snu”),
+  wyrażenia w cudzysłowie, wykluczenia, początek słowa, zawężanie do zbioru, etykiety, miejsca
+  i dat; literówki i brak polskich znaków nie przeszkadzają. Wyniki pokazują fragmenty
+  z wyróżnionymi słowami, a otwarty tekst prowadzi od trafienia do trafienia. Szuka w kopii
+  na urządzeniu, więc odpowiada od razu i działa bez sieci. Pytanie zadane zwykłym zdaniem
+  można przekazać Claude: odpowie na podstawie znalezionych fragmentów i wskaże miejsca w tekstach.
 - **Statystyki.** Ile słów powstaje dzień po dniu, w których zbiorach, o jakiej
   porze i na czym; kalendarz pisania, serie dni, dzienny cel i zużycie Claude.
 - **Komputer i telefon.** Aplikacja WWW, którą można zainstalować na ekranie
@@ -169,4 +175,6 @@ Ustawienia → O projekcie.
 
 ## Licencja
 
-[MIT](LICENSE)
+[MIT](LICENSE). Wyszukiwarka zawiera przeniesiony na TypeScript algorytm odmiany
+[Snowball dla języka polskiego](https://snowballstem.org/algorithms/polish/stemmer.html)
+(licencja BSD, 3 klauzule: [LICENSES/snowball.txt](LICENSES/snowball.txt)).

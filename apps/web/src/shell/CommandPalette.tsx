@@ -1,29 +1,68 @@
-import { BookOpenText, CalendarDays, ChartColumn, FileText, FolderOpen, Inbox, Moon, PenLine, Plus, Settings, Sun } from "lucide-react";
+import { BookOpenText, CalendarDays, ChartColumn, FileText, FolderOpen, Inbox, Moon, PenLine, Plus, Search, Settings, Sun } from "lucide-react";
 import { useMemo, useState } from "react";
-import { type Library, type ShelfKind, type ShelfView, excerpt, fold, search } from "@skryba/core";
+import { type Library, type ShelfKind, type ShelfView, type Snippet, excerpt, fold } from "@skryba/core";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
 import { KIND_META, titleOf } from "../lib/meta.ts";
+import { plural } from "../lib/history.ts";
 import { go } from "../lib/router.ts";
+import { rememberSearch, searchLibrary } from "../lib/search.ts";
 import { getTheme, setTheme } from "../lib/theme.ts";
 import { useShell } from "./context.ts";
 
 const KIND_ICON: Record<ShelfKind, typeof BookOpenText> = { book: BookOpenText, collection: FolderOpen, journal: CalendarDays };
 
-/** Wyszukiwarka i lista poleceń pod jednym skrótem. */
+/** Ile tekstów pokazuje szybkie okno; reszta czeka w pełnym wyszukiwaniu. */
+const QUICK = 6;
+
+function Fragment({ snippet }: { snippet: Snippet }) {
+  const parts: (string | { key: number; text: string })[] = [];
+  let cursor = 0;
+  for (const [from, to] of snippet.marks) {
+    if (from > cursor) parts.push(snippet.text.slice(cursor, from));
+    parts.push({ key: from, text: snippet.text.slice(from, to) });
+    cursor = to;
+  }
+  if (cursor < snippet.text.length) parts.push(snippet.text.slice(cursor));
+  return (
+    <>
+      {snippet.clippedStart && "…"}
+      {parts.map((part) =>
+        typeof part === "string" ? (
+          part
+        ) : (
+          <mark key={part.key} className="hit">
+            {part.text}
+          </mark>
+        ),
+      )}
+    </>
+  );
+}
+
+/** Szybkie przejście do tekstu, zbioru albo polecenia pod jednym skrótem; pełne wyniki ma widok wyszukiwania. */
 export function CommandPalette({ open, onOpenChange, library, shelves }: { open: boolean; onOpenChange(open: boolean): void; library: Library; shelves: ShelfView[] }) {
   const shell = useShell();
   const [query, setQuery] = useState("");
   const q = fold(query.trim());
 
-  const works = useMemo(() => {
-    if (!open) return [];
-    const all = Object.values(library.works).filter((w) => !w.trashed);
-    if (!q) return all.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 6).map((work) => ({ work, snippet: "" }));
-    return search(all, query, 20).flatMap((hit) => {
-      const work = library.works[hit.workId];
-      return work ? [{ work, snippet: hit.snippet }] : [];
+  const found = useMemo(() => {
+    if (!open) return { rows: [], total: 0 };
+    if (!q) {
+      const recent = Object.values(library.works)
+        .filter((w) => !w.trashed)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+        .slice(0, QUICK);
+      return { rows: recent.map((work) => ({ work, snippet: undefined as Snippet | undefined })), total: 0 };
+    }
+    const out = searchLibrary(query, { limit: QUICK, typing: true, snippets: 1, captures: false });
+    const rows = out.hits.flatMap((hit) => {
+      const work = library.works[hit.id];
+      return work ? [{ work, snippet: hit.snippets[0] }] : [];
     });
+    return { rows, total: out.total };
   }, [open, library, q, query]);
+  const works = found.rows;
+  const phrase = query.trim();
 
   const run = (action: () => void) => {
     onOpenChange(false);
@@ -32,6 +71,7 @@ export function CommandPalette({ open, onOpenChange, library, shelves }: { open:
   };
   const matches = (label: string) => !q || fold(label).includes(q);
   const actions: { label: string; icon: typeof Plus; run(): void }[] = [
+    { label: "Szukaj w bibliotece", icon: Search, run: () => go({ name: "search" }) },
     { label: "Nowy zapisek", icon: PenLine, run: shell.capture },
     { label: "Nowa książka", icon: Plus, run: () => shell.newShelf("book") },
     { label: "Nowy dziennik", icon: Plus, run: () => shell.newShelf("journal") },
@@ -46,24 +86,44 @@ export function CommandPalette({ open, onOpenChange, library, shelves }: { open:
   const places = shelves.filter((s) => matches(s.name));
 
   return (
-    <CommandDialog open={open} onOpenChange={onOpenChange} title="Szukaj" description="Szukaj w tytułach i treści albo wybierz polecenie.">
+    <CommandDialog open={open} onOpenChange={onOpenChange} title="Szybkie przejście" description="Znajdź tekst, zbiór albo polecenie.">
       <Command shouldFilter={false}>
-      <CommandInput value={query} onValueChange={setQuery} placeholder="Szukaj w tytułach i treści…" />
+      <CommandInput value={query} onValueChange={setQuery} placeholder="Tekst, zbiór albo polecenie…" />
       <CommandList>
         <CommandEmpty>Nic nie pasuje do „{query}”.</CommandEmpty>
         {works.length > 0 && (
           <CommandGroup heading={q ? "Teksty" : "Ostatnio zmieniane"}>
             {works.map(({ work, snippet }) => (
-              <CommandItem key={work.id} value={`w-${work.id}`} onSelect={() => run(() => go({ name: "work", workId: work.id }))}>
+              <CommandItem
+                key={work.id}
+                value={`w-${work.id}`}
+                onSelect={() =>
+                  run(() => {
+                    if (q) rememberSearch(phrase);
+                    go({ name: "work", workId: work.id, ...(q && snippet ? { find: phrase, at: snippet.at } : {}) });
+                  })
+                }
+              >
                 <FileText />
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium">
                     {titleOf(work)} <span className="font-normal text-muted-foreground">· {work.shelf}</span>
                   </p>
-                  <p className="truncate text-xs text-muted-foreground">{snippet || excerpt(work.text, 90)}</p>
+                  <p className="truncate text-xs text-muted-foreground">{snippet ? <Fragment snippet={snippet} /> : excerpt(work.text, 90)}</p>
                 </div>
               </CommandItem>
             ))}
+          </CommandGroup>
+        )}
+        {q && (
+          <CommandGroup>
+            <CommandItem value="szukaj-wszedzie" onSelect={() => run(() => go({ name: "search", query: phrase }))}>
+              <Search />
+              <span className="min-w-0 flex-1 truncate">
+                {found.total > works.length ? `Wszystkie wyniki: ${plural(found.total, "tekst", "teksty", "tekstów")}` : `Szukaj „${phrase}” w całej bibliotece`}
+              </span>
+              <span className="text-xs text-muted-foreground">filtry, podgląd, pytania do Claude</span>
+            </CommandItem>
           </CommandGroup>
         )}
         {places.length > 0 && (

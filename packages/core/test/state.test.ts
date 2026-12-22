@@ -8,7 +8,6 @@ import {
   emptyLibrary,
   excerpt,
   fold,
-  search,
   shelfViews,
   validate,
 } from "../src/index.ts";
@@ -151,15 +150,6 @@ test("półki liczą utwory poza koszem", () => {
   lib = apply(lib, ev("work.updated", { workId: "w2", shelf: "Sennik" }));
   lib = apply(lib, ev("work.trashed", { workId: "w1" }));
   assert.deepEqual(shelfViews(lib).map((s) => [s.name, s.works.length]), [["Krótkie", 0], ["Sennik", 1]].filter(([, n]) => n !== 0));
-});
-
-test("wyszukiwanie ignoruje polskie znaki i wielkość liter", () => {
-  const lib = apply(emptyLibrary(), created());
-  const works = Object.values(lib.works);
-  assert.equal(search(works, "ksiezycowy")[0]?.workId, "w1");
-  assert.equal(search(works, "ZOLC noca")[0]?.workId, "w1");
-  assert.match(search(works, "wędrowała")[0]?.snippet ?? "", /wędrowała/);
-  assert.equal(search(works, "smok").length, 0);
 });
 
 test("narzędzia tekstowe", () => {

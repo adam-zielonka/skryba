@@ -6,3 +6,7 @@ export * from "./manuscript.ts";
 export * from "./stats.ts";
 export * from "./api.ts";
 export * from "./assistant.ts";
+export * from "./search/engine.ts";
+export * from "./search/query.ts";
+export { stemPl } from "./search/stem-pl.ts";
+export * from "./search/passages.ts";

@@ -6,6 +6,7 @@ import type {
   AskResult,
   CoherenceResult,
   DefinitionResult,
+  Passage,
   ProofreadResult,
   Work,
 } from "@skryba/core";
@@ -73,6 +74,13 @@ const Coherence = z.object({
 });
 
 const Transcript = z.object({ text: z.string() });
+
+const LibraryQueries = z.object({ queries: z.array(z.string()) });
+
+const LibraryReply = z.object({
+  answer: z.string(),
+  sources: z.array(z.object({ fragment: z.number(), quote: z.string() })),
+});
 
 const PhotoTranscript = z.object({
   entries: z.array(
@@ -162,6 +170,8 @@ interface CallOptions<S extends z.ZodType> {
   workId?: string;
   /** Większy limit odpowiedzi dla zadań, których wynik jest długi niezależnie od namysłu. */
   maxTokens?: number;
+  /** Namysł narzucony przez zadanie, gdy krok jest prosty niezależnie od ustawień autora. */
+  effort?: AiEffort;
 }
 
 /**
@@ -200,7 +210,9 @@ export class Ai {
     if (!this.client) {
       throw new AiError("Brak klucza API Anthropic na serwerze, więc funkcje Claude są wyłączone.", 503);
     }
-    const { model, effort } = this.choice(options.task);
+    const chosen = this.choice(options.task);
+    const model = chosen.model;
+    const effort = options.effort ?? chosen.effort;
     const format = betaZodOutputFormat(options.schema);
     let response;
     try {
@@ -377,6 +389,76 @@ zamiast gotowego akapitu, chyba że wprost poprosi o propozycję zdań.`,
       ],
     });
     return result;
+  }
+
+  /**
+   * Pytanie do całej biblioteki, krok pierwszy: słowa, którymi warto ją przeszukać. Wyszukiwarka
+   * zna odmianę, ale nie zna synonimów, więc Claude dopowiada, jak autor mógł to nazwać.
+   */
+  async libraryQueries(question: string): Promise<string[]> {
+    const result = await this.call({
+      kind: "biblioteka",
+      schema: LibraryQueries,
+      task: "library",
+      effort: "low",
+      system: [
+        {
+          type: "text",
+          text: `Autor pyta o własne teksty: dzienniki, opowiadania, notatki. Zanim ktokolwiek odpowie, biblioteka \
+zostanie przeszukana zwykłą wyszukiwarką słów. Zna ona polską odmianę („latarnia” znajdzie „latarni”), ale nie zna \
+synonimów ani znaczeń.
+
+Podaj od 3 do 6 krótkich zapytań, po 1–4 słowa w formie podstawowej, które razem obejmą to, o co pyta autor: \
+najważniejsze słowa z pytania, ich synonimy i słowa bliskoznaczne oraz konkretne rzeczowniki i czasowniki, \
+które mogły paść w takim tekście. Pomiń słowa pytające i ogólniki („gdzie”, „kiedy”, „pisałem”, „tekst”, „wpis”). \
+Nie używaj cudzysłowów ani znaków specjalnych.`,
+        },
+      ],
+      content: [{ type: "text", text: question }],
+    });
+    return result.queries.map((query) => query.trim()).filter(Boolean).slice(0, 8);
+  }
+
+  /** Pytanie do całej biblioteki, krok drugi: odpowiedź oparta wyłącznie na znalezionych fragmentach. */
+  libraryAnswer(question: string, passages: Passage[]): Promise<z.infer<typeof LibraryReply>> {
+    const material = passages
+      .map(
+        (passage, index) =>
+          `<fragment nr="${index + 1}" tytuł="${passage.title || "bez tytułu"}" zbiór="${passage.shelf}"${passage.date ? ` data="${passage.date}"` : ""}>\n${passage.text}\n</fragment>`,
+      )
+      .join("\n\n");
+    return this.call({
+      kind: "biblioteka",
+      schema: LibraryReply,
+      task: "library",
+      system: [
+        {
+          type: "text",
+          text: `Autor pyta o własne teksty: dzienniki, opowiadania, notatki. Dostajesz fragmenty, które zwykła \
+wyszukiwarka słów wybrała z jego biblioteki; część trafiła tu przypadkiem i nie ma związku z pytaniem. Odpowiadaj \
+wyłącznie na podstawie fragmentów.
+
+Autor zobaczy „answer”, a pod nim listę źródeł z „sources”: tytuł, zbiór, datę i cytat, w który może kliknąć, żeby \
+przejść w to miejsce tekstu. Numerów fragmentów nie zobaczy, więc w „answer” wskazuj teksty tytułem albo datą \
+zapisaną słownie („we wpisie z 20 lipca 2026”), bez numerów i bez nawiasów kwadratowych.
+
+„answer”: po polsku, konkretnie, zwykle 2–5 zdań: co jest napisane, gdzie i kiedy. Nie znasz płci autora, więc pisz \
+o tekstach („w Senniku jest zapis…”, „we wpisie z … pada…”), a nie w drugiej osobie czasu przeszłego. Jeśli fragmenty \
+nie odpowiadają na pytanie, powiedz to w jednym lub dwóch zdaniach i nie streszczaj tego, co jest nie na temat; \
+najbliższy fragment wspomnij tylko wtedy, gdy naprawdę wiąże się z pytaniem. Nie zgaduj, nie oceniaj tekstów \
+i niczego w nich nie poprawiaj.
+
+„sources”: najwyżej 6 fragmentów, na których opiera się odpowiedź, od najważniejszego; fragmentów bez związku \
+z pytaniem nie wymieniaj, lista może być pusta. Każdy ma numer fragmentu i „quote”: jedno zdanie albo jego część \
+przepisane z fragmentu znak w znak, do 200 znaków. Po cytacie aplikacja szuka tego miejsca w tekście, więc cytat \
+zmieniony choćby jednym znakiem nie zadziała.`,
+        },
+      ],
+      content: [
+        { type: "text", text: material },
+        { type: "text", text: `Pytanie autora: ${question}` },
+      ],
+    });
   }
 
   /**
