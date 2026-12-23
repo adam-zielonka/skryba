@@ -252,7 +252,7 @@ export function NewShelfDialog({ initialKind, onClose }: { initialKind: ShelfKin
   return (
     <Modal title="Nowy zbiór" description="Rodzaj decyduje o tym, jak zbiór porządkuje teksty. Można go później zmienić." onClose={onClose}>
       <form onSubmit={submit} className="flex flex-col gap-4">
-        <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Rodzaj zbioru">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Rodzaj zbioru">
           {KINDS.map((option) => {
             const Icon = KIND_ICON[option];
             return (
@@ -275,7 +275,7 @@ export function NewShelfDialog({ initialKind, onClose }: { initialKind: ShelfKin
         </div>
         <Field label="Nazwa" htmlFor="new-shelf-name">
           {/* biome-ignore lint/a11y/noAutofocus: okno otwiera się na wyraźne życzenie */}
-          <Input id="new-shelf-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoFocus placeholder={kind === "book" ? "Tytuł książki" : kind === "journal" ? "np. Sennik, Podróże, Wdzięczność" : "np. Opowiadania, Pomysły"} />
+          <Input id="new-shelf-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoFocus placeholder={kind === "book" ? "Tytuł książki" : kind === "journal" ? "np. Sennik, Podróże" : "np. Opowiadania, Pomysły"} />
           {taken && <p className="text-xs text-destructive">Zbiór o tej nazwie już istnieje.</p>}
         </Field>
         {kind === "journal" && (
@@ -367,7 +367,7 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
         )}
         {kind === "book" && (
           <>
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field label="Autor na stronie tytułowej" htmlFor="shelf-author">
                 <Input id="shelf-author" value={author} onChange={(e) => setAuthor(e.target.value)} maxLength={120} />
               </Field>
@@ -375,7 +375,7 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
                 <Input id="shelf-subtitle" value={subtitle} onChange={(e) => setSubtitle(e.target.value)} maxLength={200} />
               </Field>
             </div>
-            <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field label="Cel: liczba słów" htmlFor="shelf-goal" hint="Powieść ma zwykle 60–100 tysięcy słów. Zostaw puste, jeśli nie chcesz celu.">
                 <Input id="shelf-goal" inputMode="numeric" value={goalWords} onChange={(e) => setGoalWords(e.target.value.replace(/[^\d\s]/g, ""))} placeholder="np. 60000" />
               </Field>

@@ -443,7 +443,7 @@ function NewWorkForm({ capture, text, onCancel }: { capture: Capture; text: stri
         {/* biome-ignore lint/a11y/noAutofocus: formularz otwiera się na wyraźne życzenie */}
         <input className="field mt-1" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Można nadać później" autoFocus />
       </label>
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="text-sm">
           <span className="label" id={`dest-${capture.id}`}>
             Dokąd
@@ -522,7 +522,7 @@ function AppendForm({ capture, text, onCancel }: { capture: Capture; text: strin
   return (
     <div className="space-y-2 rounded-lg bg-muted p-3">
       {/* biome-ignore lint/a11y/noAutofocus: formularz otwiera się na wyraźne życzenie */}
-      <input className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Szukaj tekstu po tytule lub zbiorze" aria-label="Szukaj tekstu" autoFocus />
+      <input className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Szukaj po tytule lub zbiorze" aria-label="Szukaj tekstu" autoFocus />
       <ul className="space-y-0.5">
         {matches.map((work) => (
           <li key={work.id}>

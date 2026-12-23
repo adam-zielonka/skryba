@@ -2,6 +2,7 @@ import { ArrowLeft, ArrowRight, Camera, Images, RotateCw, Scissors, Trash2, Undo
 import { useEffect, useRef, useState } from "react";
 import { type BlobRef, newId } from "@skryba/core";
 import { Switch } from "@/components/ui/switch";
+import { useNarrow } from "@/hooks/use-media";
 import { plural } from "../lib/history.ts";
 import { rotateImage, sha256Hex, shrinkImage } from "../lib/media.ts";
 import { sync, useSync } from "../sync.ts";
@@ -81,6 +82,7 @@ export function PhotoCapture({
   onDone(): void;
 }) {
   const { info } = useSync();
+  const narrow = useNarrow();
   const [pages, setPagesState] = useState<Page[]>([]);
   /** To samo co `pages`, ale od razu po zmianie: dodawanie zdjęć sprawdza tu powtórki, zanim widok się odświeży. */
   const staged = useRef<Page[]>([]);
@@ -322,12 +324,13 @@ export function PhotoCapture({
       {pages.length > 0 && !current && <Hint>Dotknij kartki, żeby ją obrócić, przesunąć, usunąć albo zacząć od niej kolejny zapisek.</Hint>}
 
       <div className="grid grid-cols-2 gap-2">
-        <label className="btn cursor-pointer">
+        <label className="btn cursor-pointer max-sm:gap-1.5 max-sm:px-2">
           <Camera className="size-4" aria-hidden /> {pages.length > 0 ? "Kolejne zdjęcie" : "Zrób zdjęcie"}
           <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
         </label>
-        <label className="btn cursor-pointer">
-          <Images className="size-4" aria-hidden /> {pages.length > 0 ? "Dodaj z galerii" : "Wybierz z galerii"}
+        <label className="btn cursor-pointer max-sm:gap-1.5 max-sm:px-2">
+          {/* „Wybierz z galerii” nie mieści się w połowie okna na telefonie i łamie się w przycisku o stałej wysokości. */}
+          <Images className="size-4" aria-hidden /> {pages.length > 0 || narrow ? "Dodaj z galerii" : "Wybierz z galerii"}
           <input type="file" accept="image/*" multiple className="sr-only" onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
         </label>
       </div>
@@ -356,7 +359,8 @@ export function PhotoCapture({
         />
       </label>
 
-      <button type="button" className="btn-primary w-full" disabled={pages.length === 0 || busy} onClick={send}>
+      {/* Napis z liczbą zapisków i kartek nie mieści się na telefonie w jednym wierszu: przycisk rośnie z nim. */}
+      <button type="button" className="btn-primary h-auto min-h-9 w-full py-1.5 max-md:min-h-10" disabled={pages.length === 0 || busy} onClick={send}>
         Wyślij do przepisania{count}
       </button>
     </div>

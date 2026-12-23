@@ -27,7 +27,9 @@ export function Overlay({ title, onClose, children, className }: { title: string
           onCloseAutoFocus={returnFocus}
           tabIndex={-1}
           className={cn(
-            "fixed inset-0 z-50 flex flex-col overflow-hidden bg-background text-foreground outline-none duration-150 data-[state=open]:animate-in data-[state=open]:fade-in-0",
+            "fixed inset-0 z-50 flex flex-col overflow-hidden bg-background text-foreground outline-none duration-150 data-[state=open]:animate-in data-[state=open]:fade-in-0 max-md:safe-x",
+            // Telefon trzymany poziomo: okno stoi pośrodku, więc mieści się między wycięciem ekranu a drugą krawędzią.
+            "md:max-w-[calc(100vw-2*max(env(safe-area-inset-left,0px),env(safe-area-inset-right,0px))-1rem)]",
             "md:inset-auto md:top-1/2 md:left-1/2 md:h-[min(92dvh,62rem)] md:w-[min(94vw,84rem)] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl md:shadow-2xl md:ring-1 md:ring-foreground/10 md:data-[state=open]:zoom-in-[0.98]",
             className,
           )}
@@ -44,7 +46,9 @@ export function Overlay({ title, onClose, children, className }: { title: string
 export function OverlayHeader({ children, tools }: { children: ReactNode; tools?: ReactNode }) {
   return (
     <header className="flex min-h-13 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b px-3 py-2 safe-top md:px-5">
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto text-sm whitespace-nowrap [scrollbar-width:none]">{children}</div>
+      {/* Przewijany pasek obcina to, co z niego wystaje, a przycisk powrotu w ustawieniach stoi na ujemnym
+          marginesie: pasek sięga więc o ten margines w lewo i oddaje go odstępem, żeby tło przycisku nie było ucięte. */}
+      <div className="-ml-1.5 flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pl-1.5 text-sm whitespace-nowrap [scrollbar-width:none]">{children}</div>
       {tools && <div className="flex items-center gap-2 max-md:order-last max-md:gap-1.5 max-md:w-full max-md:justify-between max-md:overflow-x-auto max-md:pb-0.5 max-md:[scrollbar-width:none]">{tools}</div>}
       <DialogPrimitive.Close asChild>
         <Button variant="ghost" size="icon-sm" className="-mr-1 shrink-0 md:-mr-2">

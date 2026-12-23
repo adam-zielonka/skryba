@@ -6,6 +6,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useNarrow } from "@/hooks/use-media";
 import { cn } from "@/lib/utils";
 import { Page, PageHeader, StatusMenu } from "../components/bits.tsx";
 import { SelectionBar, ShelfMenuButton, useSelection } from "../components/shelf.tsx";
@@ -34,6 +35,7 @@ const COMPARE: Record<Sort, (a: Work, b: Work) => number> = {
 
 /** Teczka: luźne teksty z filtrem, sortowaniem i etapami pracy. */
 export function CollectionView({ shelf }: { shelf: ShelfView }) {
+  const narrow = useNarrow();
   const selection = useSelection();
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<Sort>("updated");
@@ -77,7 +79,7 @@ export function CollectionView({ shelf }: { shelf: ShelfView }) {
       />
 
       <form onSubmit={add} className="flex flex-wrap gap-2">
-        <Input className="min-w-48 flex-1" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Tytuł nowego tekstu (można nadać później)" aria-label="Tytuł nowego tekstu" maxLength={300} />
+        <Input className="min-w-48 flex-1 sm:min-w-[min(100%,22.5rem)]" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={narrow ? "Tytuł nowego tekstu" : "Tytuł nowego tekstu (można nadać później)"} aria-label="Tytuł nowego tekstu" maxLength={300} />
         <Button type="submit">
           <Plus data-icon="inline-start" /> Nowy tekst
         </Button>
@@ -86,7 +88,7 @@ export function CollectionView({ shelf }: { shelf: ShelfView }) {
       {shelf.works.length > 0 && (
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <InputGroup className="min-w-48 flex-1">
+            <InputGroup className="min-w-[min(100%,18rem)] flex-1">
               <InputGroupAddon>
                 <Search />
               </InputGroupAddon>

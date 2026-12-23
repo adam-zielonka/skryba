@@ -273,7 +273,7 @@ function Writing({
 
   return (
     <>
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)]">
         <section className="flex flex-col gap-5 rounded-xl border bg-card p-4 md:p-5">
           <div>
             <p className="text-5xl leading-none font-semibold tracking-tight" data-testid="stats-total">
@@ -343,7 +343,7 @@ function Writing({
         <Heatmap values={year} end={to} describe={(value) => (value > 0 ? wordsLabel(value) : "Bez pisania")} />
       </Panel>
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Panel title="Pora dnia" hint="Słowa pisane i dyktowane według godziny. Tekst z importu albo z kartki spod innej daty liczy się tu, gdy ma zapisaną godzinę pisania.">
           <ColumnChart
             height={140}
@@ -372,7 +372,7 @@ function Writing({
         </Panel>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Panel title="Skąd przyszły słowa">
           <BarList
             color={SINGLE}
@@ -507,7 +507,7 @@ function Claude({ library, from, to, rangeLong }: { library: Library; from: stri
 
   return (
     <>
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,19rem)_minmax(0,1fr)]">
         <section className="flex flex-col gap-5 rounded-xl border bg-card p-4 md:p-5">
           <div>
             <p className="text-5xl leading-none font-semibold tracking-tight">{money(stats.costUsd)}</p>

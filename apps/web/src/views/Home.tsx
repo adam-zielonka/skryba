@@ -186,7 +186,7 @@ export function Home({ library, shelves, inboxCount }: { library: Library; shelv
       {recent.length > 0 && (
         <section className="flex flex-col gap-3">
           <SectionTitle>Wróć do pisania</SectionTitle>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {recent.map((work) => (
               <RecentCard key={work.id} work={work} />
             ))}
@@ -219,7 +219,7 @@ export function Home({ library, shelves, inboxCount }: { library: Library; shelv
           >
             Książki
           </SectionTitle>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {books.map((shelf) => (
               <BookCard key={shelf.name} shelf={shelf} library={library} />
             ))}

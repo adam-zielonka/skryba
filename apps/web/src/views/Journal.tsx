@@ -8,6 +8,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useNarrow } from "@/hooks/use-media";
 import { cn } from "@/lib/utils";
 import { Page, PageHeader, SectionTitle } from "../components/bits.tsx";
 import { type Selection, SelectionBar, ShelfMenuButton, useSelection } from "../components/shelf.tsx";
@@ -203,18 +204,21 @@ function Calendar({ entries, tintFor, showJournal, journals, current }: { entrie
   return (
     <div className="flex flex-col gap-4">
       <div className="rounded-xl border bg-card p-3 sm:p-4">
-        <div className="mb-3 flex items-center gap-1">
+        {/* Wiersz bywa wąski (telefon: niewiele ponad 300 px), więc nazwa miesiąca nie ma stałej szerokości: bierze
+            to, co zostaje, na szerszym ekranie najwyżej tyle, żeby strzałki nie skakały przy zmianie miesiąca.
+            Gdy i tego za mało, „Dziś” schodzi do drugiego wiersza, zamiast wystawać z karty. */}
+        <div className="mb-3 flex flex-wrap items-center gap-1">
           <Button variant="ghost" size="icon-sm" onClick={() => show(shiftMonth(month, -1))} aria-label="Poprzedni miesiąc">
             <ChevronLeft />
           </Button>
-          <h2 className="min-w-32 text-center text-sm font-semibold first-letter:uppercase" aria-live="polite">
+          <h2 className="min-w-22 flex-1 text-center text-sm font-semibold first-letter:uppercase sm:max-w-32" aria-live="polite">
             {monthName(monthIndex)}
           </h2>
           <Button variant="ghost" size="icon-sm" onClick={() => show(shiftMonth(month, 1))} aria-label="Następny miesiąc">
             <ChevronRight />
           </Button>
           <Select value={String(year)} onValueChange={(value) => show(`${value}-${month.slice(5, 7)}`)}>
-            <SelectTrigger size="sm" className="ml-1 w-24 tabular-nums" aria-label="Rok">
+            <SelectTrigger size="sm" className="tabular-nums sm:ml-1 sm:w-24" aria-label="Rok">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -225,10 +229,10 @@ function Calendar({ entries, tintFor, showJournal, journals, current }: { entrie
               ))}
             </SelectContent>
           </Select>
-          <span className="flex-1" />
           <Button
             variant="ghost"
             size="sm"
+            className="ml-auto"
             onClick={() => {
               setMonth(now.slice(0, 7));
               setDay(now);
@@ -303,6 +307,7 @@ function Calendar({ entries, tintFor, showJournal, journals, current }: { entrie
 /** Jeden dziennik albo — gdy `current` jest puste — wpisy ze wszystkich dzienników. */
 export function JournalView({ shelves, current }: { shelves: ShelfView[]; current: ShelfView | null }) {
   const shell = useShell();
+  const narrow = useNarrow();
   const selection = useSelection();
   const journals = useMemo(() => shelves.filter((s) => s.kind === "journal"), [shelves]);
   const [query, setQuery] = useState("");
@@ -411,11 +416,11 @@ export function JournalView({ shelves, current }: { shelves: ShelfView[]; curren
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        <InputGroup className="min-w-48 flex-1">
+        <InputGroup className="min-w-48 flex-1 sm:min-w-[min(100%,20rem)]">
           <InputGroupAddon>
             <Search />
           </InputGroupAddon>
-          <InputGroupInput type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filtruj wpisy: słowo, tytuł, etykieta" aria-label="Filtruj wpisy" />
+          <InputGroupInput type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={narrow ? "Filtruj wpisy" : "Filtruj wpisy: słowo, tytuł, etykieta"} aria-label="Filtruj wpisy" />
         </InputGroup>
         <ToggleGroup type="single" variant="outline" value={selecting ? "timeline" : view} onValueChange={(value) => value && setView(value as View)} aria-label="Widok dziennika" disabled={selecting}>
           <ToggleGroupItem value="timeline" aria-label="Oś czasu">

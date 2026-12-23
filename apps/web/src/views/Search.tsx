@@ -7,6 +7,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useMedia, useNarrow } from "@/hooks/use-media";
 import { cn } from "@/lib/utils";
 import { useAiBlocked } from "../components/AiPanels.tsx";
 import { Overlay } from "../components/Overlay.tsx";
@@ -37,19 +38,6 @@ const EXAMPLES: { query: string; meaning: string }[] = [
   { query: "data:2026-07", meaning: "dzień, miesiąc albo rok" },
   { query: "od:2026-01 do:2026-03", meaning: "zakres dat" },
 ];
-
-function useWide(): boolean {
-  const query = "(min-width: 1024px)";
-  const [wide, setWide] = useState(() => typeof matchMedia === "function" && matchMedia(query).matches);
-  useEffect(() => {
-    if (typeof matchMedia !== "function") return;
-    const media = matchMedia(query);
-    const onChange = () => setWide(media.matches);
-    media.addEventListener("change", onChange);
-    return () => media.removeEventListener("change", onChange);
-  }, []);
-  return wide;
-}
 
 /** Tekst z wyróżnionymi trafieniami. */
 function Marked({ text, marks }: { text: string; marks: readonly (readonly [number, number])[] }) {
@@ -111,7 +99,8 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
   const [focusAt, setFocusAt] = useState<number | null>(null);
   const [asked, setAsked] = useState<Asked | null>(null);
   const [recent, setRecent] = useState(recentSearches);
-  const wide = useWide();
+  const wide = useMedia("(min-width: 1024px)");
+  const narrow = useNarrow();
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
   /** Ostatnie zapytanie zapisane w adresie przez ten widok; inne oznacza nawigację przeglądarki. */
@@ -269,7 +258,7 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
                 role="searchbox"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
-                placeholder="Słowo, wyrażenie w cudzysłowie albo pytanie"
+                placeholder={narrow ? "Słowo albo pytanie" : "Słowo, wyrażenie w cudzysłowie albo pytanie"}
                 aria-label="Szukaj w bibliotece"
                 autoComplete="off"
                 autoCapitalize="none"

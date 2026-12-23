@@ -141,6 +141,18 @@ Interfejs i komunikaty są po polsku.
   pasek boczny na wąskim ekranie (`components/ui/sidebar.tsx`) zostaje przy zachowaniu Radiksa.
   Szybkie przejście zamyka się bez animacji: fokus wraca dopiero, gdy okno zniknie, a litery wpisane
   przez ten czas przepadają.
+- Telefon. Strona ma `viewport-fit=cover`, więc sama odsuwa treść od wycięcia ekranu i paska u dołu
+  iPhone'a: `safe-top`, `safe-bottom` i `safe-x` w `styles.css`, a menu, listy wyboru i dymki przez
+  `EDGE_PADDING` z `apps/web/src/lib/edges.ts` (Radix przyjmuje odstęp w pikselach). Lista wyboru na ekranie
+  dotykowym otwiera się przy polu (`popper`), bo tylko tak ułożona liczy się z tym odstępem. Pole do pisania
+  ma na ekranie dotykowym pismo co najmniej 16 px (`pointer-coarse:text-base`, w edytorze `max(16px, …)`):
+  przy mniejszym iPhone powiększa stronę i sam jej nie oddala. Pola daty i godziny nie mają natywnego
+  wyglądu (`appearance: none` w warstwie bazowej), bo z nim WebKit narzuca im `box-sizing: content-box`
+  i własną najmniejszą szerokość. Podpowiedź w polu jest jednym wierszem: gdy nie mieści się w polu na
+  wąskim ekranie, pole dostaje krótszą (`useNarrow`) albo najmniejszą szerokość, przy której sąsiedzi
+  schodzą do następnego wiersza. Siatka z kolumnami dopiero od szerszego ekranu dostaje `grid-cols-1`:
+  bez tego tytuł obcięty wielokropkiem rozpycha stronę poza ekran. Reguł pilnuje
+  `apps/web/test/phone.test.tsx`, a to, czy widok się mieści, mierzy przeglądarka (skill `skryba-visual-check`).
 - Kolory serii na wykresach (`--chart-*`, `--heat-*` w `styles.css`) są sprawdzone pod
   kątem rozróżnialności przy daltonizmie w obu motywach; zmieniając je, sprawdź ponownie.
 

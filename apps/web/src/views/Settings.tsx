@@ -135,7 +135,7 @@ export function SettingsView({ section, library, shelves, onClose }: { section: 
               setQuery("");
             }
           }}
-          placeholder="Szukaj w ustawieniach"
+          placeholder="Szukaj"
           aria-label="Szukaj w ustawieniach"
           className="bg-background pr-8 pl-8"
         />
@@ -425,7 +425,7 @@ function Writing({ library }: { library: Library }) {
             ))}
           </ToggleGroup>
         </Row>
-        <SliderRow title="Rozmiar tekstu" hint="Na telefonie tekst jest o punkt mniejszy." value={prefs.size} limits={LIMITS.size} step={1} format={(v) => `${v} px`} onChange={(size) => setPrefs({ size })} />
+        <SliderRow title="Rozmiar tekstu" hint="Na telefonie o punkt mniejszy, najmniej 16 px." value={prefs.size} limits={LIMITS.size} step={1} format={(v) => `${v} px`} onChange={(size) => setPrefs({ size })} />
         <SliderRow
           title="Szerokość kolumny"
           hint={`Około ${chars} znaków w wierszu. Najwygodniej czyta się przy 60–80.`}

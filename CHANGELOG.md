@@ -14,6 +14,39 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.15.3 — 2026-12-23
+
+Wydanie po przejściu wszystkich widoków na ekranie telefonu: w aplikacji z ekranu początkowego
+iPhone'a, w pionie i w poziomie.
+
+### Poprawione
+
+- **Pola daty i godziny na iPhonie mieszczą się w formularzu.** W „Szczegółach tekstu”, w ustawieniach
+  zbioru i przy odkładaniu zapisku pole daty wystawało poza okno i było wyższe od sąsiednich. Puste pole
+  daty w nagłówku wpisu nie kurczy się już do rozmiaru, w który nie da się trafić palcem.
+- **iPhone nie przybliża strony po wejściu w pole.** Robi to przy piśmie mniejszym niż 16 px i sam potem
+  nie wraca do zwykłej skali. Takie pismo miały: data w nagłówku wpisu, nazwa części i streszczenie
+  w konspekcie, pola narzędzi i Zebranych, szybkie przejście oraz edytor przy dwóch najmniejszych
+  rozmiarach tekstu. Na ekranie dotykowym pismo w polach ma teraz co najmniej 16 px.
+- **Długa nazwa książki nie wypycha „Pisania” i „Dziś” poza ekran.** Tytuł skraca się wielokropkiem;
+  to samo groziło fiszkom z długim tytułem rozdziału.
+- **Kalendarz dziennika mieści się na telefonie**: przycisk „Dziś” wystawał z karty, a widok dawał się
+  przesuwać w bok.
+- **Podpowiedzi w pustych polach nie urywają się w pół słowa.** Na wąskim ekranie pole dostaje krótszą
+  albo cały wiersz: filtr dziennika i teczki, tytuł nowego tekstu, rozdziału i notatki, wyszukiwarka,
+  dopisywanie zapisku do tekstu, nazwa nowego dziennika, szukanie w ustawieniach. Podpowiedź
+  w streszczeniu tekstu i w opisie zbioru widać w całości; na iPhonie jej ostatni wiersz był ucięty.
+- **Rozwinięte menu i listy wyboru trzymają odstęp od krawędzi ekranu** i nie wchodzą pod pasek u dołu
+  iPhone'a. Lista wyboru na ekranie dotykowym otwiera się przy polu (pod nim albo nad nim), nie na nim.
+  Menu części książki ma zwykłą szerokość: jego pozycje łamały się na dwa wiersze.
+- **Telefon trzymany poziomo**: pasek boczny, treść i narzędzia tekstu nie wchodzą pod wycięcie ekranu.
+- **Łatwiej trafić palcem** w pozycje menu i list wyboru, w przełączniki w wyszukiwarce, statystykach,
+  konspekcie i ustawieniach, w zamknięcie komunikatu, nazwę części w konspekcie i suwaki w ustawieniach.
+- Przycisk „Wyjdź ze skupienia” ma na telefonie tło, więc przewijany tekst nie nachodzi na jego napis.
+- W oknie zdjęć napisy przycisków mieszczą się w jednym wierszu, a przycisk wysyłki rośnie, gdy jego
+  napis zajmuje dwa.
+- W statystykach nazwa „Z zapisków i dyktowania” mieści się na telefonie w całości.
+
 ## 0.15.2 — 2026-12-23
 
 ### Poprawione

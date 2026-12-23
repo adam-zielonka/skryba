@@ -89,7 +89,7 @@ export function CompileDialog({ shelf, book, onClose }: { shelf: ShelfView; book
   return (
     <Modal wide title="Złóż książkę" description="Rozdziały w kolejności z konspektu trafiają do jednego pliku. Notatki, odłożone fragmenty i puste rozdziały są pomijane." onClose={onClose}>
       <div className="flex flex-col gap-4">
-        <div className="grid gap-x-6 gap-y-3 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
           <label className="flex items-center justify-between gap-3 text-sm">
             Strona tytułowa
             <Switch checked={options.titlePage} onCheckedChange={(titlePage) => set({ titlePage })} />

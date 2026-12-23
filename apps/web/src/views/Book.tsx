@@ -27,6 +27,7 @@ import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useNarrow } from "@/hooks/use-media";
 import { cn } from "@/lib/utils";
 import { Blocks } from "../components/Blocks.tsx";
 import { Page, PageHeader, StatusBadge, StatusMenu } from "../components/bits.tsx";
@@ -93,7 +94,12 @@ function InlineEdit({ value, placeholder, label, multiline, className, onSave }:
         aria-label={label}
         title={label}
         onClick={() => setDraft(value)}
-        className={cn("-mx-1.5 block w-[calc(100%+0.75rem)] rounded-md px-1.5 py-0.5 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none", !value && "text-ink-3 italic", className)}
+        className={cn(
+          "-mx-1.5 block w-[calc(100%+0.75rem)] rounded-md px-1.5 py-0.5 text-left hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+          !multiline && "pointer-coarse:py-2",
+          !value && "text-ink-3 italic",
+          className,
+        )}
       >
         {value || placeholder}
       </button>
@@ -114,7 +120,7 @@ function InlineEdit({ value, placeholder, label, multiline, className, onSave }:
     placeholder,
     autoFocus: true,
     onBlur: () => commit(),
-    className: cn("-mx-1.5 block w-[calc(100%+0.75rem)] resize-none rounded-md border border-ring bg-background px-1.5 py-0.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/40", className),
+    className: cn("-mx-1.5 block w-[calc(100%+0.75rem)] resize-none rounded-md border border-ring bg-background px-1.5 py-0.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/40", className, "pointer-coarse:text-base"),
   };
   return multiline ? (
     <textarea
@@ -235,14 +241,14 @@ function Outline({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
                             onSave={(next) => next && save(items.map((it) => (it === item ? { ...item, title: next } : it)))}
                           />
                         </div>
-                        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{formatNumber(partWords(index))} sł.</span>
+                        <span className="ml-1 shrink-0 text-xs text-muted-foreground tabular-nums">{formatNumber(partWords(index))} sł.</span>
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button variant="ghost" size="icon-sm" aria-label={`Działania: część „${item.title}”`}>
                               <MoreHorizontal />
                             </Button>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
+                          <DropdownMenuContent align="end" className="min-w-52">
                             <DropdownMenuItem disabled={index === 0} onSelect={() => move(index, index - 1)}>
                               <ArrowUp /> Przesuń wyżej
                             </DropdownMenuItem>
@@ -321,7 +327,7 @@ function Outline({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
       )}
 
       <form onSubmit={addChapter} className="flex flex-wrap gap-2">
-        <Input className="min-w-48 flex-1" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Tytuł nowego rozdziału albo części" aria-label="Tytuł nowego rozdziału albo części" maxLength={300} />
+        <Input className="min-w-[min(100%,19rem)] flex-1" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Tytuł nowego rozdziału albo części" aria-label="Tytuł nowego rozdziału albo części" maxLength={300} />
         <Button type="submit">
           <Plus data-icon="inline-start" /> Dodaj rozdział
         </Button>
@@ -349,7 +355,7 @@ function Outline({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
 function Cards({ book }: { book: Manuscript }) {
   if (book.items.length === 0) return <p className="rounded-xl border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">Fiszki pojawią się, gdy dodasz rozdziały w konspekcie.</p>;
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {book.items.map((item) =>
         item.type === "part" ? (
           <h3 key={item.id} className="col-span-full mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase first:mt-0">
@@ -404,6 +410,7 @@ const SIDE: Record<Exclude<WorkRole, "manuscript">, { empty: string; add: string
 };
 
 function SideList({ shelf, works, role }: { shelf: ShelfView; works: Work[]; role: "note" | "cut" }) {
+  const narrow = useNarrow();
   const [title, setTitle] = useState("");
   const add = (event: FormEvent) => {
     event.preventDefault();
@@ -450,7 +457,7 @@ function SideList({ shelf, works, role }: { shelf: ShelfView; works: Work[]; rol
       )}
       {SIDE[role].add && (
         <form onSubmit={add} className="flex flex-wrap gap-2">
-          <Input className="min-w-48 flex-1" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={SIDE[role].add ?? ""} aria-label="Tytuł nowej notatki" maxLength={300} />
+          <Input className="min-w-48 flex-1 sm:min-w-56" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={narrow ? "Tytuł notatki" : (SIDE[role].add ?? "")} aria-label="Tytuł nowej notatki" maxLength={300} />
           <Button type="submit">
             <Plus data-icon="inline-start" /> Nowa notatka
           </Button>

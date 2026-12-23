@@ -237,7 +237,8 @@ export function BarList({
   const peak = Math.max(1, ...rows.map((row) => row.value));
   if (total === 0) return <p className="text-sm text-muted-foreground">{empty}</p>;
   return (
-    <ul className="grid grid-cols-[minmax(0,max-content)_minmax(3rem,1fr)_auto] gap-x-3 gap-y-2.5">
+    // Na telefonie pasek może być krótszy, żeby najdłuższa nazwa („Z zapisków i dyktowania”) nie traciła liter.
+    <ul className="grid grid-cols-[minmax(0,max-content)_minmax(2rem,1fr)_auto] gap-x-3 gap-y-2.5 sm:grid-cols-[minmax(0,max-content)_minmax(3rem,1fr)_auto]">
       {rows.map((row) => (
         <li key={row.name} className="col-span-full grid grid-cols-subgrid items-center text-sm">
           <span className="truncate" title={row.hint ?? row.name}>

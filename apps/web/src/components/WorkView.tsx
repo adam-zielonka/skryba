@@ -398,7 +398,9 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
       <section className="relative flex min-w-0 flex-1 flex-col">
         {focus ? (
           <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-end p-2 safe-top">
-            <Button variant="ghost" size="sm" className="pointer-events-auto text-muted-foreground opacity-60 hover:opacity-100 focus-visible:opacity-100" onClick={() => setFocus(false)}>
+            {/* Na szerokim ekranie przycisk stoi na marginesie obok kolumny tekstu. Na wąskim tekst przewija się
+                pod nim, więc dostaje tło, inaczej litery nachodzą na litery. */}
+            <Button variant="ghost" size="sm" className="pointer-events-auto text-muted-foreground opacity-60 hover:opacity-100 focus-visible:opacity-100 max-md:bg-background/90 max-md:opacity-100" onClick={() => setFocus(false)}>
               <Minimize2 data-icon="inline-start" /> Wyjdź ze skupienia
             </Button>
           </div>
@@ -753,10 +755,12 @@ function EntryDate({ value, onCommit }: { value: string | null; onCommit(date: s
     };
   }, [save]);
   return (
+    // Najmniejsza szerokość: na iPhonie puste pole daty nie ma żadnej treści i bez niej kurczy się do samych
+    // odstępów, czyli do miejsca, w które nie da się trafić palcem.
     <input
       type="date"
       aria-label="Data wpisu"
-      className="h-8 shrink-0 rounded-md bg-transparent px-2 text-sm text-muted-foreground hover:bg-muted focus:bg-muted focus:outline-none"
+      className="h-8 min-w-20 shrink-0 rounded-md bg-transparent px-2 text-sm text-muted-foreground hover:bg-muted focus:bg-muted focus:outline-none pointer-coarse:text-base"
       min={MIN_DATE}
       max={MAX_DATE}
       value={draft ?? value ?? ""}
@@ -809,6 +813,7 @@ function DetailsDialog({ work, shelf, onClose }: { work: Work; shelf: ShelfView 
       <form onSubmit={save} className="flex flex-col gap-4">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="work-synopsis">Streszczenie</Label>
+          {/* Na wąskim ekranie podpowiedź zajmuje trzy wiersze; pole mieści je dzięki rows (patrz ui/textarea.tsx). */}
           <Textarea id="work-synopsis" rows={3} value={synopsis} onChange={(e) => setSynopsis(e.target.value)} placeholder="Jedno–dwa zdania: o czym jest ten tekst. Widać je w konspekcie i na fiszkach." maxLength={2000} />
         </div>
         <div className="flex flex-col gap-1.5">
@@ -816,7 +821,7 @@ function DetailsDialog({ work, shelf, onClose }: { work: Work; shelf: ShelfView 
           <Input id="work-tags" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="np. morze, dzieciństwo" />
           <p className="text-xs text-muted-foreground">Oddziel przecinkami. Po etykietach można filtrować listy tekstów.</p>
         </div>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="work-date">Data</Label>
             <Input ref={dateField} id="work-date" type="date" min={MIN_DATE} max={MAX_DATE} value={date} onChange={(e) => setDate(e.target.value)} />

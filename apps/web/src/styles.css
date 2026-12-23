@@ -233,6 +233,14 @@
   button:disabled {
     cursor: default;
   }
+  /* iPhone: polu daty i godziny z natywnym wyglądem WebKit sam ustawia box-sizing: content-box i najmniejszą
+     szerokość (RenderThemeIOS, adjustInputElementButtonStyle), chyba że szerokość podano w pikselach. Pole
+     o szerokości 100% wystaje wtedy z formularza o swoje odstępy i ramkę i jest od sąsiednich wyższe.
+     Bez natywnego wyglądu obowiązują zwykłe style pola; wybór daty otwiera się tak samo. */
+  input:where([type="date"], [type="time"], [type="datetime-local"], [type="month"], [type="week"]) {
+    -webkit-appearance: none;
+    appearance: none;
+  }
   ::selection {
     background: color-mix(in srgb, var(--primary) 26%, transparent);
   }
@@ -255,7 +263,7 @@
     @apply inline-flex h-9 min-w-9 shrink-0 items-center justify-center gap-2 rounded-md px-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none disabled:opacity-50 max-md:h-10 max-md:min-w-10;
   }
   .field {
-    @apply min-h-9 w-full rounded-md border border-input bg-background px-3 text-[15px] text-foreground placeholder:text-ink-3 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-md:min-h-10;
+    @apply min-h-9 w-full rounded-md border border-input bg-background px-3 text-[15px] text-foreground pointer-coarse:text-base placeholder:text-ink-3 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none max-md:min-h-10;
   }
   .label {
     @apply text-xs font-medium text-muted-foreground;
@@ -393,9 +401,22 @@ mark.hit[data-active] {
   padding: 0 1px;
 }
 
+/* iPhone powiększa stronę, gdy autor stanie w polu z pismem poniżej 16 px, i sam jej potem nie pomniejsza.
+   Na ekranie dotykowym tekst w edytorze nie schodzi więc poniżej 16 px, choćby ustawienie mówiło inaczej;
+   to samo robi `pointer-coarse:text-base` w polach (`.field`, `ui/input.tsx`, `ui/textarea.tsx`). */
+@media (pointer: coarse) {
+  .cm-editor .cm-scroller {
+    font-size: max(16px, var(--editor-size));
+  }
+}
 @media (max-width: 899px) {
   .cm-editor .cm-scroller {
     font-size: calc(var(--editor-size) - 1px);
+  }
+  @media (pointer: coarse) {
+    .cm-editor .cm-scroller {
+      font-size: max(16px, calc(var(--editor-size) - 1px));
+    }
   }
   .cm-editor .cm-scroller .cm-content {
     padding: 1rem 1rem 45vh;
@@ -407,6 +428,12 @@ mark.hit[data-active] {
 }
 .safe-top {
   padding-top: env(safe-area-inset-top);
+}
+/* Telefon trzymany poziomo: wycięcie ekranu wchodzi z boku. Dla elementów, które sięgają bocznej krawędzi
+   okna i nie mają własnych odstępów po bokach. */
+@utility safe-x {
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
 }
 
 @keyframes pulse-dot {

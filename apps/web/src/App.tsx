@@ -208,7 +208,7 @@ export function App() {
             setSidebarOpen(open);
             localStorage.setItem(SIDEBAR_KEY, open ? "1" : "0");
           }}
-          className="h-dvh min-h-0 overflow-hidden"
+          className="h-dvh min-h-0 overflow-hidden safe-x"
         >
           {!focus && <AppSidebar route={address} shelves={shelves} activeShelf={activeShelf} inboxCount={inboxCount} state={state} />}
           <SidebarInset className="h-full min-w-0 overflow-hidden">
@@ -279,7 +279,7 @@ export function App() {
               {notice.action && (
                 <button
                   type="button"
-                  className="shrink-0 rounded px-1.5 py-0.5 font-semibold underline underline-offset-2 hover:bg-background/15"
+                  className="relative shrink-0 rounded px-1.5 py-0.5 font-semibold underline underline-offset-2 after:absolute after:inset-x-0 after:-inset-y-2 hover:bg-background/15"
                   onClick={() => {
                     const action = notice.action;
                     sync().clearNotice();
@@ -289,7 +289,7 @@ export function App() {
                   {notice.action.label}
                 </button>
               )}
-              <button type="button" className="-mr-1 shrink-0 rounded p-0.5 hover:bg-background/15" onClick={() => sync().clearNotice()} aria-label="Zamknij komunikat">
+              <button type="button" className="relative -mr-1 shrink-0 rounded p-0.5 after:absolute after:-inset-y-2.5 after:-right-2.5 after:-left-1 hover:bg-background/15" onClick={() => sync().clearNotice()} aria-label="Zamknij komunikat">
                 <X className="size-4" aria-hidden />
               </button>
             </div>

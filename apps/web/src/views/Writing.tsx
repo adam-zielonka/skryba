@@ -29,7 +29,7 @@ export function Writing({ library, shelves }: { library: Library; shelves: Shelf
           Książki
         </SectionTitle>
         {books.length > 0 ? (
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {books.map((shelf) => (
               <BookCard key={shelf.name} shelf={shelf} library={library} />
             ))}

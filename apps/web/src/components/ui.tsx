@@ -40,7 +40,7 @@ export function Hint({ children }: { children: ReactNode }) {
 export function Panel({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }) {
   return (
     <aside
-      className="fixed inset-0 z-30 flex flex-col bg-card safe-top xl:static xl:z-auto xl:w-[23rem] xl:shrink-0 xl:border-l xl:pt-0"
+      className="fixed inset-0 z-30 flex flex-col bg-card safe-top safe-x xl:static xl:z-auto xl:w-[23rem] xl:shrink-0 xl:border-l xl:pt-0"
       aria-label={title}
     >
       <header className="flex h-12 shrink-0 items-center justify-between border-b pr-2 pl-4">
