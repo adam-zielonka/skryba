@@ -599,6 +599,11 @@ test("ustawienia: sekcje w oknie nad widokiem, wyszukiwarka i informacje o proje
   expect(group("Skryba")?.textContent).toContain("Warsztat pisarski na komputer i telefon.");
   expect(group("Wersja")?.textContent).toContain("0.0.0 · abc1234 · pokazowa");
   expect(group("Prywatność")?.textContent).toContain("Teksty zostają w bazie tego serwera.");
+  // każda droga, którą coś trafia do Claude, ma własny wiersz: narzędzia, zapiski ze zdjęć i nagrań, pytanie do biblioteki
+  expect(group("Prywatność")?.textContent).toMatch(/Serwer.*Claude.*Zdjęcia i nagrania.*Wyszukiwanie/s);
+  expect(group("Prywatność")?.textContent).toContain("pytanie do tekstu");
+  expect(group("Prywatność")?.textContent).toContain("początki wcześniej odłożonych zapisków");
+  expect(group("Prywatność")?.textContent).toContain("kilka zdań o autorze z konfiguracji serwera");
   expect(group("Licencje")?.textContent).toContain("MIT");
 
   // tekst licencji Snowball idzie razem z aplikacją i rozwija się na żądanie

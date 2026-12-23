@@ -917,7 +917,15 @@ function About() {
 
       <Group title="Prywatność">
         <Row title="Serwer" hint="Teksty zostają w bazie tego serwera." />
-        <Row title="Claude" hint="Do Claude trafia tylko to, co wyślesz narzędziem — korektą, słownikiem, pytaniem o spójność albo zdjęciem do przepisania." />
+        {/* Opis ma zgadzać się z tym, co serwer naprawdę wysyła: trasy narzędzi w `apps/server/src/http.ts` i zapiski w `captures.ts`. */}
+        <Row
+          title="Claude"
+          hint="Do Claude trafia to, co wyślesz narzędziem. Korekta, pytanie do tekstu i spójność wysyłają otwarty tekst, słownik — słowo ze zdaniem, w którym stoi. Spójność dołącza inne teksty ze zbioru, gdy zaznaczysz porównanie z nimi. Część próśb niesie też kilka zdań o autorze z konfiguracji serwera."
+        />
+        <Row
+          title="Zdjęcia i nagrania"
+          hint="Zdjęcie z zapisku idzie do Claude do przepisania. Nagranie przepisuje program na serwerze, a jego zapis trafia do Claude, który porządkuje interpunkcję i akapity. W obu przypadkach Claude proponuje potem zbiór i tytuł: dostaje do tego nazwy i opisy zbiorów, ich ostatnie tytuły oraz początki wcześniej odłożonych zapisków. Dodanie zapisku pisanego niczego nie wysyła."
+        />
         <Row
           title="Wyszukiwanie"
           hint="Pytanie do całej biblioteki wysyła samo pytanie i fragmenty tekstów, które znalazła do niego wyszukiwarka; zwykłe wyszukiwanie nie wysyła niczego."

@@ -174,6 +174,9 @@ Interfejs i komunikaty są po polsku.
   korzystają wyłącznie z wymyślonych przykładów.
 - Wywołania Claude idą przez oficjalny SDK w `apps/server/src/ai.ts`; każde
   zużycie jest zapisywane zdarzeniem `ai.used`.
+- Co i kiedy trafia do Claude, mówi autorowi grupa „Prywatność” w Ustawieniach → O projekcie
+  (`About` w `apps/web/src/views/Settings.tsx`). Nowe wywołanie Claude albo nowa treść dołączana
+  do istniejącego (na przykład w `filingContext`) wymaga poprawienia tego opisu w tej samej zmianie.
 
 ## Skille
 

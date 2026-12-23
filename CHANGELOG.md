@@ -14,6 +14,21 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.15.2 — 2026-12-23
+
+### Poprawione
+
+- **Ustawienia → O projekcie → Prywatność mówią o wszystkim, co trafia do Claude.** Dotąd notka
+  wymieniała korektę, słownik, pytanie o spójność i zdjęcie do przepisania. Brakowało w niej
+  pytania do tekstu oraz tego, co serwer wysyła sam przy zapiskach: zapisu przepisanego nagrania
+  (Claude porządkuje w nim interpunkcję i akapity) i tego, co idzie razem z prośbą o propozycję
+  zbioru i tytułu — nazw i opisów zbiorów, ich ostatnich tytułów oraz początków wcześniej
+  odłożonych zapisków. Notka mówi też, co wysyła każde narzędzie: korekta, pytanie do tekstu
+  i spójność otwarty tekst, słownik słowo ze zdaniem, a spójność inne teksty ze zbioru tylko po
+  zaznaczeniu porównania z nimi. Jest w niej także wzmianka o kilku zdaniach o autorze
+  z konfiguracji serwera (`SKRYBA_AUTHOR_NOTE`), które niesie część próśb. Zmienił się sam opis;
+  aplikacja wysyła to samo co wcześniej.
+
 ## 0.15.1 — 2026-12-23
 
 ### Poprawione
