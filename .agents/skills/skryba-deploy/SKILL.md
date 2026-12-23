@@ -37,7 +37,9 @@ prints the service status and exits 1 with the new release still linked.
   directory, start the built server on it with `SKRYBA_DEV_NO_AUTH=1` on another
   port, check `/healthz` and compare counts from `/api/snapshot` (texts, last
   event number) with production. The server replays the whole log at start, so
-  a fold that throws on one real event keeps the service down.
+  a fold that throws on one real event keeps the service down. Stop the
+  rehearsal server and see its port closed before deleting the copy (see
+  Pitfalls).
 - **When the release changes how changes travel or how a device keeps them**
   (`apps/web/src/sync.ts`, `backend/remote.ts`, the service worker settings, the
   same-origin rule in `apps/server/src/http.ts` and `live.ts`), run both scripts
@@ -105,5 +107,14 @@ server still runs and wait until nothing is waiting to be sent.
   `/cdn-cgi/`) must be listed in `navigateFallbackDenylist` in
   `apps/web/vite.config.ts`, otherwise re-login never completes and the old
   interface stays on screen.
+- A rehearsal server has sign-in switched off and holds the whole library in
+  memory, so deleting the copy of the database does not end it: it keeps
+  answering on its port with every text. Stop it by the process id of `node`
+  itself, then check that nothing listens on the port (`ss -ltnp`), and only
+  then delete the copy. In a shell script `$!` after `cd <dir> && node … &` is
+  the subshell, not the server; killing it leaves the server running. Change
+  directory first and background `node` alone, or start it with `exec`. This
+  happened on the 0.15.0 deploy: two rehearsal servers stayed up for a quarter
+  of an hour after their data directory was gone.
 - Pushing to `main` rebuilds the public demo on GitHub Pages through
   `.github/workflows/pages.yml`; that is separate from the production deploy.
