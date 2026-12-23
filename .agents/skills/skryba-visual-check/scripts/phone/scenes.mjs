@@ -1,0 +1,435 @@
+#!/usr/bin/env node
+/**
+ * Stany, do których robot z crawl.mjs sam nie dojdzie: trzeba coś wpisać, wybrać plik albo poczekać na odpowiedź.
+ *
+ *   PLAYWRIGHT_CORE=<katalog playwright-core> node scenes.mjs <katalog wyjściowy> [--profile=pwa] [--light] [--only=wzorzec] [--mark]
+ *
+ * Najpierw `pnpm build:demo`. Sceny opierają się na przykładowej bibliotece wersji pokazowej: po zmianie
+ * jej tekstów albo napisów interfejsu trzeba je poprawić razem z nimi. `--mark` rysuje na zrzutach to, co
+ * pomiar uznał za usterkę.
+ */
+import { DEMO_DIR, PROFILES, chromium, phone, recorder, serve, settle } from "./lib.mjs";
+
+const args = process.argv.slice(2);
+const [outDir] = args.filter((a) => !a.startsWith("--"));
+if (!outDir) {
+  console.error("Użycie: scenes.mjs <katalog wyjściowy> [--profile=pwa|safari|landscape|keyboard|small] [--light] [--only=wzorzec] [--mark]");
+  process.exit(1);
+}
+const opt = (name, fallback) => {
+  const hit = args.find((a) => a === `--${name}` || a.startsWith(`--${name}=`));
+  return hit ? (hit.includes("=") ? hit.slice(hit.indexOf("=") + 1) : true) : fallback;
+};
+const profile = PROFILES[String(opt("profile", "pwa"))];
+const dark = !opt("light", false);
+const only = opt("only", null) ? new RegExp(String(opt("only"))) : null;
+const mark = Boolean(opt("mark", false));
+const site = await serve(DEMO_DIR);
+const browser = await chromium.launch({ args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
+const record = await recorder(outDir, profile);
+let failed = 0;
+
+const LONG_WORD = "PamiętnikznalezionywszufladziestaregobiurkanastrychuudziadkówwBieszczadach";
+const LONG_TITLE = "Opowieść o tym, jak latarnik z Rozewia przez czterdzieści lat liczył stopnie i ani razu się nie pomylił";
+const LONG_NOTICE =
+  "Serwer odpowiada, ale nie otwiera połączenia, którym idą zmiany. To nie brak sieci: zmiany z tego urządzenia czekają tutaj, a zmiany z innych urządzeń tu nie docierają. Jeśli to Twój serwer, przyczyny szukaj w jego dzienniku (wiersz „Odmowa”) albo w ustawieniach pośrednika, który stoi przed nim.";
+
+/** Jedna scena: świeża strona pod adresem, potem kroki. `s.check(nazwa)` mierzy i robi zrzut. */
+async function scene(name, hash, run, { storage = null, permissions = [] } = {}) {
+  if (only && !only.test(name)) return;
+  const { context, page, errors } = await phone(browser, { profile, dark, local: site.base, storage, permissions });
+  const s = {
+    page,
+    check: async (label = "", options = {}) => {
+      await settle(page, options.wait ?? 350);
+      const rec = await record(page, `${name}${label ? ` · ${label}` : ""}`, { errors, mark, end: options.end ?? false });
+      errors.length = 0;
+      return rec;
+    },
+    tap: async (role, nameOrRegex, index = 0) => {
+      const target = page.getByRole(role, typeof nameOrRegex === "string" ? { name: nameOrRegex, exact: true } : { name: nameOrRegex }).nth(index);
+      await target.tap({ timeout: 4000 });
+      await settle(page, 350);
+    },
+    tapText: async (text, index = 0) => {
+      await page.getByText(text, { exact: false }).nth(index).tap({ timeout: 4000 });
+      await settle(page, 350);
+    },
+    type: async (text) => {
+      await page.keyboard.type(text, { delay: 2 });
+      await settle(page, 200);
+    },
+    fill: async (role, nameOrRegex, text, index = 0) => {
+      const target = page.getByRole(role, typeof nameOrRegex === "string" ? { name: nameOrRegex, exact: true } : { name: nameOrRegex }).nth(index);
+      await target.fill(text, { timeout: 4000 });
+      await settle(page, 250);
+    },
+    go: async (next) => {
+      await page.evaluate((h) => { location.hash = h; }, next);
+      await settle(page, 700);
+    },
+    wait: (ms) => page.waitForTimeout(ms),
+    notice: async (text) => {
+      await page.evaluate((t) => {
+        const span = document.querySelector("[data-notice] span");
+        if (span) span.textContent = t;
+      }, text);
+    },
+  };
+  try {
+    await page.goto(site.base + hash);
+    await page.waitForSelector("#root *", { timeout: 10000 });
+    await settle(page, 800);
+    await run(s);
+  } catch (error) {
+    failed++;
+    console.log(`NIE UDAŁO SIĘ ${name}: ${String(error).split("\n").slice(0, 2).join(" ")}`);
+    await record(page, `${name} · BŁĄD SCENY`, { errors }).catch(() => {});
+  } finally {
+    await context.close();
+  }
+}
+
+/** Zdjęcie „kartki”: strona z odręcznie wyglądającym tekstem, zrzucona do PNG. */
+async function sheetPhoto(text, width = 900, height = 1200) {
+  const page = await browser.newPage({ viewport: { width, height } });
+  await page.setContent(`<body style="margin:0;background:#f3ead6;font:italic 38px/1.9 Georgia,serif;color:#27303f;padding:70px">${text}</body>`);
+  const buffer = await page.screenshot({ type: "png" });
+  await page.close();
+  return buffer;
+}
+/** Sekunda ciszy w pliku WAV. */
+function silentWav(seconds = 1, rate = 8000) {
+  const data = Buffer.alloc(seconds * rate, 128);
+  const header = Buffer.alloc(44);
+  header.write("RIFF", 0);
+  header.writeUInt32LE(36 + data.length, 4);
+  header.write("WAVEfmt ", 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(rate, 24);
+  header.writeUInt32LE(rate, 28);
+  header.writeUInt16LE(1, 32);
+  header.writeUInt16LE(8, 34);
+  header.write("data", 36);
+  header.writeUInt32LE(data.length, 40);
+  return Buffer.concat([header, data]);
+}
+
+const book = `#/z/${encodeURIComponent("Kantor pamięci")}`;
+const journal = `#/z/${encodeURIComponent("Sennik")}`;
+const folder = `#/z/${encodeURIComponent("Opowiadania")}`;
+
+// --- Nowy zapisek -------------------------------------------------------------------------------------------------
+await scene("zapisek-tekst", "#/", async (s) => {
+  await s.tap("button", "Nowy zapisek");
+  await s.check("puste okno");
+  await s.type("Zdanie złapane w tramwaju, zanim uciekło. ".repeat(3));
+  await s.check("wpisany tekst");
+  await s.type(`\n\n${"Drugi akapit, żeby pole urosło ponad wysokość okna. ".repeat(14)}`);
+  await s.check("długi tekst", { end: true });
+  await s.tap("button", "Zamknij");
+  await s.check("pytanie o porzucenie");
+  await s.tap("button", "Wróć do zapisku");
+  await s.tap("button", "Zapisz w Zebranych");
+  await s.check("po zapisaniu");
+});
+
+await scene("zapisek-zdjecia", "#/zebrane", async (s) => {
+  await s.tap("button", "Nowy zapisek");
+  await s.tap("tab", "Zdjęcie");
+  await s.check("zakładka Zdjęcie pusta");
+  const photos = [];
+  for (let i = 1; i <= 5; i++) photos.push({ name: `kartka-${i}.png`, mimeType: "image/png", buffer: await sheetPhoto(`Kartka ${i}<br>12 marca. Wiatr od morza, latarnia świeci krócej niż wczoraj.`) });
+  await s.page.locator('input[type="file"][multiple]').setInputFiles(photos);
+  await s.wait(2500);
+  await s.check("pięć kartek", { end: true });
+  await s.tap("button", /^Kartka 3/);
+  await s.check("wybrana kartka: pasek działań", { end: true });
+  await s.tap("button", "Nowy zapisek od tej kartki");
+  await s.check("dwie grupy", { end: true });
+  await s.tap("button", /^Wyślij do przepisania/);
+  await s.check("po wysłaniu: przepisuję");
+  await s.wait(3500);
+  await s.check("przepisane z propozycją", { end: true });
+  await s.tap("button", "Nowy tekst", 0);
+  await s.check("formularz nowego tekstu z propozycją", { end: true });
+});
+
+await scene("zapisek-glos", "#/", async (s) => {
+  await s.tap("button", "Nowy zapisek");
+  await s.tap("tab", "Głos");
+  await s.check("zakładka Głos");
+  await s.tap("button", "Nagraj");
+  await s.wait(1600);
+  await s.check("trwa nagrywanie");
+  await s.tap("button", /Zakończ nagranie/);
+  await s.wait(800);
+  await s.check("nagranie gotowe", { end: true });
+  await s.tap("button", "Zamknij");
+  await s.check("pytanie o porzucenie nagrania");
+}, { permissions: ["microphone"] });
+
+await scene("zapisek-glos-z-pliku", "#/zebrane", async (s) => {
+  await s.tap("button", "Nowy zapisek");
+  await s.tap("tab", "Głos");
+  await s.page.locator('[role="tabpanel"][aria-label="Głos"] input[type="file"]').setInputFiles({ name: "Nowe nagranie 12.wav", mimeType: "audio/wav", buffer: silentWav() });
+  await s.wait(900);
+  await s.check("plik wybrany", { end: true });
+  await s.tap("button", "Zapisz w Zebranych");
+  await s.check("nagranie w Zebranych");
+  await s.wait(3200);
+  await s.check("nagranie przepisane", { end: true });
+});
+
+// --- Zebrane ------------------------------------------------------------------------------------------------------
+await scene("zebrane-nowy-tekst", "#/zebrane", async (s) => {
+  await s.check("lista", { end: true });
+  await s.tap("button", "Nowy tekst");
+  await s.check("formularz", { end: true });
+  await s.tap("combobox", /Zbiór|zbi/i).catch(async () => { await s.page.getByRole("combobox").first().tap(); await settle(s.page); });
+  await s.check("lista zbiorów");
+  await s.tap("option", /Sennik/);
+  await s.check("dziennik: pole daty", { end: true });
+  await s.page.getByPlaceholder("Można nadać później").fill(LONG_TITLE);
+  await s.check("długi tytuł w formularzu");
+});
+await scene("zebrane-dopisz", "#/zebrane", async (s) => {
+  await s.tap("button", "Dopisz do tekstu");
+  await s.check("formularz dopisywania");
+  await s.page.getByRole("textbox", { name: /Szukaj tekstu/ }).fill("la");
+  await s.check("wyniki szukania tekstu", { end: true });
+});
+await scene("zebrane-odrzuc", "#/zebrane", async (s) => {
+  await s.tap("button", "Odrzuć");
+  await s.check("pusto i komunikat z Cofnij");
+  await s.notice(LONG_NOTICE);
+  await s.check("najdłuższy komunikat nad zakładkami");
+});
+
+// --- Tekst --------------------------------------------------------------------------------------------------------
+await scene("tekst-pisanie", "#/w/latarnik", async (s) => {
+  await s.check("otwarty tekst", { end: true });
+  await s.page.locator(".cm-content").tap();
+  await s.page.keyboard.press("Control+End");
+  await s.type("\n\nNowy akapit pisany z telefonu, żeby zobaczyć stopkę i licznik słów.");
+  await s.check("po dopisaniu");
+  await s.page.keyboard.down("Shift");
+  for (let i = 0; i < 12; i++) await s.page.keyboard.press("ArrowLeft");
+  await s.page.keyboard.up("Shift");
+  await s.check("zaznaczenie");
+});
+await scene("tekst-narzedzia", "#/w/latarnik", async (s) => {
+  await s.tap("button", "Korekta");
+  await s.tap("button", "Sprawdź tekst");
+  await s.wait(3000);
+  await s.check("korekta: wynik", { end: true });
+  await s.tap("button", "Zamknij panel");
+  await s.tap("button", "Słownik");
+  await s.page.getByRole("textbox", { name: "Słowo do sprawdzenia" }).fill("mgła");
+  await s.page.keyboard.press("Enter");
+  await s.wait(3000);
+  await s.check("słownik: wynik", { end: true });
+  await s.tap("button", "Zamknij panel");
+  await s.tap("button", "Spójność");
+  await s.check("spójność: przed");
+  await s.page.getByRole("button", { name: /Sprawdź|Przeczytaj|Uruchom/ }).first().tap();
+  await s.wait(3200);
+  await s.check("spójność: wynik", { end: true });
+  await s.tap("button", "Zamknij panel");
+  await s.tap("button", "Zapytaj");
+  await s.page.getByRole("textbox", { name: "Pytanie o tekst" }).fill("Kim jest dziewczynka w żółtym płaszczu i czego chce od latarnika?");
+  await s.check("pytanie wpisane");
+  await s.page.getByRole("button", { name: /Zapytaj|Wyślij/ }).last().tap();
+  await s.wait(3200);
+  await s.check("zapytaj: odpowiedź", { end: true });
+});
+await scene("tekst-historia", "#/w/latarnik", async (s) => {
+  await s.tap("button", "Historia");
+  await s.check("lista wersji", { end: true });
+  const versions = s.page.locator("aside button").filter({ hasText: /słow|sł\./ });
+  if ((await versions.count()) > 1) {
+    await versions.nth(1).tap();
+    await settle(s.page, 500);
+    await s.check("porównanie ze starszą wersją", { end: true });
+  }
+});
+await scene("tekst-szczegoly-ksiazka", "#/w/kp1", async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Szczegóły tekstu");
+  await s.check("rozdział książki", { end: true });
+  await s.page.locator("#work-synopsis").fill("");
+  await s.check("puste streszczenie: podpowiedź");
+});
+await scene("tekst-trafienia", `#/w/latarnik?szukaj=${encodeURIComponent("latarnik schody")}`, async (s) => {
+  await s.check("wyróżnione trafienia");
+});
+await scene("tekst-dlugi-tytul", "#/w/zegarmistrz", async (s) => {
+  await s.page.getByRole("textbox", { name: "Tytuł tekstu" }).fill(LONG_TITLE);
+  await s.check("długi tytuł w nagłówku");
+  await s.page.getByRole("textbox", { name: "Tytuł tekstu" }).fill(LONG_WORD);
+  await s.check("tytuł z jednego długiego słowa");
+  await s.go(folder);
+  await s.check("teczka z długim tytułem", { end: true });
+  await s.go("#/");
+  await s.check("Dziś z długim tytułem", { end: true });
+  await s.go("#/pisanie");
+  await s.check("Pisanie z długim tytułem", { end: true });
+  await s.go(`#/szukaj/${encodeURIComponent("zegarmistrz")}`);
+  await s.check("wyniki z długim tytułem", { end: true });
+});
+await scene("tekst-do-kosza", "#/w/zegarmistrz", async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Do kosza");
+  await s.check("komunikat po koszu");
+  await s.go("#/ustawienia/kosz");
+  await s.check("kosz z tekstem", { end: true });
+  const more = s.page.getByRole("button", { name: /Usuń na zawsze|Usuń/ }).first();
+  if (await more.isVisible().catch(() => false)) {
+    await more.tap();
+    await s.check("pytanie o usunięcie na zawsze");
+  }
+});
+
+// --- Książka, dziennik, teczka ----------------------------------------------------------------------------------
+await scene("ksiazka", book, async (s) => {
+  await s.check("konspekt", { end: true });
+  await s.tap("radio", "Fiszki");
+  await s.check("fiszki", { end: true });
+  await s.tap("radio", "Całość");
+  await s.check("całość", { end: true });
+  await s.tap("radio", /Konspekt|Lista/).catch(() => {});
+  await s.tap("button", "Zmień nazwę części");
+  await s.type(" i wszystko, co było przedtem, zanim ktokolwiek zdążył to zapisać");
+  await s.check("zmiana nazwy części");
+  await s.page.keyboard.press("Enter");
+  await s.check("długa nazwa części");
+  await s.tap("button", "Streszczenie rozdziału");
+  await s.check("streszczenie w wierszu");
+});
+await scene("ksiazka-nowy-rozdzial", book, async (s) => {
+  await s.page.getByRole("textbox", { name: /Tytuł nowego rozdziału/ }).fill(LONG_TITLE);
+  await s.check("długi tytuł nowego rozdziału", { end: true });
+  await s.page.keyboard.press("Enter");
+  await s.check("po dodaniu rozdziału", { end: true });
+  await s.tap("radio", "Fiszki");
+  await s.check("fiszki z długim tytułem rozdziału", { end: true });
+});
+await scene("dziennik", "#/dziennik", async (s) => {
+  await s.check("oś czasu", { end: true });
+  await s.tap("radio", "Kalendarz");
+  await s.page.evaluate(() => document.querySelector("h2[aria-live]")?.scrollIntoView({ block: "center" }));
+  await s.check("kalendarz: nagłówek miesiąca");
+  await s.tap("combobox", "Rok");
+  await s.check("kalendarz: lista lat");
+  await s.page.keyboard.press("Escape");
+  await s.tap("radio", /Oś czasu|Lista/).catch(() => {});
+  await s.tap("button", "Zaznacz");
+  const boxes = s.page.getByRole("checkbox");
+  await boxes.nth(1).tap();
+  await boxes.nth(2).tap();
+  await s.check("zaznaczone dwa wpisy", { end: true });
+  await s.page.getByRole("searchbox").first().fill("rzeka");
+  await s.check("filtr z wynikiem");
+  await s.page.getByRole("searchbox").first().fill("qqqqqq");
+  await s.check("filtr bez wyniku");
+});
+await scene("teczka", folder, async (s) => {
+  await s.check("lista", { end: true });
+  await s.page.getByRole("textbox", { name: "Tytuł nowego tekstu" }).fill(LONG_TITLE);
+  await s.check("długi tytuł nowego tekstu");
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Zaznacz teksty");
+  await s.check("tryb zaznaczania", { end: true });
+});
+await scene("zbior-ustawienia-dziennik", journal, async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Ustawienia zbioru");
+  await s.check("dziennik", { end: true });
+  await s.page.locator("#shelf-description").fill("");
+  await s.check("pusty opis: podpowiedź");
+});
+await scene("nowy-zbior", "#/pisanie", async (s) => {
+  await s.tap("button", "Nowa książka");
+  await s.check("okno nowego zbioru", { end: true });
+  await s.page.locator("#new-shelf-name").fill(LONG_TITLE);
+  await s.check("długa nazwa");
+  await s.page.getByRole("button", { name: /Utwórz|Załóż|Dodaj/ }).last().tap();
+  await settle(s.page, 800);
+  await s.check("nowa książka z długą nazwą", { end: true });
+  await s.go("#/pisanie");
+  await s.check("Pisanie z długą nazwą zbioru", { end: true });
+  await s.go("#/");
+  await s.check("Dziś z długą nazwą zbioru", { end: true });
+});
+
+// --- Wyszukiwanie, statystyki, ustawienia -----------------------------------------------------------------------
+await scene("szukaj", "#/szukaj", async (s) => {
+  await s.check("puste okno", { end: true });
+  await s.page.getByRole("searchbox", { name: "Szukaj w bibliotece" }).fill("latarnk");
+  await s.wait(700);
+  await s.check("literówka: poprawione zapytanie", { end: true });
+  await s.page.getByRole("searchbox", { name: "Szukaj w bibliotece" }).fill("xyzqwv");
+  await s.wait(700);
+  await s.check("brak wyników");
+  await s.page.getByRole("searchbox", { name: "Szukaj w bibliotece" }).fill('"we mgle" w:Sennik latarnia -statek tytuł:burza od:2026-01 do:2026-03 #sen miejsce:Hel');
+  await s.wait(700);
+  await s.check("bardzo długie zapytanie");
+  await s.page.getByRole("searchbox", { name: "Szukaj w bibliotece" }).fill("co robi latarnik, kiedy przychodzi mgła");
+  await s.wait(700);
+  await s.tap("button", "Zapytaj Claude");
+  await s.wait(3500);
+  await s.check("odpowiedź Claude ze źródłami", { end: true });
+});
+await scene("statystyki", "#/statystyki", async (s) => {
+  await s.check("30 dni", { end: true });
+  await s.tap("radio", "Rok");
+  await s.check("rok", { end: true });
+  await s.tap("radio", "7 dni");
+  await s.check("7 dni", { end: true });
+  const bar = s.page.locator("svg rect, svg circle, svg path").nth(12);
+  await bar.tap({ force: true, timeout: 2000 }).catch(() => {});
+  await s.check("po dotknięciu wykresu");
+});
+for (const section of ["", "wyglad", "pisanie", "urzadzenie", "biblioteka", "claude", "kosz", "o-projekcie"]) {
+  await scene(`ustawienia-${section || "spis"}`, `#/ustawienia${section ? `/${section}` : ""}`, async (s) => {
+    await s.check("", { end: true });
+    if (section === "claude") {
+      await s.tap("radio", "Osobno dla zadań");
+      await s.check("osobno dla zadań", { end: true });
+    }
+    if (section === "o-projekcie") {
+      await s.tap("button", "Pokaż licencję");
+      await s.check("licencja rozwinięta", { end: true });
+    }
+  });
+}
+
+// --- Komunikaty i stany szczególne ------------------------------------------------------------------------------
+await scene("komunikat-w-tekscie", "#/w/sen1", async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Do kosza");
+  await s.notice(LONG_NOTICE);
+  await s.check("najdłuższy komunikat w dzienniku");
+});
+await scene("paleta", "#/", async (s) => {
+  await s.page.keyboard.press("Control+k");
+  await settle(s.page, 500);
+  await s.check("szybkie przejście");
+  await s.type("lat");
+  await s.check("szybkie przejście: wyniki");
+});
+await scene("rozmiar-pisma", "#/w/latarnik", async (s) => {
+  await s.check("najmniejsze pismo edytora");
+}, { storage: { "skryba.prefs": JSON.stringify({ size: 15 }) } });
+await scene("rozmiar-pisma-max", "#/w/latarnik", async (s) => {
+  await s.check("największe pismo edytora", { end: true });
+  await s.go("#/ustawienia/pisanie");
+  await s.check("ustawienia pisania przy największym piśmie", { end: true });
+}, { storage: { "skryba.prefs": JSON.stringify({ size: 24, width: 60, leading: 2.1, font: "mono" }) } });
+
+await browser.close();
+site.close();
+console.log(`Sceny gotowe, nieudanych: ${failed}`);
+process.exit(failed ? 1 : 0);
