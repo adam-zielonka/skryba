@@ -14,6 +14,16 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.15.1 — 2026-12-23
+
+### Poprawione
+
+- **Ustawienia → O projekcie mają osobne części zamiast jednej karty ze wszystkim naraz.** Pod opisem
+  Skryby stoją teraz „Wersja” z przyciskiem „Sprawdź aktualizacje”, „Prywatność” (co zostaje na
+  serwerze, co trafia do Claude, co wysyła wyszukiwanie), „Licencje” i „Strony projektu”
+  z odnośnikami do kodu, historii zmian i zgłoszeń. Treść została ta sama.
+- Wyszukiwarka ustawień znajduje tę sekcję także po słowach „prywatność” i „historia zmian”.
+
 ## 0.15.0 — 2026-12-23
 
 Wydanie po przeglądzie całej aplikacji. Najwięcej zmian pilnuje jednego: żeby nic z tego,

@@ -581,22 +581,46 @@ test("ustawienia: sekcje w oknie nad widokiem, wyszukiwarka i informacje o proje
   const nav = [...(dialog()?.querySelectorAll('nav[aria-label="Sekcje ustawień"] a') ?? [])].map((a) => a.textContent?.trim());
   expect(nav).toEqual(["Wygląd", "Pisanie", "To urządzenie", "Biblioteka", "Claude i dyktowanie", "Kosz", "O projekcie"]);
 
-  await type(dialog()?.querySelector('input[aria-label="Szukaj w ustawieniach"]'), "licencja");
-  const found = [...(dialog()?.querySelectorAll('nav[aria-label="Sekcje ustawień"] a') ?? [])].map((a) => a.textContent?.trim());
-  expect(found).toEqual(["O projekcie"]);
+  const found = async (query: string) => {
+    await type(dialog()?.querySelector('input[aria-label="Szukaj w ustawieniach"]'), query);
+    return [...(dialog()?.querySelectorAll('nav[aria-label="Sekcje ustawień"] a') ?? [])].map((a) => a.textContent?.trim());
+  };
+  expect(await found("licencja")).toEqual(["O projekcie"]);
+  // sekcję znajduje też nazwa jej grupy, także wpisana bez polskich znaków
+  expect(await found("prywatnosc")).toEqual(["O projekcie"]);
 
   await visit("#/ustawienia/o-projekcie");
-  const about = () => document.querySelector('section[aria-labelledby="about-heading"]');
-  await until(() => about() !== null, "sekcja o projekcie");
-  expect(about()?.textContent).toContain("0.0.0 · abc1234 · pokazowa");
-  expect(about()?.textContent).toContain("MIT");
-  const links = [...(about()?.querySelectorAll("a") ?? [])].map((a) => a.getAttribute("href"));
-  // wersja pokazowa nie odsyła sama do siebie
-  expect(links).toEqual(["https://example.org/skryba", "https://example.org/skryba/blob/main/CHANGELOG.md", "https://example.org/skryba/issues"]);
+  // każda sprawa ma własną grupę z nagłówkiem, jak w pozostałych sekcjach ustawień
+  const groups = () => [...(dialog()?.querySelectorAll("section") ?? [])];
+  const heading = (section: Element) => section.querySelector("h3")?.textContent?.trim();
+  const group = (title: string) => groups().find((section) => heading(section) === title);
+  await until(() => group("Wersja") !== undefined, "sekcja o projekcie");
+  expect(groups().map(heading)).toEqual(["Skryba", "Wersja", "Prywatność", "Licencje", "Strony projektu"]);
+  expect(group("Skryba")?.textContent).toContain("Warsztat pisarski na komputer i telefon.");
+  expect(group("Wersja")?.textContent).toContain("0.0.0 · abc1234 · pokazowa");
+  expect(group("Prywatność")?.textContent).toContain("Teksty zostają w bazie tego serwera.");
+  expect(group("Licencje")?.textContent).toContain("MIT");
 
+  // tekst licencji Snowball idzie razem z aplikacją i rozwija się na żądanie
+  expect(group("Licencje")?.querySelector("pre")).toBeNull();
+  await click(button("Pokaż licencję"));
+  expect(group("Licencje")?.querySelector("pre")?.textContent).toMatch(/^Copyright \(c\) 2001, Dr Martin Porter/);
+  expect(button("Ukryj licencję").getAttribute("aria-expanded")).toBe("true");
+  await click(button("Ukryj licencję"));
+  expect(group("Licencje")?.querySelector("pre")).toBeNull();
+
+  // odnośniki na zewnątrz stoją w jednej grupie i nigdzie indziej; wersja pokazowa nie odsyła sama do siebie
+  const hrefs = (scope: Element | null | undefined) => [...(scope?.querySelectorAll("a[target=_blank]") ?? [])].map((a) => a.getAttribute("href"));
+  const links = ["https://example.org/skryba", "https://example.org/skryba/blob/main/CHANGELOG.md", "https://example.org/skryba/issues"];
+  expect(hrefs(group("Strony projektu"))).toEqual(links);
+  expect(hrefs(dialog())).toEqual(links);
+
+  // miejsce na wynik sprawdzenia stoi pod numerem wersji, zanim cokolwiek w nim będzie: czytnik ekranu ogłasza zmianę tylko tam, gdzie już je zna
+  const status = () => group("Wersja")?.querySelector('[role="status"]');
+  expect(status()?.textContent).toBe("");
   // sprawdzenie aktualizacji zawsze kończy się czytelną odpowiedzią; tutaj nie ma serwera, więc odmowną
   await click(button("Sprawdź aktualizacje"));
-  await until(() => /Nie udało się sprawdzić|Masz najnowszą wersję/.test(about()?.querySelector('[role="status"]')?.textContent ?? ""), "wynik sprawdzenia aktualizacji");
+  await until(() => /Nie udało się sprawdzić|Masz najnowszą wersję/.test(status()?.textContent ?? ""), "wynik sprawdzenia aktualizacji");
 
   // zamknięcie cofa historię przeglądarki do widoku spod okna, a ta robi to z opóźnieniem
   await click(button("Zamknij"));

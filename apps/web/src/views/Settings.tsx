@@ -5,6 +5,7 @@ import {
   Check,
   ChevronRight,
   Code,
+  ExternalLink,
   Eye,
   EyeOff,
   History,
@@ -86,7 +87,7 @@ const SECTIONS: SectionMeta[] = [
   { id: "biblioteka", label: "Biblioteka", icon: LibraryBig, group: "Warsztat", keywords: "zbiory książki dzienniki teczki liczba tekstów słów rodzaj zbioru" },
   { id: "claude", label: "Claude i dyktowanie", icon: Sparkles, group: "Warsztat", keywords: "claude api klucz model rozumowanie namysł haiku sonnet opus fable korekta słownik spójność zdjęcia przepisywanie nagrań whisper zużycie koszt logowanie konto" },
   { id: "kosz", label: "Kosz", icon: Trash, group: "Warsztat", keywords: "usunięte teksty odrzucone zapiski zebrane przywróć" },
-  { id: "o-projekcie", label: "O projekcie", icon: Info, group: "Skryba", keywords: "wersja aktualizacja aktualizacje sprawdź nowa wersja licencja licencje snowball kod źródłowy github błąd pomysł wersja pokazowa" },
+  { id: "o-projekcie", label: "O projekcie", icon: Info, group: "Skryba", keywords: "wersja aktualizacja aktualizacje sprawdź nowa wersja prywatność serwer licencja licencje snowball wolne oprogramowanie kod źródłowy github historia zmian błąd pomysł wersja pokazowa" },
 ];
 
 const THEMES: { value: Theme; label: string; hint: string }[] = [
@@ -226,13 +227,22 @@ function Group({ title, action, children, plain }: { title: string; action?: Rea
   );
 }
 
-/** Wiersz ustawienia: nazwa i wyjaśnienie po lewej, kontrolka po prawej. */
-function Row({ title, hint, children, stack }: { title: string; hint?: ReactNode; children?: ReactNode; stack?: boolean }) {
+/**
+ * Wiersz ustawienia: nazwa i wyjaśnienie po lewej, kontrolka po prawej. `status` to odpowiedź na
+ * działanie w tym wierszu: jego akapit stoi w wierszu także pusty, bo czytnik ekranu ogłasza tylko
+ * zmianę w miejscu, które już zna.
+ */
+function Row({ title, hint, status, children, stack }: { title: ReactNode; hint?: ReactNode; status?: ReactNode; children?: ReactNode; stack?: boolean }) {
   return (
     <div className={cn("flex gap-x-6 gap-y-2.5 px-4 py-3.5", stack ? "flex-col" : "flex-wrap items-center justify-between")}>
       <div className={cn("min-w-0", !stack && "flex-1 basis-56")}>
         <p className="text-sm font-medium">{title}</p>
         {hint && <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-muted-foreground">{hint}</p>}
+        {status !== undefined && (
+          <p role="status" className="mt-0.5 text-[0.8125rem] leading-relaxed text-muted-foreground empty:mt-0">
+            {status}
+          </p>
+        )}
       </div>
       {children && <div className={cn("flex shrink-0 items-center gap-3", stack && "w-full")}>{children}</div>}
     </div>
@@ -818,8 +828,9 @@ const UPDATE_NOTE: Record<UpdateCheck | "checking" | "fetching", string> = {
   failed: "Nie udało się sprawdzić. Sprawdź połączenie, a jeśli logowanie wygasło, zaloguj się ponownie.",
 };
 
-/** Przycisk, który od razu pyta serwer o nowszą aplikację zamiast czekać na przeglądarkę. */
-function UpdateButton() {
+/** Która wersja działa, z przyciskiem, który od razu pyta serwer o nowszą, zamiast czekać na przeglądarkę. */
+function VersionRow() {
+  const { version, commit } = __PROJECT__;
   const [state, setState] = useState<UpdateCheck | "checking" | "fetching" | null>(null);
   // Kto zamknął ustawienia, zanim nowa wersja się pobrała, nie czeka już na przeładowanie: dostanie komunikat.
   const here = useRef(true);
@@ -831,7 +842,16 @@ function UpdateButton() {
   }, []);
   const busy = state === "checking" || state === "fetching" || state === "reloading";
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+    <Row
+      title={
+        <span className="tabular-nums">
+          {version || "nieznana"}
+          {commit && <span className="font-normal text-ink-3"> · {commit}</span>}
+          {__DEMO__ && <span className="font-normal text-ink-3"> · pokazowa</span>}
+        </span>
+      }
+      status={state ? UPDATE_NOTE[state] : null}
+    >
       <Button
         variant="outline"
         size="sm"
@@ -843,87 +863,104 @@ function UpdateButton() {
       >
         <RefreshCw className={busy ? "animate-spin" : undefined} aria-hidden /> Sprawdź aktualizacje
       </Button>
-      <p className="text-sm text-muted-foreground" role="status">
-        {state ? UPDATE_NOTE[state] : ""}
-      </p>
-    </div>
+    </Row>
+  );
+}
+
+/** Wiersz, który cały jest odnośnikiem na stronę poza aplikacją. */
+function LinkRow({ to, icon: Icon, children }: { to: string; icon: typeof Sun; children: ReactNode }) {
+  return (
+    <a
+      href={to}
+      target="_blank"
+      rel="noreferrer"
+      className="flex items-center gap-3 px-4 py-3 text-sm font-medium transition-colors first:rounded-t-[calc(var(--radius-xl)-1px)] last:rounded-b-[calc(var(--radius-xl)-1px)] hover:bg-accent/60 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none focus-visible:ring-inset max-md:py-3.5"
+    >
+      <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <span className="min-w-0 flex-1">{children}</span>
+      <ExternalLink className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+    </a>
   );
 }
 
 /** Tekst licencji idzie razem z aplikacją, tak jak wymaga tego licencja BSD. */
 const SNOWBALL_LICENSE = snowballLicense.slice(snowballLicense.indexOf("Copyright")).trim();
 
-/** Czym jest Skryba, która wersja działa i gdzie szukać kodu. */
+/**
+ * Czym jest Skryba, która wersja działa, dokąd trafiają teksty, na jakich licencjach i gdzie szukać kodu.
+ * Każda z tych spraw ma własną grupę, jak w pozostałych sekcjach ustawień.
+ */
 function About() {
-  const { version, commit, license, repository, demo } = __PROJECT__;
+  const { license, repository, demo } = __PROJECT__;
+  /** Tekst licencji Snowball jest rozwinięty do przeczytania. */
+  const [licenseShown, setLicenseShown] = useState(false);
   return (
-    <section className="flex flex-col gap-3" aria-labelledby="about-heading">
-      <h3 id="about-heading" className="text-base font-semibold">
-        O projekcie
-      </h3>
-      <div className="flex flex-col gap-4 rounded-xl border bg-card p-4 md:p-5">
+    <>
+      <section aria-labelledby="about-heading" className="flex flex-col gap-3 rounded-xl border bg-card p-4 md:p-5">
         <div className="flex flex-col gap-1.5">
-          <p className="font-serif text-xl">Skryba</p>
+          <h3 id="about-heading" className="font-serif text-xl">
+            Skryba
+          </h3>
           <p className="text-[0.9375rem] leading-relaxed">
             Warsztat pisarski na komputer i telefon. Książki z konspektem, dzienniki i luźne teksty trzyma w jednym miejscu, pamięta każdą
             wersję i przyjmuje zapiski pisane, dyktowane albo sfotografowane z kartki.
           </p>
         </div>
         <p className="text-sm leading-relaxed text-muted-foreground">
-          Skryba jest wolnym oprogramowaniem: każdy może uruchomić ją na własnym serwerze i zmieniać według potrzeb. Teksty zostają w bazie
-          tego serwera. Do Claude trafia tylko to, co wyślesz narzędziem — korektą, słownikiem, pytaniem o spójność albo zdjęciem do
-          przepisania. Pytanie do całej biblioteki wysyła samo pytanie i fragmenty tekstów, które znalazła do niego wyszukiwarka;
-          zwykłe wyszukiwanie nie wysyła niczego.
+          Skryba jest wolnym oprogramowaniem: każdy może uruchomić ją na własnym serwerze i zmieniać według potrzeb.
         </p>
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-          <dt className="text-muted-foreground">Wersja</dt>
-          <dd className="tabular-nums">
-            {version || "nieznana"}
-            {commit && <span className="text-ink-3"> · {commit}</span>}
-            {__DEMO__ && <span className="text-ink-3"> · pokazowa</span>}
-          </dd>
-          {license && (
-            <>
-              <dt className="text-muted-foreground">Licencja</dt>
-              <dd>{license}</dd>
-            </>
-          )}
-        </dl>
-        <details className="text-sm">
-          <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Licencje wykorzystanych rozwiązań</summary>
-          <p className="mt-2 leading-relaxed text-muted-foreground">
-            Odmianę słów w wyszukiwarce liczy algorytm Snowball dla języka polskiego, przeniesiony na TypeScript. Jego licencja:
-          </p>
-          <pre className="mt-2 max-h-64 overflow-auto rounded-lg border bg-muted/50 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">{SNOWBALL_LICENSE}</pre>
-        </details>
-        <UpdateButton />
-        {repository && (
-          <div className="flex flex-wrap gap-2">
-            <Button asChild variant="outline" size="sm">
-              <a href={repository} target="_blank" rel="noreferrer">
-                <Code aria-hidden /> Kod źródłowy i instrukcja
-              </a>
-            </Button>
-            {demo && !__DEMO__ && (
-              <Button asChild variant="outline" size="sm">
-                <a href={demo} target="_blank" rel="noreferrer">
-                  <MonitorPlay aria-hidden /> Wersja pokazowa
-                </a>
-              </Button>
-            )}
-            <Button asChild variant="outline" size="sm">
-              <a href={`${repository}/blob/main/CHANGELOG.md`} target="_blank" rel="noreferrer">
-                <History aria-hidden /> Historia zmian
-              </a>
-            </Button>
-            <Button asChild variant="outline" size="sm">
-              <a href={`${repository}/issues`} target="_blank" rel="noreferrer">
-                <Bug aria-hidden /> Zgłoś błąd lub pomysł
-              </a>
-            </Button>
-          </div>
+      </section>
+
+      <Group title="Wersja">
+        <VersionRow />
+      </Group>
+
+      <Group title="Prywatność">
+        <Row title="Serwer" hint="Teksty zostają w bazie tego serwera." />
+        <Row title="Claude" hint="Do Claude trafia tylko to, co wyślesz narzędziem — korektą, słownikiem, pytaniem o spójność albo zdjęciem do przepisania." />
+        <Row
+          title="Wyszukiwanie"
+          hint="Pytanie do całej biblioteki wysyła samo pytanie i fragmenty tekstów, które znalazła do niego wyszukiwarka; zwykłe wyszukiwanie nie wysyła niczego."
+        />
+      </Group>
+
+      <Group title="Licencje">
+        {license && (
+          <Row title="Skryba">
+            <span className="text-sm">{license}</span>
+          </Row>
         )}
-      </div>
-    </section>
+        <div>
+          <Row title="Snowball" hint="Odmianę słów w wyszukiwarce liczy algorytm Snowball dla języka polskiego, przeniesiony na TypeScript.">
+            {/* Oba napisy są tej samej długości: krótszy przestawiłby przycisk na wąskim ekranie w inne miejsce, spod palca. */}
+            <Button variant="outline" size="sm" aria-expanded={licenseShown} onClick={() => setLicenseShown(!licenseShown)}>
+              {licenseShown ? <EyeOff /> : <Eye />} {licenseShown ? "Ukryj licencję" : "Pokaż licencję"}
+            </Button>
+          </Row>
+          {licenseShown && (
+            <pre className="mx-4 mb-4 max-h-64 overflow-auto rounded-lg border bg-muted/50 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">{SNOWBALL_LICENSE}</pre>
+          )}
+        </div>
+      </Group>
+
+      {repository && (
+        <Group title="Strony projektu">
+          <LinkRow to={repository} icon={Code}>
+            Kod źródłowy i instrukcja
+          </LinkRow>
+          {demo && !__DEMO__ && (
+            <LinkRow to={demo} icon={MonitorPlay}>
+              Wersja pokazowa
+            </LinkRow>
+          )}
+          <LinkRow to={`${repository}/blob/main/CHANGELOG.md`} icon={History}>
+            Historia zmian
+          </LinkRow>
+          <LinkRow to={`${repository}/issues`} icon={Bug}>
+            Zgłoś błąd lub pomysł
+          </LinkRow>
+        </Group>
+      )}
+    </>
   );
 }
