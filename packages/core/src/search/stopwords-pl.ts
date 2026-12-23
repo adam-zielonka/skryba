@@ -14,5 +14,16 @@ ono oraz po pod ponieważ potem przed przez przy sam są się sobie swoje swój 
 tu tutaj twój tych tylko tym tę tą u w we wam was więc wtedy wy z za ze że żeby
 `;
 
+const LISTED = WORDS.trim().split(/\s+/);
+const EXACT: ReadonlySet<string> = new Set(LISTED);
+
 /** Słowa pomocnicze w postaci do porównań (bez polskich znaków). */
-export const STOPWORDS_PL: ReadonlySet<string> = new Set(WORDS.trim().split(/\s+/).map(fold));
+export const STOPWORDS_PL: ReadonlySet<string> = new Set(LISTED.map(fold));
+
+/**
+ * Czy słowo jest pomocnicze. Wpisane bez polskich znaków liczy się tak samo („zeby” to „żeby”),
+ * ale słowo z własnymi znakami musi zgadzać się co do litery: „zęby” to nie „żeby”.
+ */
+export function isStopword(word: string): boolean {
+  return EXACT.has(word) || (fold(word) === word && STOPWORDS_PL.has(word));
+}

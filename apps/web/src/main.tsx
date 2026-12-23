@@ -2,10 +2,12 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { registerSW } from "virtual:pwa-register";
 import { App } from "./App.tsx";
+import { AppFailed, ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import { remoteBackend } from "./backend/remote.ts";
 import { resumePlace } from "./lib/place.ts";
 import { watchPrefs } from "./lib/prefs.ts";
 import { watchTheme } from "./lib/theme.ts";
+import { watchForUpdates } from "./lib/update.ts";
 import { initSync } from "./sync.ts";
 import "./styles.css";
 
@@ -20,11 +22,14 @@ async function boot(): Promise<void> {
   if (!root) throw new Error("Brak elementu #root.");
   createRoot(root).render(
     <StrictMode>
-      <App />
+      {/* Widoki mają własne zabezpieczenie w App; to łapie błąd w samej powłoce, żeby nie została pusta strona. */}
+      <ErrorBoundary resetKey="aplikacja" fallback={(retry) => <AppFailed retry={retry} />}>
+        <App />
+      </ErrorBoundary>
     </StrictMode>,
   );
   await sync.start();
-  if (!__DEMO__) registerSW({ immediate: true });
+  if (!__DEMO__) watchForUpdates(registerSW);
 }
 
 void boot();

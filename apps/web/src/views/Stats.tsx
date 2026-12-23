@@ -129,8 +129,9 @@ export function StatsView({ library, shelves, onClose }: { library: Library; she
   const [device, setDevice] = useState<string | null>(null);
 
   const now = today();
-  const run = useMemo(() => streaks(library, now), [library, now]);
-  const from = range === "all" ? (run.firstDay ?? now) : shiftDay(now, 1 - Number(range));
+  // „Całość” zaczyna się od pierwszego dnia pisania w całej bibliotece, bez względu na wybrany zbiór i urządzenie.
+  const firstDay = useMemo(() => streaks(library, now).firstDay, [library, now]);
+  const from = range === "all" ? (firstDay ?? now) : shiftDay(now, 1 - Number(range));
   // Zużycie Claude zaczyna się zwykle dużo później niż pisanie: „Całość” liczy je od pierwszego miesiąca z zapytaniem.
   const firstAiMonth = useMemo(() => Object.keys(library.aiLog).sort()[0], [library.aiLog]);
   const aiFrom = range === "all" ? (firstAiMonth ? `${firstAiMonth}-01` : now) : from;
@@ -212,7 +213,7 @@ export function StatsView({ library, shelves, onClose }: { library: Library; she
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-4 px-4 py-5 md:px-8 md:py-7">
           {mode === "writing" ? (
-            <Writing library={library} from={from} to={now} shelf={shelf} device={device} rangeLong={rangeLong} run={run} />
+            <Writing library={library} from={from} to={now} shelf={shelf} device={device} rangeLong={rangeLong} />
           ) : (
             <Claude library={library} from={aiFrom} to={now} rangeLong={rangeLong} />
           )}
@@ -229,7 +230,6 @@ function Writing({
   shelf,
   device,
   rangeLong,
-  run,
 }: {
   library: Library;
   from: string;
@@ -237,10 +237,13 @@ function Writing({
   shelf: string | null;
   device: string | null;
   rangeLong: string;
-  run: ReturnType<typeof streaks>;
 }) {
   const [breakdown, setBreakdown] = useState<Breakdown>("shelf");
   const stats = useMemo(() => writingStats(library, { from, to, shelf, device }), [library, from, to, shelf, device]);
+  // Serie liczą się dla tego samego zbioru i urządzenia co reszta kafli.
+  const run = useMemo(() => streaks(library, to, { shelf, device }), [library, to, shelf, device]);
+  // Zakres dłuższy niż sto lat jest przycinany do ostatnich stu (np. gdy jeden tekst ma rok wpisany z błędem).
+  const clipped = stats.days[0] !== undefined && stats.days[0].day > from;
   // Kalendarz ma własny, stały okres (rok do dziś), ale te same filtry zbioru i urządzenia.
   const year = useMemo(() => {
     if (!shelf && !device) return dailyWords(library);
@@ -279,6 +282,11 @@ function Writing({
             <p className="mt-2 text-sm text-muted-foreground">
               {wordForm(stats.total)} {rangeLong} · {plural(stats.activeDays, "dzień pisania", "dni pisania", "dni pisania")}
             </p>
+            {clipped && (
+              <p className="mt-2 text-xs text-muted-foreground" data-testid="stats-clipped">
+                Najstarszy tekst nosi datę {dayFull.format(at(from))}. Statystyki sięgają sto lat wstecz, więc starszych słów tu nie ma.
+              </p>
+            )}
           </div>
           {top.length > 0 ? (
             <ul className="flex flex-col gap-3">
@@ -535,7 +543,7 @@ function Claude({ library, from, to, rangeLong }: { library: Library; from: stri
               segments: [{ name: "koszt", color: SINGLE, value: bucket.days.reduce((sum, day) => sum + day.costUsd, 0) }],
             }))}
             format={money}
-            axisFormat={(value) => value.toLocaleString("pl-PL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            axisFormat={(value, digits) => value.toLocaleString("pl-PL", { minimumFractionDigits: Math.max(2, digits), maximumFractionDigits: Math.max(2, digits) })}
             label={`Koszt pomocy Claude ${perUnit}, ${rangeLong}: razem ${money(stats.costUsd)}.`}
             unit="koszt"
           />

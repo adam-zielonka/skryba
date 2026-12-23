@@ -86,7 +86,15 @@ export interface EventPayloads {
     /** Miejsce pisania; null albo pusty tekst je usuwa. */
     place?: string | null;
   };
-  "work.trashed": { workId: string };
+  "work.trashed": {
+    workId: string;
+    /**
+     * Kosz tylko dla tekstu, w którym nadal niczego nie ma (`isBlankWork`). Tak sprząta po sobie
+     * urządzenie, na którym autor założył pusty tekst i wyszedł; jeśli w tym czasie tekst dostał
+     * treść na innym urządzeniu, zdarzenie niczego nie zmienia.
+     */
+    ifBlank?: boolean;
+  };
   "work.untrashed": { workId: string };
   /** Serwer: dwie wersje powstały równolegle z tej samej podstawy. */
   "work.diverged": { workId: string; revisionId: string; otherRevisionId: string };
@@ -121,7 +129,15 @@ export interface EventPayloads {
     /** Kiedy powstało nagranie wybrane z pliku: z jego metadanych, w czasie urządzenia autora. */
     recorded?: { date: string; time: string | null };
   };
-  "capture.text-set": { captureId: string; text: string };
+  "capture.text-set": {
+    captureId: string;
+    text: string;
+    /**
+     * Treść, którą autor miał przed sobą, zaczynając poprawkę. Gdy zapisek ma już inną (w międzyczasie
+     * doszła np. przepisana kartka), poprawka jej nie zastępuje: to, co doszło, zostaje pod tekstem autora.
+     */
+    seen?: string;
+  };
   /** Serwer: rozpoczęto przepisywanie zdjęcia lub nagrania. */
   "capture.processing": { captureId: string };
   /** Serwer: wynik przepisania zdjęcia lub nagrania. */
@@ -145,6 +161,8 @@ export interface EventPayloads {
   };
   "capture.filed": { captureId: string; workId: string };
   "capture.discarded": { captureId: string };
+  /** Odrzucony zapisek wraca do Zebranych. */
+  "capture.restored": { captureId: string };
   /** Ustawienia wspólne dla wszystkich urządzeń autora. Pola pominięte zostają bez zmian. */
   "prefs.set": {
     /** Ile słów dziennie autor chce pisać; null wyłącza cel. */
@@ -202,6 +220,7 @@ export const CLIENT_EVENT_TYPES: ReadonlySet<EventType> = new Set<EventType>([
   "capture.text-set",
   "capture.filed",
   "capture.discarded",
+  "capture.restored",
 ]);
 
 /** Strumień, do którego należy zdarzenie: jeden utwór albo jeden zapisek. */

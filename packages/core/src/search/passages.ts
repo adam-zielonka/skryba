@@ -71,13 +71,21 @@ export function findPassages(index: SearchIndex, library: Library, queries: read
       places.forEach((at, order) => {
         const [from, to] = window(work.text, at);
         if (to <= from) return;
-        // Nakładające się okna tego samego tekstu to jeden fragment.
-        const overlapping = [...scored.values()].find((other) => other.workId === work.id && from < other.to && other.from < to);
+        // Nakładające się okna tego samego tekstu to jeden fragment. Okno może spiąć dwa dotąd
+        // osobne: wtedy i one stają się jednym, inaczej ten sam kawałek tekstu poszedłby dwa razy.
+        const overlapping = [...scored].filter(([, other]) => other.workId === work.id && from < other.to && other.from < to);
         const gain = 1 / (10 + rank + order * 4);
-        if (overlapping) {
-          overlapping.from = Math.min(overlapping.from, from);
-          overlapping.to = Math.max(overlapping.to, to);
-          overlapping.score += gain;
+        const first = overlapping[0]?.[1];
+        if (first) {
+          first.from = Math.min(first.from, from);
+          first.to = Math.max(first.to, to);
+          first.score += gain;
+          for (const [key, other] of overlapping.slice(1)) {
+            first.from = Math.min(first.from, other.from);
+            first.to = Math.max(first.to, other.to);
+            first.score += other.score;
+            scored.delete(key);
+          }
         } else {
           scored.set(`${work.id}:${from}`, { workId: work.id, from, to, score: gain });
         }
@@ -90,10 +98,13 @@ export function findPassages(index: SearchIndex, library: Library, queries: read
     if (passages.length >= (options.limit ?? 12)) break;
     const work = library.works[entry.workId];
     if (!work) continue;
-    const text = work.text.slice(entry.from, entry.to).trim();
+    const slice = work.text.slice(entry.from, entry.to);
+    const text = slice.trim();
     if (!text || text.length > budget) continue;
     budget -= text.length;
-    passages.push({ workId: work.id, title: work.title, shelf: work.shelf, date: work.date, text, from: entry.from });
+    // Położenie dotyczy tego, co zostało po obcięciu odstępów: okno zaczyna się nieraz na końcu linii.
+    const from = entry.from + slice.length - slice.trimStart().length;
+    passages.push({ workId: work.id, title: work.title, shelf: work.shelf, date: work.date, text, from });
   }
   return passages;
 }

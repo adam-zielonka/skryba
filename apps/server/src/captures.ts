@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import { promisify } from "node:util";
-import { type Library, excerpt, newId, shelfViews } from "@skryba/core";
+import { type Library, entryOf, excerpt, joinTranscript, newId, shelfViews } from "@skryba/core";
 import type { Ai, FilingExample, ShelfBrief } from "./ai.ts";
 import { AiError } from "./ai.ts";
 import type { Engine } from "./engine.ts";
@@ -11,6 +11,15 @@ const run = promisify(execFile);
 
 const KIND_NAMES = { book: "książka", journal: "dziennik", collection: "teczka" };
 const EXAMPLES = 20;
+
+/** Limity pól, które `validate` stawia zdarzeniom: dłuższy opis błędu albo tytuł od Claude odrzuciłby całe zdarzenie. */
+const MAX_ERROR = 1000;
+const MAX_SUGGESTED_TITLE = 300;
+const MAX_REASON = 1000;
+
+function clip(text: string, limit: number): string {
+  return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+}
 
 /** Zbiory i wcześniejsze decyzje autora: z tego Claude uczy się, dokąd odkładać zapiski. */
 export function filingContext(library: Library): { shelves: ShelfBrief[]; examples: FilingExample[] } {
@@ -75,7 +84,8 @@ export class CaptureProcessor {
   enqueue(captureId: string): void {
     // Zapisek, który właśnie jest przepisywany albo już czeka, nie trafia do kolejki drugi raz.
     if (this.current !== captureId && !this.queue.includes(captureId)) this.queue.push(captureId);
-    void this.drain();
+    // Błąd zapisu zdarzenia (np. pełny dysk) nie może zabić serwera jako nieobsłużone odrzucenie.
+    void this.drain().catch((error) => console.error("Kolejka przepisywania zapisków stanęła:", error));
   }
 
   private async drain(): Promise<void> {
@@ -93,7 +103,7 @@ export class CaptureProcessor {
   }
 
   private async process(captureId: string): Promise<void> {
-    const capture = this.engine.state.captures[captureId];
+    const capture = entryOf(this.engine.state.captures, captureId);
     if (!capture || capture.status === "filed" || capture.status === "discarded" || capture.kind === "text") return;
     this.engine.emit("capture.processing", { captureId });
     try {
@@ -108,9 +118,10 @@ export class CaptureProcessor {
         const engineName = `Claude (${this.ai.choice("photo").model})`;
         const [first, ...rest] = reading.entries;
         if (!first) throw new AiError("Claude nie zwrócił żadnego tekstu.");
-        this.engine.emit("capture.transcribed", { captureId, text: first.text, engine: engineName });
+        const whole = this.withOwnText(captureId, first.text);
+        this.engine.emit("capture.transcribed", { captureId, text: whole, engine: engineName });
         // Kolejne wpisy z tej samej serii stają się osobnymi zapiskami, każdy ze swoimi kartkami.
-        const parts = [{ id: captureId, entry: first }];
+        const parts = [{ id: captureId, entry: { ...first, text: whole } }];
         for (const entry of rest) {
           const id = newId();
           const blobs = entry.pages.map((page) => capture.blobs[page - 1]).filter((blob) => blob !== undefined);
@@ -136,14 +147,20 @@ export class CaptureProcessor {
           console.error("Porządkowanie dyktowania nie powiodło się, zostaje surowy zapis:", error);
         }
       }
+      text = this.withOwnText(captureId, text);
       this.engine.emit("capture.transcribed", { captureId, text, engine: engineName });
       // Data i godzina z metadanych pliku stają się propozycją, tak jak data zapisana na kartce.
       await this.suggest(captureId, text, capture.recorded?.date ?? null, capture.recorded?.time ?? null, "nagranie");
     } catch (error) {
       const message = error instanceof AiError ? error.message : "Przepisywanie nie powiodło się. Spróbuj ponownie.";
       if (!(error instanceof AiError)) console.error("Błąd przepisywania zapisku:", error);
-      this.engine.emit("capture.failed", { captureId, error: message });
+      this.engine.emit("capture.failed", { captureId, error: clip(message, MAX_ERROR) });
     }
+  }
+
+  /** Przepisana treść razem z tym, co autor sam wpisał w zapisek, zanim przyszedł wynik. */
+  private withOwnText(captureId: string, transcript: string): string {
+    return joinTranscript(entryOf(this.engine.state.captures, captureId)?.text ?? "", transcript);
   }
 
   /**
@@ -161,7 +178,9 @@ export class CaptureProcessor {
       }
     }
     if (filing.shelf === null && !filing.title && date === null && time === null) return;
-    this.engine.emit("capture.suggested", { captureId, ...filing, date, time });
+    // Za długi tytuł to nie tytuł: propozycja zostaje bez niego, zamiast przepaść w całości razem z datą z kartki.
+    const title = filing.title.length > MAX_SUGGESTED_TITLE ? "" : filing.title;
+    this.engine.emit("capture.suggested", { captureId, shelf: filing.shelf, title, reason: clip(filing.reason, MAX_REASON), date, time });
   }
 
   private async whisper(file: string): Promise<string> {

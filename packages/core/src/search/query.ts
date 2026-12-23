@@ -1,5 +1,5 @@
 import { fold } from "../text.ts";
-import { wordsOfText } from "./tokens.ts";
+import { eachWord, wordsOfText } from "./tokens.ts";
 
 /**
  * Zapytanie tak, jak pisze je autor:
@@ -143,16 +143,18 @@ export function parseQuery(input: string, typing = false): ParsedQuery {
     }
     const { key, negated, quoted } = piece;
     const value = piece.value.trim();
-    if (key === "shelf" && value) {
-      (negated ? filters.notShelves : filters.shelves).push(fold(value));
+    // Wartość z samych znaków akcentu po ich zdjęciu jest pusta, a pusty filtr pasowałby do wszystkiego.
+    const plain = fold(value);
+    if (key === "shelf" && plain) {
+      (negated ? filters.notShelves : filters.shelves).push(plain);
       continue;
     }
-    if (key === "tag" && value) {
-      (negated ? filters.notTags : filters.tags).push(fold(value));
+    if (key === "tag" && plain) {
+      (negated ? filters.notTags : filters.tags).push(plain);
       continue;
     }
-    if (key === "place" && value && !negated) {
-      filters.places.push(fold(value));
+    if (key === "place" && plain && !negated) {
+      filters.places.push(plain);
       continue;
     }
     if ((key === "on" || key === "from" || key === "to") && !negated && DATE.test(value)) {
@@ -181,4 +183,19 @@ export function parseQuery(input: string, typing = false): ParsedQuery {
     filters.from !== null ||
     filters.to !== null;
   return { groups, excluded, filters, empty: groups.length === 0 && !hasFilter };
+}
+
+/**
+ * Zapytanie po przyjęciu podpowiedzi: słowo `from` zamienione na `to`. Liczą się całe słowa, tak
+ * jak widzi je wyszukiwarka, więc ten sam ciąg liter w środku dłuższego słowa zostaje nietknięty.
+ */
+export function replaceWord(input: string, from: string, to: string): string {
+  let out = "";
+  let rest = 0;
+  eachWord(input, (word, start, end) => {
+    if (word !== from) return;
+    out += input.slice(rest, start) + to;
+    rest = end;
+  });
+  return out + input.slice(rest);
 }

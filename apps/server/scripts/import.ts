@@ -2,15 +2,24 @@
  * Import istniejących tekstów do biblioteki Skryby.
  *
  *   node apps/server/scripts/import.ts git <repozytorium> --data <katalog> [--subdir src]
- *        [--split Sennik/ --split "Powieść.md"] [--root-shelf Opowiadania] [--book "Tytuł książki"] [--dry-run]
+ *        [--split Sennik/ --split "Powieść.md"] [--root-shelf Opowiadania] [--book "Tytuł książki"]
+ *        [--source-id nazwa] [--dry-run]
  *   node apps/server/scripts/import.ts apple-journal <katalog-eksportu> --data <katalog>
  *        [--shelf Dziennik] [--assign] [--dry-run]
  *   node apps/server/scripts/import.ts onenote <katalog-z-one2html> --data <katalog>
  *        [--shelf "Sekcja=Zbiór"] [--collection Zbiór] [--skip Sekcja] [--page "Tytuł strony"]
  *        [--source-id nazwa] [--dry-run]
  *
- * Katalog z plikami staje się zbiorem: dziennikiem (gdy sekcje mają daty), teczką
- * albo — z opcją --book — książką z rozdziałami w kolejności plików. Eksport całego
+ * Katalog z plikami staje się zbiorem: dziennikiem (gdy każdy jego tekst ma datę w nagłówku
+ * sekcji), teczką albo — z opcją --book — książką z rozdziałami w kolejności nazw plików.
+ * Nazwy porównuje się znak po znaku, więc „10.” stoi przed „2.”: numeruj 02, 03 … 10.
+ *
+ * Tekst z repozytorium import rozpoznaje przy powtórce po nazwie źródła, ścieżce i tytule.
+ * Nazwą źródła jest nazwa katalogu repozytorium, chyba że podasz --source-id. Powtórka z kopii
+ * pod inną nazwą albo po zmianie tytułu założyłaby te same teksty drugi raz: raport przed zapisem
+ * mówi, ile tekstów jest nowych, a ile biblioteka już ma, więc zacznij od --dry-run.
+ *
+ * Eksport całego
  * Dziennika Apple nie zawiera podziału na dzienniki; żeby go odtworzyć, wyeksportuj
  * każdy dziennik osobno i zaimportuj z `--shelf <nazwa> --assign`: wpisy już obecne
  * w bibliotece zostaną przeniesione do wskazanego dziennika.
@@ -23,16 +32,20 @@
  *
  * Serwer musi być na czas importu zatrzymany. Ponowne uruchomienie tego samego
  * importu niczego nie dubluje. `--dry-run` tylko liczy, co zostałoby zapisane.
+ * Nieznana opcja zatrzymuje import: literówka w `--dry-run` nie może zrobić z próby zapisu.
+ * Zdarzenie odrzucone przez bibliotekę kończy import kodem błędu, choć reszta jest już zapisana.
  */
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import type { AnyDraftEvent } from "@skryba/core";
+import { type AnyDraftEvent, entryOf } from "@skryba/core";
 import { Engine } from "../src/engine.ts";
 import { type JournalEntry, parseEntry, planJournalImport } from "../src/import/apple-journal.ts";
 import { type Change, type HeadFile, planGitImport } from "../src/import/git-history.ts";
 import { type NotePage, parsePage, planNoteImport } from "../src/import/onenote.ts";
-import { serverIsRunning } from "../src/lock.ts";
+import { claim, serverIsRunning } from "../src/lock.ts";
 import { Store } from "../src/store.ts";
 
 function fail(message: string): never {
@@ -40,43 +53,105 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-function parseArgs(argv: string[]): { positional: string[]; flags: Map<string, string[]> } {
+type OptionKind = "flag" | "one" | "many";
+
+/** Opcje wspólne i własne każdego polecenia: bez wartości, najwyżej raz albo wielokrotnie. */
+const COMMON: Record<string, OptionKind> = { data: "one", "dry-run": "flag" };
+const COMMANDS: Record<string, Record<string, OptionKind>> = {
+  git: { subdir: "one", split: "many", "root-shelf": "one", book: "many", "source-id": "one" },
+  "apple-journal": { shelf: "one", assign: "flag" },
+  onenote: { shelf: "many", collection: "many", skip: "many", page: "many", "source-id": "one" },
+};
+const USAGE = "Użycie: import.ts <git|apple-journal|onenote> <źródło> --data <katalog danych> [opcje] [--dry-run]";
+
+function parseArgs(argv: string[]): { command: string; source: string; flags: Map<string, string[]> } {
+  const known = new Map<string, OptionKind>(Object.entries(COMMON));
+  for (const options of Object.values(COMMANDS)) for (const [name, kind] of Object.entries(options)) if (!known.has(name)) known.set(name, kind);
+  const nameOf = (arg: string) => (arg.startsWith("--") ? arg.slice(2).split("=")[0] ?? "" : null);
+
   const positional: string[] = [];
   const flags = new Map<string, string[]>();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] ?? "";
-    if (!arg.startsWith("--")) {
+    const name = nameOf(arg);
+    if (name === null) {
       positional.push(arg);
       continue;
     }
-    const name = arg.slice(2);
-    if (name === "dry-run" || name === "assign") {
+    const kind = known.get(name);
+    if (kind === undefined) fail(`Nieznana opcja --${name}. ${USAGE}`);
+    const inline = arg.includes("=") ? arg.slice(arg.indexOf("=") + 1) : undefined;
+    if (kind === "flag") {
+      if (inline !== undefined) fail(`Opcja --${name} nie przyjmuje wartości.`);
       flags.set(name, ["1"]);
       continue;
     }
-    const value = argv[++i];
-    if (value === undefined) fail(`Opcja --${name} wymaga wartości.`);
+    const next = argv[i + 1];
+    const value = inline ?? (next !== undefined && !known.has(nameOf(next) ?? "") ? argv[++i] : undefined);
+    if (value === undefined || value === "") fail(`Opcja --${name} wymaga wartości.`);
     flags.set(name, [...(flags.get(name) ?? []), value]);
   }
-  return { positional, flags };
+
+  const [command, source, ...surplus] = positional;
+  if (!command || !source || !flags.has("data")) fail(USAGE);
+  const own = COMMANDS[command];
+  if (!Object.hasOwn(COMMANDS, command) || !own) fail(`Nieznane polecenie: ${command}`);
+  if (surplus.length > 0) fail(`Za dużo argumentów: ${surplus.join(" ")}. Nazwę ze spacjami ujmij w cudzysłów.`);
+  for (const [name, values] of flags) {
+    const kind = COMMON[name] ?? own[name];
+    if (kind === undefined) fail(`Opcja --${name} nie dotyczy polecenia ${command}.`);
+    if (kind !== "many" && values.length > 1) fail(`Opcja --${name} może wystąpić tylko raz.`);
+  }
+  return { command, source, flags };
 }
 
-const { positional, flags } = parseArgs(process.argv.slice(2));
-const [command, source] = positional;
-const dataDir = flags.get("data")?.[0];
+const { command, source, flags } = parseArgs(process.argv.slice(2));
+const dataDir = flags.get("data")?.[0] ?? "";
 const dryRun = flags.has("dry-run");
-if (!command || !source || !dataDir) {
-  fail("Użycie: import.ts <git|apple-journal|onenote> <źródło> --data <katalog danych> [opcje] [--dry-run]");
-}
 if (!fs.existsSync(source)) fail(`Nie ma takiego źródła: ${source}`);
 if (serverIsRunning(dataDir)) fail("Serwer Skryby korzysta teraz z tego katalogu danych. Zatrzymaj go na czas importu.");
+// Na czas zapisu katalog jest zajęty także dla serwera: dziennik zdarzeń ma jednego pisarza.
+if (!dryRun) process.on("exit", claim(dataDir));
 
-const store = new Store(dataDir);
+const strict = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/** Tekst w UTF-8 albo null, gdy bajty nie są poprawnym UTF-8. */
+function decodeText(bytes: Uint8Array): string | null {
+  try {
+    return strict.decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Czyta plik źródłowy. Inne kodowanie niż UTF-8 zatrzymuje import, zanim cokolwiek zostanie
+ * zapisane: po cichu zamienione litery („�”) zostałyby w bibliotece na stałe.
+ */
+function readText(file: string): string {
+  return decodeText(fs.readFileSync(file)) ?? fail(`Plik ${file} nie jest zapisany w UTF-8. Zapisz go w UTF-8 i uruchom import ponownie.`);
+}
+
+// Literówka w --data założyłaby nową, pustą bibliotekę obok prawdziwej, a import wyglądałby na udany.
+const libraryExists = fs.existsSync(path.join(dataDir, "skryba.sqlite"));
+if (!libraryExists) {
+  console.log(
+    dryRun
+      ? `Uwaga: w katalogu ${dataDir} nie ma biblioteki Skryby; prawdziwy import założyłby tam nową. Jeśli serwer czyta inny katalog, popraw --data.`
+      : `Uwaga: w katalogu ${dataDir} nie było jeszcze biblioteki Skryby; powstaje nowa. Jeśli serwer czyta inny katalog, popraw --data.`,
+  );
+}
+// Próba niczego nie zakłada, także pustej bazy pod pomyloną ścieżką: bez biblioteki liczy na pustej, tymczasowej.
+const scratch = dryRun && !libraryExists ? fs.mkdtempSync(path.join(os.tmpdir(), "skryba-proba-")) : null;
+if (scratch) process.on("exit", () => fs.rmSync(scratch, { recursive: true, force: true }));
+const store = new Store(scratch ?? dataDir);
 const engine = new Engine(store);
 
 function write(events: AnyDraftEvent[]): void {
+  // Zdarzenie o znanym identyfikatorze biblioteka ma z wcześniejszego importu: nie jest niczym nowym.
+  const known = events.filter((event) => store.has(event.id)).length;
   if (dryRun) {
-    console.log(`Tryb próbny: ${events.length} zdarzeń nie zostało zapisanych.`);
+    console.log(`Tryb próbny: ${events.length - known} nowych zdarzeń nie zostało zapisanych; ${known} biblioteka już ma.`);
     return;
   }
   let accepted = 0;
@@ -86,15 +161,18 @@ function write(events: AnyDraftEvent[]): void {
     accepted += result.accepted.length;
     for (const r of result.rejected) reasons.set(r.reason, (reasons.get(r.reason) ?? 0) + 1);
   }
-  console.log(`Zapisano lub potwierdzono ${accepted} z ${events.length} zdarzeń.`);
+  console.log(`Zapisano ${accepted - known} nowych zdarzeń; ${known} biblioteka miała już wcześniej.`);
   for (const [reason, count] of reasons) console.log(`  odrzucono ${count}: ${reason}`);
+  // Odmowa nie cofa tego, co już zapisane, ale nie może wyglądać jak udany import.
+  if (reasons.size > 0) process.exitCode = 1;
+}
+
+function gitBytes(repo: string, args: string[]): Buffer {
+  return execFileSync("git", ["-C", repo, "-c", "core.quotepath=off", ...args], { maxBuffer: 256 * 1024 * 1024 });
 }
 
 function git(repo: string, args: string[]): string {
-  return execFileSync("git", ["-C", repo, "-c", "core.quotepath=off", ...args], {
-    encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
-  });
+  return gitBytes(repo, args).toString("utf8");
 }
 
 if (command === "git") {
@@ -106,9 +184,15 @@ if (command === "git") {
   const files: HeadFile[] = git(repo, ["ls-tree", "-r", "--name-only", "-z", "HEAD"])
     .split("\0")
     .filter((file) => file.startsWith(prefix) && isText(file))
-    .map((file) => ({ path: file.slice(prefix.length), content: git(repo, ["show", `HEAD:${file}`]) }));
+    .map((file) => ({
+      path: file.slice(prefix.length),
+      content: decodeText(gitBytes(repo, ["show", `HEAD:${file}`])) ?? fail(`Plik ${file} w repozytorium nie jest zapisany w UTF-8. Zapisz go w UTF-8, zatwierdź i uruchom import ponownie.`),
+    }));
 
   const changes: Change[] = [];
+  // Dawne wersje w innym kodowaniu zostają czytane jak dotąd (nieczytelne znaki jako „�”), bo od ich
+  // treści zależą identyfikatory wersji już zaimportowanych. Import mówi o nich wprost.
+  const lossy: string[] = [];
   const commits = git(repo, ["log", "--no-merges", "--format=%H%x09%aI%x09%s"]).split("\n").filter(Boolean);
   for (const line of commits) {
     const [sha = "", date = "", ...subject] = line.split("\t");
@@ -117,7 +201,10 @@ if (command === "git") {
       const status = changed[i];
       const file = changed[i + 1] ?? "";
       if (status === "D" || !isText(file)) continue;
-      changes.push({ at: new Date(date).toISOString(), subject: subject.join("\t"), path: file, content: git(repo, ["show", `${sha}:${file}`]) });
+      const bytes = gitBytes(repo, ["show", `${sha}:${file}`]);
+      const content = decodeText(bytes);
+      if (content === null) lossy.push(`${sha.slice(0, 10)}:${file}`);
+      changes.push({ at: new Date(date).toISOString(), subject: subject.join("\t"), path: file, content: content ?? bytes.toString("utf8") });
     }
   }
 
@@ -129,9 +216,24 @@ if (command === "git") {
     books: flags.get("book") ?? [],
     knownShelves: new Set(Object.values(engine.state.shelves).filter((s) => s.kind !== undefined).map((s) => s.name)),
   });
+  const planned = plan.events.filter((event) => event.type === "work.created");
+  const fresh = planned.filter((event) => !entryOf(engine.state.works, event.payload.workId));
+  const titled = new Set(Object.values(engine.state.works).filter((work) => !work.trashed && work.title.trim()).map((work) => `${work.shelf}\n${work.title}`));
+  const twins = fresh.filter((event) => titled.has(`${event.payload.shelf}\n${event.payload.title}`));
   console.log(`Repozytorium: ${commits.length} zatwierdzeń, ${files.length} plików z tekstami.`);
-  console.log(`Utworów: ${plan.works}, wersji łącznie: ${plan.revisions}.`);
+  console.log(`Tekstów: ${plan.works} (nowych: ${fresh.length}, już w bibliotece: ${planned.length - fresh.length}), wersji łącznie: ${plan.revisions}.`);
+  if (twins.length > 0) {
+    console.log(
+      `Uwaga: ${twins.length} z nowych tekstów ma zbiór i tytuł tekstu, który już jest w bibliotece (np. „${twins[0]?.payload.title}”). ` +
+        "Jeśli to powtórka importu tego samego repozytorium, przerwij i podaj --source-id z nazwą, pod którą szło poprzednio (domyślnie: nazwa katalogu repozytorium).",
+    );
+  }
   console.log(`Dawnych tytułów sekcji bez odpowiednika w dzisiejszych plikach: ${plan.orphanKeys}.`);
+  if (lossy.length > 0) {
+    console.log(`Uwaga: ${lossy.length} dawnych wersji nie jest zapisanych w UTF-8; nieczytelne znaki zastąpił w nich „�”:`);
+    for (const item of lossy.slice(0, 20)) console.log(`  ${item}`);
+    if (lossy.length > 20) console.log(`  … i ${lossy.length - 20} kolejnych`);
+  }
   write(plan.events);
 } else if (command === "apple-journal") {
   const entriesDir = path.join(source, "Entries");
@@ -140,7 +242,7 @@ if (command === "git") {
   const entries: JournalEntry[] = [];
   for (const file of fs.readdirSync(entriesDir).sort()) {
     if (!file.endsWith(".html")) continue;
-    const entry = parseEntry(file, fs.readFileSync(path.join(entriesDir, file), "utf8"));
+    const entry = parseEntry(file, readText(path.join(entriesDir, file)));
     if (entry) entries.push(entry);
   }
   const mime: Record<string, string> = { ".jpeg": "image/jpeg", ".jpg": "image/jpeg", ".png": "image/png", ".heic": "image/heic" };
@@ -154,12 +256,16 @@ if (command === "git") {
       const type = mime[path.extname(file).toLowerCase()];
       if (!type || !fs.existsSync(file)) return null;
       images++;
-      if (dryRun) return "![Zdjęcie](załącznik)";
-      return `![Zdjęcie](/api/blobs/${store.putBlob(fs.readFileSync(file), type, path.basename(file)).sha})`;
+      const data = fs.readFileSync(file);
+      // Próba liczy ten sam odnośnik co właściwy import, tylko nie odkłada pliku; inaczej
+      // treść wpisu ze zdjęciem różniłaby się w próbie od tej, która trafi do biblioteki.
+      const sha = dryRun ? createHash("sha256").update(data).digest("hex") : store.putBlob(data, type, path.basename(file)).sha;
+      return `![Zdjęcie](/api/blobs/${sha})`;
     },
+    known: (revisionId) => store.hasRevision(revisionId),
   });
   console.log(`Wpisów w eksporcie: ${entries.length}.`);
-  console.log(`Nowe utwory: ${plan.created}. Nowe wersje istniejących utworów: ${plan.revised}.`);
+  console.log(`Nowe teksty: ${plan.created}. Nowe wersje istniejących tekstów: ${plan.revised}.`);
   console.log(`Już obecne z tą samą treścią: ${plan.unchanged}. Puste wpisy pominięte: ${plan.empty}.`);
   console.log(`Ta sama data i tytuł, ale inna treść (dodane osobno): ${plan.lookalikes}. Zdjęcia: ${images}.`);
   if (plan.moved > 0) console.log(`Przeniesione do „${flags.get("shelf")?.[0] ?? "Dziennik"}”: ${plan.moved}.`);
@@ -172,7 +278,7 @@ if (command === "git") {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
       else if (entry.name.endsWith(".html")) {
-        const page = parsePage(fs.readFileSync(full, "utf8"));
+        const page = parsePage(readText(full));
         const file = path.relative(root, full).split(path.sep).join("/");
         if (page) pages.push({ ...page, path: file, section: path.posix.dirname(file) });
       }
@@ -203,17 +309,15 @@ if (command === "git") {
     now: new Date().toISOString(),
   });
   const kinds = { book: "książka", journal: "dziennik", collection: "teczka" };
-  console.log(`Stron w notesie: ${pages.length}${titles.size > 0 ? `, wybranych: ${chosen.length}` : ""}. Nowe utwory: ${plan.created}.`);
+  console.log(`Stron w notesie: ${pages.length}${titles.size > 0 ? `, wybranych: ${chosen.length}` : ""}. Nowe teksty: ${plan.created}.`);
   console.log(`Już obecne: ${plan.present}. Puste strony pominięte: ${plan.empty}. Z pominiętych sekcji: ${plan.skipped}.`);
   for (const [shelf, summary] of plan.shelves) {
     const span = summary.from ? `, ${summary.from} – ${summary.to}` : "";
-    console.log(`  ${shelf} (${kinds[summary.kind]}, ${summary.fresh ? "nowy" : "istniejący"}): utworów ${summary.works}, słów ${summary.words}${span}`);
+    console.log(`  ${shelf} (${kinds[summary.kind]}, ${summary.fresh ? "nowy" : "istniejący"}): tekstów ${summary.works}, słów ${summary.words}${span}`);
   }
   write(plan.events);
-} else {
-  fail(`Nieznane polecenie: ${command}`);
 }
 
 const state = engine.state;
-console.log(`Biblioteka: ${Object.values(state.works).filter((w) => !w.trashed).length} utworów, zdarzenie nr ${engine.snapshot().seq}.`);
+console.log(`Biblioteka: ${Object.values(state.works).filter((w) => !w.trashed).length} tekstów, zdarzenie nr ${engine.snapshot().seq}.`);
 store.close();

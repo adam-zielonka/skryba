@@ -2,6 +2,7 @@ import { BookOpenText, CalendarDays, ChartColumn, FileText, FolderOpen, Inbox, M
 import { useMemo, useState } from "react";
 import { type Library, type ShelfKind, type ShelfView, type Snippet, excerpt, fold } from "@skryba/core";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
+import { returnFocus } from "../lib/focus.ts";
 import { KIND_META, titleOf } from "../lib/meta.ts";
 import { plural } from "../lib/history.ts";
 import { go } from "../lib/router.ts";
@@ -86,7 +87,16 @@ export function CommandPalette({ open, onOpenChange, library, shelves }: { open:
   const places = shelves.filter((s) => matches(s.name));
 
   return (
-    <CommandDialog open={open} onOpenChange={onOpenChange} title="Szybkie przejście" description="Znajdź tekst, zbiór albo polecenie.">
+    // Bez animacji zamykania: fokus wraca do tekstu dopiero, gdy okno zniknie, a litery wpisane przez ten czas
+    // nie trafiają nigdzie. Autor, który po Esc pisze dalej, gubiłby początek słowa.
+    <CommandDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      onCloseAutoFocus={returnFocus}
+      className="data-closed:animate-none!"
+      title="Szybkie przejście"
+      description="Znajdź tekst, zbiór albo polecenie."
+    >
       <Command shouldFilter={false}>
       <CommandInput value={query} onValueChange={setQuery} placeholder="Tekst, zbiór albo polecenie…" />
       <CommandList>
@@ -122,7 +132,7 @@ export function CommandPalette({ open, onOpenChange, library, shelves }: { open:
               <span className="min-w-0 flex-1 truncate">
                 {found.total > works.length ? `Wszystkie wyniki: ${plural(found.total, "tekst", "teksty", "tekstów")}` : `Szukaj „${phrase}” w całej bibliotece`}
               </span>
-              <span className="text-xs text-muted-foreground">filtry, podgląd, pytania do Claude</span>
+              <span className="hidden text-xs text-muted-foreground sm:inline">filtry, podgląd, pytania do Claude</span>
             </CommandItem>
           </CommandGroup>
         )}

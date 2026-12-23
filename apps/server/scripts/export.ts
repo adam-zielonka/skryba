@@ -5,7 +5,9 @@
  *
  * Katalog docelowy może być repozytorium Git — eksport nadpisuje swoje pliki
  * i usuwa te, które sam wcześniej utworzył, a których już nie ma w bibliotece.
- * Cudzych plików nie rusza. Może działać przy włączonym serwerze (tylko czyta).
+ * Cudzych plików nie rusza: gdy pod nazwą tekstu leży plik, którego nie zapisał
+ * wcześniejszy eksport, tekst dostaje nazwę z numerem. Może działać przy włączonym
+ * serwerze (tylko czyta).
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -43,6 +45,17 @@ function yaml(value: string): string {
   return JSON.stringify(value);
 }
 
+// Spis plików z poprzedniego eksportu: tylko je wolno nadpisać albo usunąć.
+const manifestPath = path.join(outDir, MANIFEST);
+let previous: string[] = [];
+try {
+  const parsed: unknown = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  if (Array.isArray(parsed)) previous = parsed.filter((item): item is string => typeof item === "string");
+} catch {
+  /* pierwszy eksport */
+}
+const own = new Set(previous.map((item) => item.toLowerCase()));
+
 const store = new Store(dataDir);
 const engine = new Engine(store);
 const works = Object.values(engine.state.works)
@@ -54,8 +67,9 @@ const paths: string[] = [];
 for (const work of works) {
   const shelf = safeName(work.shelf || "Bez półki");
   const base = safeName([work.date, work.title].filter(Boolean).join(" ") || work.id);
+  const taken = (name: string) => written.has(name.toLowerCase()) || (!own.has(name.toLowerCase()) && fs.existsSync(path.join(outDir, name)));
   let relative = path.join(shelf, `${base}.md`);
-  for (let n = 2; written.has(relative.toLowerCase()); n++) relative = path.join(shelf, `${base} (${n}).md`);
+  for (let n = 2; taken(relative); n++) relative = path.join(shelf, `${base} (${n}).md`);
   written.add(relative.toLowerCase());
   paths.push(relative);
 
@@ -63,8 +77,14 @@ for (const work of works) {
     "---",
     `id: ${yaml(work.id)}`,
     `title: ${yaml(work.title)}`,
+    `shelf: ${yaml(work.shelf)}`,
     ...(work.date ? [`date: ${work.date}`] : []),
+    ...(work.time ? [`time: ${yaml(work.time)}`] : []),
+    ...(work.place ? [`place: ${yaml(work.place)}`] : []),
     ...(work.tags.length > 0 ? [`tags: [${work.tags.map(yaml).join(", ")}]`] : []),
+    ...(work.role ? [`role: ${yaml(work.role)}`] : []),
+    ...(work.status ? [`status: ${yaml(work.status)}`] : []),
+    ...(work.synopsis ? [`synopsis: ${yaml(work.synopsis)}`] : []),
     `revisions: ${work.revisionCount}`,
     `updated: ${work.updatedAt}`,
     "---",
@@ -76,14 +96,6 @@ for (const work of works) {
 }
 
 // Sprzątanie: tylko pliki z poprzedniego eksportu, których teraz już nie ma.
-const manifestPath = path.join(outDir, MANIFEST);
-let previous: string[] = [];
-try {
-  const parsed: unknown = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-  if (Array.isArray(parsed)) previous = parsed.filter((item): item is string => typeof item === "string");
-} catch {
-  /* pierwszy eksport */
-}
 const root = path.resolve(outDir);
 let removed = 0;
 for (const relative of previous) {
@@ -99,5 +111,5 @@ for (const relative of previous) {
 fs.mkdirSync(root, { recursive: true });
 fs.writeFileSync(manifestPath, `${JSON.stringify(paths.sort(), null, 2)}\n`);
 
-console.log(`Zapisano ${works.length} utworów do ${outDir}; usunięto ${removed} nieaktualnych plików.`);
+console.log(`Zapisano ${works.length} tekstów do ${outDir}; usunięto ${removed} nieaktualnych plików.`);
 store.close();

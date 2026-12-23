@@ -196,6 +196,12 @@ export interface JournalOptions {
   now: string;
   /** Zamienia nazwę pliku ze zdjęciem na odnośnik Markdown (albo null, gdy pliku brak). */
   attach(image: string): string | null;
+  /**
+   * Czy wersja o tym identyfikatorze jest już w historii biblioteki. Dzięki temu ponowny import
+   * tego samego eksportu nie kładzie dawnej treści wpisu na wierzch tego, co autor napisał potem
+   * w Skrybie. Bez tej funkcji import zachowuje się jak przy pierwszym uruchomieniu.
+   */
+  known?(revisionId: string): boolean;
 }
 
 const DEVICE = "import";
@@ -274,6 +280,12 @@ export function planJournalImport(entries: JournalEntry[], library: Library, opt
         continue;
       }
       const revisionId = `r-${hash(match.id, "journal", text)}`;
+      // Ta treść wpisu już raz trafiła do tego tekstu: przy założeniu albo jako wersja z eksportu.
+      // Różnica bierze się więc z pisania w Skrybie i ponowny import nie ma czego dokładać.
+      if (options.known?.(revisionId) || options.known?.(`r-${hash(match.id, text)}`)) {
+        plan.unchanged++;
+        continue;
+      }
       plan.events.push({
         id: `j-${hash(match.id, revisionId)}`,
         at: options.now,

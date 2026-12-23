@@ -108,7 +108,8 @@ export function Home({ library, shelves, inboxCount }: { library: Library; shelv
   ).slice(0, 4);
 
   const newEntry = (journal: string) => {
-    const id = createWork(journal, { date });
+    // Data z chwili kliknięcia: strona otwarta przed północą nie może datować wpisu na wczoraj.
+    const id = createWork(journal, { date: today() });
     if (id) go({ name: "work", workId: id });
   };
 

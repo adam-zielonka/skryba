@@ -107,8 +107,38 @@ export function manuscript(lib: Library, name: string): Manuscript {
   };
 }
 
-export function outlineOf(items: ManuscriptItem[]): OutlineItem[] {
-  return items.map((item) => (item.type === "part" ? { part: item.title, id: item.id } : { work: item.work.id }));
+const outlineKey = (entry: OutlineItem) => ("part" in entry ? `part:${entry.id}` : `work:${entry.work}`);
+
+/**
+ * Konspekt do zapisania z listy ułożonej przez autora. Konspekt zapisuje się w całości, więc sama lista
+ * zgubiłaby wszystko, czego nie pokazuje: miejsce rozdziału odłożonego albo leżącego w koszu i to, co
+ * tymczasem dopisało inne urządzenie. `from.items` to lista, z której autor wyszedł, `from.outline` —
+ * bieżący konspekt zbioru: jego pozycje spoza tamtej listy zostają za tą, za którą stały, a znika
+ * tylko to, co autor sam zdjął.
+ */
+export function outlineOf(items: ManuscriptItem[], from?: { items: ManuscriptItem[]; outline: readonly OutlineItem[] }): OutlineItem[] {
+  const next: OutlineItem[] = items.map((item) => (item.type === "part" ? { part: item.title, id: item.id } : { work: item.work.id }));
+  if (!from) return next;
+  const kept = new Set(next.map(outlineKey));
+  const seen = new Set(outlineOf(from.items).map(outlineKey));
+  // Pozycja spoza listy czeka za ostatnią, która na liście została; "" oznacza początek konspektu.
+  const carried = new Map<string, OutlineItem[]>();
+  let anchor = "";
+  for (const entry of from.outline) {
+    const key = outlineKey(entry);
+    if (kept.has(key)) anchor = key;
+    else if (!seen.has(key)) {
+      seen.add(key);
+      carried.set(anchor, [...(carried.get(anchor) ?? []), entry]);
+    }
+  }
+  const out = carried.get("") ?? [];
+  for (const entry of next) {
+    const key = outlineKey(entry);
+    out.push(entry, ...(carried.get(key) ?? []));
+    carried.delete(key);
+  }
+  return out;
 }
 
 export interface GoalProgress {
@@ -128,12 +158,32 @@ export function goalProgress(goal: ShelfGoal, written: number, today: string): G
 }
 
 /**
- * Kolejność wpisów dziennika: według daty, w obrębie dnia według godziny pisania,
- * a gdy któryś wpis jej nie ma — według chwili utworzenia. Wpisy bez daty idą na koniec.
+ * Miejsce wpisu w jego dniu: dzień i godzina podane przez autora, a bez godziny — chwila, w której wpis
+ * powstał (dzień i godzina w czasie urządzenia). Sama godzina powstania by nie wystarczyła: wpis dopisany
+ * po północy pod wczorajszą datą otwierałby tamten dzień, zamiast go zamykać.
+ */
+function momentOf(work: Work, date: string): string {
+  if (work.time) return `${date} ${work.time}`;
+  const made = new Date(work.createdAt);
+  if (Number.isNaN(made.getTime())) return date;
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${String(made.getFullYear()).padStart(4, "0")}-${two(made.getMonth() + 1)}-${two(made.getDate())} ${two(made.getHours())}:${two(made.getMinutes())}`;
+}
+
+/**
+ * Kolejność wpisów dziennika: według daty, w obrębie dnia według godziny pisania, a potem chwili
+ * utworzenia. Wpis bez godziny stoi tam, gdzie wskazuje chwila jego powstania: każdy wpis ma wtedy jeden
+ * klucz i wynik nie zależy od tego, które wpisy ze sobą porównano, a wpisy bez godziny zachowują między
+ * sobą kolejność powstania niezależnie od strefy czasowej urządzenia. Wpisy bez daty idą na koniec.
  */
 export function byEntryTime(a: Work, b: Work): number {
   if (a.date === null || b.date === null) return a.date === b.date ? byCreation(a, b) : a.date === null ? 1 : -1;
-  return a.date.localeCompare(b.date) || (a.time && b.time ? a.time.localeCompare(b.time) : 0) || byCreation(a, b);
+  return a.date.localeCompare(b.date) || compareText(momentOf(a, a.date), momentOf(b, b.date)) || byCreation(a, b);
+}
+
+/** Porównanie napisów znak po znaku: klucze z cyfr i znaków przestankowych nie zależą wtedy od ustawień języka. */
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /** Wpisy z tego samego dnia i miesiąca w poprzednich latach, od najnowszego. */

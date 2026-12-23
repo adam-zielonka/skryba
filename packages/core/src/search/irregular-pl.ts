@@ -3,6 +3,19 @@
  * dzień – dnia), wymiana samogłosek (świat – świecie, mąż – męża) i formy uzupełniające
  * (oko – oczy). Każdy wiersz to słowo podstawowe i jego formy, które mają trafić do tego samego
  * rdzenia. To celowo krótka lista najczęstszych słów; resztę załatwiają reguły w `tokens.ts`.
+ *
+ * Rdzeń całego wiersza bierze się z pierwszego słowa. Zwykle to forma podstawowa; przy „mieć” jest
+ * nią „miał”, bo to z nim reguły łączą resztę czasu przeszłego (miała, miały), a sam bezokolicznik
+ * nie. Przy „dąć” jest nią „dmie”: bezokolicznik i „dął” wpisane bez polskich znaków to „dać” i „dal”,
+ * więc własny rdzeń trzyma tę odmianę z dala od „dał” i „dali”.
+ *
+ * Krótkie czasowniki (rwać, słać, giąć) stoją tu, bo ich czas teraźniejszy zostawia po zdjęciu
+ * końcówki dwie litery, a to początek słowa, nie rdzeń. „Mieli” jest też formą „mleć”; trafia do
+ * „mieć” razem z „mieliby”, bo „oni mieli” pisze się nieporównanie częściej.
+ *
+ * Formy liczą się też wpisane bez polskich znaków („snie” to „śnie”). Po kresce stoją te, których
+ * taki zapis jest innym słowem (rąk – rak, świąt – świat, zęby – żeby) albo skrótem, który w tekście
+ * po polsku trafia się częściej niż sama forma (ssę – SSE, dmą – DMA, rwę – RWE): one muszą mieć swoje znaki.
  */
 export const IRREGULAR_PL = `
 sen: snu sny snem śnie snów snom snami snach
@@ -38,14 +51,14 @@ kwiat: kwiecie
 dziecko: dzieci dzieciom dziećmi dzieciach
 oko: oczy oczu oczom oczami oczach oczyma
 ucho: uszy uszu uszom uszami uszach
-ręka: ręce rąk ręku rękoma
+ręka: ręce ręku rękoma | rąk
 mąż: męża mężowi mężem mężu mężowie mężów mężom mężami mężach
-ząb: zęba zębowi zębem zębie zęby zębów zębom zębami zębach
+ząb: zęba zębowi zębem zębie zębów zębom zębami zębach | zęby
 dąb: dęba dębu dębem dębie dęby dębów
 błąd: błędu błędem błędzie błędy błędów błędom błędami błędach
 ksiądz: księdza księdzu księdzem księża księży księżom księżmi księżach
 wąż: węża wężowi wężem węże węży
-święto: świąt
+święto: | świąt
 miesiąc: miesięcy
 pieniądz: pieniędzy pieniędzmi
 przyjaciel: przyjaciół przyjaciółmi przyjaciołom przyjaciołach
@@ -57,11 +70,28 @@ bóg: boże
 jezus: jezu
 chrystus: chryste
 okno: okien
-gra: gier
-łza: łzy łzę łzą łzie łez łzom łzami łzach
+gra: gry grę grą grze gier grami grach
+łza: łzy łzę łzą łzie łzom łzami łzach | łez
 mgła: mgieł mgłom mgłami mgłach
 wojna: wojen
 wiosna: wiosen
 krzesło: krzeseł
 szkło: szkieł
+krew: krwi krwią
+zły: zła złą złe zło złu złem źli źle
+tło: tła tłu tłem tle tłom tłami tłach | teł
+dno: dna dnu dnem dnom dnami dnach
+miał: mieć miej mieli mieliśmy mieliście mieliby mielibyśmy mielibyście
+wiedzieć: wiem wiesz wie wiemy wiecie
+zjeść: zjem zjesz zje zjemy zjecie
+spać: śpię śpi śpimy śpicie śpią śpij śpijcie śpiąc śpiący śpiąca śpiące śpiącego śpiącej śpiącemu śpiącą śpiącym śpiących śpiącymi | śpisz
+siać: siej
+wiać: wiej
+śmiać: śmiej
+rwać: rwiesz rwie rwiemy rwiecie rwij | rwę
+zwać: zwę zwiesz zwie zwiemy zwiecie
+ssać: ssiesz ssie ssiemy ssiecie ssij | ssę
+słać: ślę ślesz śle ślemy ślecie
+giąć: gnę gniesz gnie gniemy | gną
+dmie: dmę dmiesz dmiemy dmiecie dęła dęło dęły | dmą dąć dął dęli
 `;

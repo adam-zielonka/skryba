@@ -18,6 +18,11 @@ backend, so a change is complete only when all three agree.
 - `apply` ignores unknown event types, so an older client survives a newer log.
   An older server does not: once a new type is in a production log, rollback
   is safe only to releases that know it. Say so when you hand the work over.
+- A refusal is final. The device drops a rejected event from its queue and puts
+  any text it carried into Zebrane as a new capture. `validate` may therefore
+  refuse only an event that is wrong in itself, never one that is merely early
+  or late, and a rule tightened later still meets events that devices queued
+  under the old rule.
 
 ## Checklist
 
@@ -33,8 +38,11 @@ backend, so a change is complete only when all three agree.
 3. Derived values (anything computed from history, such as the writing trail
    in `Library.activity`) are filled while replaying, so they appear on the
    server after a restart with no migration. Clients holding a cached snapshot
-   from before the change need a fresh one: see `stale` in
-   `apps/web/src/sync.ts` and extend its check to the new field.
+   from before the change need a fresh one: raise `SNAPSHOT_SCHEMA` in
+   `apps/web/src/sync.ts`. A copy saved under a lower number keeps working and
+   is replaced by a fresh snapshot at the next connection. A new event type
+   needs this too: the older app skipped such events but counted their numbers,
+   so its copy would never receive them again.
 4. Tests in `packages/core/test/`: acceptance, each rejection, the folded
    result, and that a client cannot send a server-only type.
 5. `apps/web/src/backend/demo.ts`: seed or emit the event so the demo shows the

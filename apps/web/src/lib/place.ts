@@ -1,4 +1,4 @@
-import { type Route, href, isOverlay, routeOf } from "./router.ts";
+import { type Route, href, isOverlay, replaceRoute, routeOf, startHere } from "./router.ts";
 
 /**
  * Pamięć miejsca na tym urządzeniu: widok, w którym autor skończył, i miejsce w każdym z ostatnio
@@ -46,10 +46,24 @@ export function lastPlace(): Route | null {
  * wraca do ostatniego miejsca. Adres podany wprost zawsze wygrywa. Wołane przed pierwszym rysowaniem.
  */
 export function resumePlace(): void {
+  startHere();
   if (location.hash !== "" && location.hash !== "#") return;
   const place = lastPlace();
   if (!place || place.name === "home") return;
-  history.replaceState(history.state, "", href(place));
+  replaceRoute(place);
+}
+
+/**
+ * Zapomina zapamiętany widok, a gdy zawiódł widok tekstu, także miejsce w tym tekście. Po błędzie
+ * widoku aplikacja otwarta od nowa nie może wracać prosto do tego, co ją przed chwilą wyłożyło.
+ */
+export function forgetPlace(failed?: Route): void {
+  try {
+    localStorage.removeItem(PLACE_KEY);
+  } catch {
+    // Wyłączona pamięć przeglądarki: nie ma czego zapominać.
+  }
+  if (failed?.name === "work") rememberSpot(failed.workId, { head: 0, top: 0 });
 }
 
 type Stored = Record<string, [head: number, top: number, at: number]>;

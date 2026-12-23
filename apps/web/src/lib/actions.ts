@@ -1,4 +1,4 @@
-import { type EventPayloads, type EventType, type ShelfKind, type WorkRole, isBlankWork, newId } from "@skryba/core";
+import { type EventPayloads, type EventType, type ShelfKind, type WorkRole, entryOf, isBlankWork, newId } from "@skryba/core";
 import { sync } from "../sync.ts";
 import { currentRoute, isOverlay } from "./router.ts";
 
@@ -38,8 +38,9 @@ export function dropIfUntouched(workId: string): void {
   const route = currentRoute();
   if (isOverlay(route) || (route.name === "work" && route.workId === workId)) return;
   untouched.delete(workId);
-  const work = sync().getState().library.works[workId];
-  if (work && !work.trashed && isBlankWork(work)) sync().dispatch("work.trashed", { workId });
+  const work = entryOf(sync().getState().library.works, workId);
+  // Warunek idzie ze zdarzeniem: jeśli tekst dostał tymczasem treść na innym urządzeniu, zostaje.
+  if (work && !work.trashed && isBlankWork(work)) sync().dispatch("work.trashed", { workId, ifBlank: true });
 }
 
 export function createWork(shelf: string, options: NewWork = {}): string | null {

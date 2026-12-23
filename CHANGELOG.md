@@ -14,6 +14,200 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.15.0 — 2026-12-23
+
+Wydanie po przeglądzie całej aplikacji. Najwięcej zmian pilnuje jednego: żeby nic z tego,
+co wpisane, nie mogło zginąć ani zostać po cichu zastąpione.
+
+### Nowe
+
+- **Odrzucony zapisek da się przywrócić.** „Odrzuć” w Zebranych ma „Cofnij”, a Ustawienia → Kosz
+  pokazują odrzucone zapiski z przyciskiem „Przywróć”. Zdjęcie albo nagranie bez przepisanej
+  treści wraca z przyciskiem ponownego przepisania.
+- **Nowa wersja aplikacji nie przeładowuje strony pod ręką.** Pojawia się komunikat „Jest nowa
+  wersja Skryby.” z przyciskiem „Przeładuj”. Aplikacja przeładowuje się sama tylko wtedy, gdy jest
+  w tle i nic nie jest w toku: żaden niezapisany akapit, otwarte okno ani nagranie.
+- **Okno „Nowy zapisek” pilnuje tego, co w nim jest.** Pyta przed zamknięciem, gdy trzyma tekst,
+  zdjęcia albo nagranie. Przejście między zakładkami niczego nie kasuje, a nagranie trwa dalej.
+  Tekst wpisany w oknie wraca po przeładowaniu strony; zdjęcia i nagrania — nie.
+- **Poprawki w karcie zapisku zapisują się same**, chwilę po ostatnim znaku, bez wychodzenia z pola.
+- **Aplikacja mówi, gdy zmiany nie wychodzą.** Kiedy serwer kilka razy z rzędu odpowiada błędem
+  na wysyłkę albo odpowiada, ale nie otwiera połączenia, którym idą zmiany, pojawia się komunikat
+  z wyjaśnieniem, zamiast cichego „bez połączenia”. Pasek boczny pisze wtedy „Brak połączenia”,
+  a nie „Bez sieci”.
+- **Komunikaty z działaniem.** Część komunikatów ma przycisk („Cofnij”, „Przeładuj”, „Zapisz
+  plik”), a te, które mówią o czymś, czego nie da się powtórzyć, zostają na ekranie do zamknięcia.
+- **Widok, który zawiódł, nie zostawia pustej strony.** Pokazuje wyjaśnienie z „Spróbuj ponownie”
+  i „Wróć do Dziś”; reszta aplikacji działa dalej.
+- Źródło odpowiedzi Claude bez dosłownego cytatu otwiera tekst w miejscu fragmentu, o którym mowa.
+
+### Poprawione
+
+Pisanie:
+
+- Wersja z innego urządzenia wchodzi do edytora bez mieszania w historii cofania, a kursor zostaje
+  przy tych samych słowach.
+- Pole tytułu idzie za zmianą zrobioną na innym urządzeniu i jej nie cofa. „Szczegóły tekstu”
+  zapisują tylko to, co zmienione.
+- „Wczytaj tamtą” i „Pokaż drugą wersję” najpierw zapisują to, co wpisane, więc zostaje to
+  w historii. Na telefonie i tablecie porównanie wersji nie chowa się już pod panelem historii.
+- Gdy serwer nie przyjmie wersji, tekst zostaje w edytorze z uwagą i przyciskiem „Zapisz
+  ponownie”, a treść odrzuconej zmiany trafia też jako zapisek do Zebranych. Tekst dłuższy niż
+  2 000 000 znaków dostaje stałą uwagę zamiast powtarzanych komunikatów.
+- „Przywróć” w historii jest niedostępne, dopóki edytor trzyma tekst, którego nie udało się zapisać.
+- Korekta i słownik nie wpisują poprawki w złe miejsce, gdy tekst zmienił się po sprawdzeniu.
+  Spójność widzi zaznaczenie zrobione po otwarciu panelu.
+- Tytuł, streszczenie albo data wpisane tuż przed wyjściem „wstecz” zapisują się. Data zapisuje się
+  po wyjściu z pola albo Enterze, nie w trakcie pisania, a rok musi mieć cztery cyfry.
+- Streszczenie rozdziału i nazwa części wpisane w konspekcie zapisują się także wtedy, gdy zamkniesz
+  kartę albo schowasz aplikację w telefonie, zanim wyjdziesz z pola.
+- Przestawianie rozdziałów w konspekcie nie gubi miejsca rozdziałów odłożonych na bok albo
+  wyrzuconych do kosza.
+- Wpisy z jednego dnia mają stałą kolejność: według godziny wpisu, a wpis bez godziny stoi tam,
+  gdzie wskazuje chwila, w której powstał. Wpis dopisany nazajutrz pod wczorajszą datą zamyka tamten
+  dzień. Wpis założony po północy dostaje nową datę, także gdy strona była otwarta od wczoraj.
+- Złożona książka zachowuje podkreślniki w środku słów i nie psuje się na znakach sterujących
+  wklejonych z Worda albo PDF-a.
+- W plikach EPUB i HTML oraz w wydruku podtytuł i autor na stronie tytułowej stoją na środku, jak
+  tytuł; dotąd były wyjustowane z wcięciem akapitu.
+- Pusty tekst założony na jednym urządzeniu nie trafia do kosza, jeśli w tym czasie dostał treść
+  na innym. Wyrzucenie pustego tekstu nie obiecuje już, że da się go przywrócić.
+
+Zapiski:
+
+- Przepisana treść, która przychodzi w trakcie pisania w karcie zapisku, staje pod tekstem autora,
+  zamiast go zastąpić albo samej zniknąć.
+- Zdjęcie albo nagranie da się odłożyć do tekstu dopiero po przepisaniu. Odłożone wcześniej
+  zostawało bez przepisanej treści: trafiała do zapisku, którego żaden widok już nie pokazywał.
+  Formularz otwarty, zanim przepisywanie ruszyło jeszcze raz, chowa się na ten czas i wraca
+  z tym, co w nim wpisane.
+- Formularz „Nowy tekst” bierze propozycję zbioru, tytułu i daty także wtedy, gdy przyszła już po
+  jego otwarciu albo po ponownym przepisaniu. Pola, których nie ruszyłeś, idą za nią; zmienione
+  albo wyczyszczone zostają przy Twoim wyborze.
+- Nagrania głosowe powstają w około 64 kbit/s i same kończą się tuż przed limitem 40 MB,
+  zachowując to, co się nagrało. Nagranie, którego urządzenie nie może przechować, da się zapisać
+  jako plik. Nagranie przerwane przez system nie przepada.
+- Zapisek złapany tuż po północy trafia pod dzień autora, a nie dzień czasu uniwersalnego.
+- Dwa szybkie dotknięcia „Odrzuć” nie odrzucają następnego zapisku.
+- Jaśniejsze komunikaty przy nieczytelnych zdjęciach, plikach innego rodzaju, za dużych nagraniach
+  i nieudanym zleceniu przepisania.
+
+Wyszukiwanie:
+
+- Zaimki („cię”, „mi”, „się”) nie mieszają się już z rzeczownikami i czasownikami („ciało”,
+  „miał”, „siać”).
+- Słowo wpisane bez polskich znaków znaczy to słowo: „rak” nie przyciąga odmiany „ręki”, „świat” —
+  „świąt”, a „żeby” — „zębów”.
+- Znajduje więcej form, na przykład: temacie, wiersza, chwili, gry, zła, tle, dna, krwi, śpi, wiem,
+  ślę (słać), rwie, zwie, gnie (giąć), dmie (dąć). „Mieli” i „mieliby” prowadzą do „mieć”.
+  Kosztem kilku rzadkich par: „ma” nie znajduje już „macie” (podobnie da–dacie, je–jecie),
+  a „mielić” — „mieli”. Skrót zostaje skrótem: „SSE” nie przyciąga odmiany „ssać”, „DMA” — „dąć”,
+  a „RWE” — „rwać”.
+- Wynik znaleziony przez niedokończone słowo otwiera tekst na trafieniu i je wyróżnia. Po przerwie
+  w pisaniu niedokończone słowo dalej liczy się jako początek słowa.
+- Podpowiedź podobnego słowa pojawia się tylko wtedy, gdy daje wyniki, raz na słowo, a przyjęta
+  zamienia całe słowo.
+- Teksty bez daty i zapiski są filtrowane i pokazywane według dnia autora.
+- Podgląd obok wyników zostaje przy wybranym trafieniu, gdy te same wyniki liczą się jeszcze raz:
+  po przerwie w pisaniu albo po zmianie w bibliotece. Dotąd wracał wtedy do pierwszego.
+- Wykluczenia działają także w bardzo długich zapytaniach i nie usuwają tekstów przez zgadnięty rdzeń.
+- Indeks budowany w tle nie zatrzymuje się już na dużych bibliotekach.
+
+Statystyki, ustawienia, okna:
+
+- Zamknięcie ustawień, statystyk albo wyszukiwania wraca do widoku spod spodu, a „wstecz” nie
+  otwiera okna z powrotem.
+- Statystyki nie psują się na dacie z błędnym rokiem. „Całość” obejmuje ostatnie sto lat i mówi
+  o tym; kafle serii idą za wybranym zbiorem i urządzeniem; podpisy osi się nie powtarzają.
+- Dzienny cel przyjmuje tylko cyfry. „/” w ustawieniach prowadzi do ich wyszukiwarki. „Ten miesiąc”
+  liczy się według zegara urządzenia. Model zapisany przed zmianą listy pokazuje swojego następcę.
+- „Sprawdź aktualizacje” mówi, że pobiera nową wersję, i zgłasza nieudaną instalację, zamiast
+  kręcić się bez końca.
+- Termin książki nie przyjmuje roku spoza zakresu 1000–9999.
+- Na Macu szybkie przejście otwiera tylko ⌘K; Ctrl+K zostaje tam klawiszem edycji tekstu.
+- Na wąskim ekranie szybkie przejście pokazuje cały wiersz „Wszystkie wyniki”, bez dopisku, który
+  go ucinał.
+- Okno po zamknięciu oddaje fokus miejscu, z którego przeszedłeś prosto do niego: naciśniętemu
+  przyciskowi, a przy skrócie klawiszowym (wyszukiwanie, szybkie przejście) tekstowi, w którym stał
+  kursor — po Esc można pisać dalej bez klikania. Szybkie przejście znika przy tym od razu, bez
+  animacji: przez czas jej trwania litery wpisane po Esc nie trafiały do tekstu. Gdy pod zamkniętym
+  oknem zostaje inne okno, rozwinięte menu albo lista wyboru, fokus wraca do nich, a nie do tekstu
+  pod spodem. Nie wraca też do miejsca z poprzedniego widoku ani do takiego, które zasłania panel
+  narzędzi. Po oknie otwartym z pozycji menu (np. „Więcej działań” → „Szczegóły tekstu”) fokus
+  zostaje na stronie, jak dotąd.
+- Naciśnięcie komunikatu u dołu ekranu nie zamyka okna razem z tym, co w nim wpisane.
+
+Zmiany, które czekają na wysłanie:
+
+- Zmiana zrobiona na urządzeniu przetrwa zamknięcie karty w pół zdania, przeładowanie strony,
+  zgubioną odpowiedź serwera, wygasłe logowanie i drugą kartę tej samej aplikacji. Każda karta ma
+  własną kolejkę; kolejkę zamkniętej karty przejmuje inna.
+- Kolejka przejęta po zamkniętej karcie zachowuje kolejność zmian i nie idzie na serwer drugi raz,
+  także gdy przeglądarka chwilowo nie pozwala czytać albo zapisywać danych urządzenia.
+- Autozapis nie zastępuje wersji, która mogła już dotrzeć na serwer; dawniej potrafiło to dać
+  rozjazd wersji, którego nie było.
+- Duże poprawki zapisków idą w osobnych paczkach, więc mieszczą się w limicie wielkości żądania.
+- Gdy serwer nie przyjmie załącznika, komunikat podaje nazwę pliku, a każdy taki załącznik ma własny
+  komunikat z możliwością zapisania go jako plik — także dwa nagrania o tej samej nazwie.
+- Gdy serwer wraca z inną biblioteką (baza odtworzona z kopii), aplikacja oddaje jako plik teksty
+  i zapiski, których serwer nie ma w tej postaci, razem ze zmienionymi tytułami i opisami zbiorów,
+  i trzyma ich kopię, dopóki nie potwierdzisz, że plik się zapisał. Komunikat mówi, ile jest w nim
+  tekstów, zapisków i opisów zbiorów.
+- Przed przeładowaniem na nową wersję aplikacja czeka także na zapisy, które doszły w trakcie
+  czekania, a gdy przeglądarka nie odpowiada, nie czeka bez końca.
+- Gdy przeglądarka nie może zapisać kopii na urządzeniu, aplikacja mówi o tym wprost, a nowa
+  wersja nie przeładowuje wtedy strony.
+
+Claude:
+
+- Koszt wywołania liczy każdą płatną próbę (jeden model odmówił, odpowiedział następny) w cenie
+  modelu, który ją wykonał. Haiku 5.5 ma osobną cenę dla bardzo długich próśb.
+- Cytat w odpowiedzi na pytanie do biblioteki prowadzi do fragmentu, który czytał Claude, a dwa
+  fragmenty jednego tekstu to dwa źródła.
+- Propozycja zbioru i daty dla zapisku nie przepada z powodu za długiego tytułu.
+
+### Dla prowadzących serwer
+
+- **Nowe zdarzenie i pola.** Dziennik dostaje zdarzenie `capture.restored` oraz pola opcjonalne
+  `ifBlank` (w `work.trashed`) i `seen` (w `capture.text-set`). Gdy w dzienniku jest już
+  `capture.restored`, nie cofaj serwera poniżej 0.15.0.
+- **Cofnięcie do 0.14.0 a niewysłane zmiany.** Aplikacja trzyma teraz niewysłane zmiany osobno dla
+  każdej karty, a 0.14.0 tych kolejek nie czyta. Przed cofnięciem otwórz aplikację na każdym
+  urządzeniu i poczekaj, aż nic nie będzie czekało na wysłanie; inaczej te zmiany zostaną na
+  urządzeniu do powrotu wersji 0.15.0 albo nowszej.
+- **Zmiany i połączenie na żywo tylko z adresu aplikacji.** Serwer porównuje adres strony
+  (`Origin`) z nagłówkiem `Host` albo `X-Forwarded-Host`. Cloudflare Tunnel w zwykłym ustawieniu
+  podaje je bez zmian; zapis może się różnić domyślnym portem (`:443`), kropką na końcu nazwy albo
+  zapisem adresu IPv6. Gdy pośrednik przed serwerem wpisuje tam co innego, ustaw nowe,
+  nieobowiązkowe `SKRYBA_PUBLIC_HOST`; odmowy zostawiają w dzienniku usługi wiersz „Odmowa: …”.
+  Po wdrożeniu otwórz aplikację i sprawdź, że pokazuje połączenie, a zmiana z jednego urządzenia
+  dociera na drugie.
+- Połączenie zerwane w chwili otwierania kanału na żywo nie zatrzymuje już serwera.
+- Każda odpowiedź niesie nagłówki przeciw osadzaniu w cudzej stronie (`X-Frame-Options: DENY`,
+  `Content-Security-Policy: frame-ancestors 'none'`).
+- Żądanie ma limit wielkości: 32 MB dla danych, 40 MB dla załącznika. Najdłuższy tekst to
+  2 000 000 znaków.
+- **Plik środowiska.** Serwer nie rusza, gdy ustawiono `CF_ACCESS_ISSUER` albo
+  `SKRYBA_OWNER_EMAIL` bez `CF_ACCESS_AUD`, a w pliku zostało `SKRYBA_DEV_NO_AUTH=1`: taka
+  kombinacja działała dotąd bez logowania. Sprawdź nazwy zmiennych przed wdrożeniem.
+- `server.pid` w katalogu danych niesie numer i chwilę startu procesu. Plik po zabitym serwerze
+  nie blokuje startu po restarcie maszyny, a skrypt piszący do bazy nie ruszy obok działającego
+  serwera ani drugiego takiego skryptu.
+- `library-replaced`: numeracja po wymianie bazy przeskakuje za bieżący czas, więc także druga
+  wymiana z tej samej kopii odcina dawne kopie na urządzeniach. Polecenie nie zakłada pustej bazy
+  pod pomyloną ścieżką.
+- Import: nieznana opcja go zatrzymuje; próba (`--dry-run`) niczego nie zapisuje ani nie zakłada;
+  plik w innym kodowaniu niż UTF-8 zatrzymuje import, zanim cokolwiek powstanie; raport mówi, ile
+  tekstów jest nowych, a ile biblioteka już ma; `--source-id` pozwala powtórzyć import z kopii pod
+  inną nazwą. Ponowny import Dziennika Apple nie kładzie dawnej treści na to, co zmienione
+  w Skrybie. Eksport nie nadpisuje cudzych plików w katalogu docelowym.
+- Zdarzenie, którego nie da się złożyć, nie trafia już do dziennika, a gdyby w nim było, nie
+  zatrzymuje startu serwera: jest pomijane z wpisem w dzienniku usługi.
+- Usługa systemd dostała `OOMPolicy=continue`: zabicie procesu przepisującego nagranie nie
+  zatrzymuje serwera.
+- Brakujący plik aplikacji (na przykład skrypt poprzedniego wydania) to teraz 404, a nie strona
+  główna pod adresem skryptu.
+
 ## 0.14.0 — 2026-12-22
 
 ### Nowe

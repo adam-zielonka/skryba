@@ -3,6 +3,8 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { returnFocus } from "../lib/focus.ts";
+import { keepOpenForNotice } from "./ui.tsx";
 
 /**
  * Duże okno nad aplikacją (ustawienia, statystyki): na komputerze panel pośrodku
@@ -15,11 +17,14 @@ export function Overlay({ title, onClose, children, className }: { title: string
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/45 duration-150 supports-backdrop-filter:backdrop-blur-[2px] data-[state=open]:animate-in data-[state=open]:fade-in-0" />
         <DialogPrimitive.Content
           aria-describedby={undefined}
+          onInteractOutside={keepOpenForNotice}
           // Okno samo przyjmuje fokus: pierwsza kontrolka nie świeci obwódką, zanim ktokolwiek jej dotknie.
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             (event.currentTarget as HTMLElement | null)?.focus();
           }}
+          // Okno otwiera adres albo skrót, nie przycisk: po zamknięciu klawiatura wraca tam, gdzie autor był.
+          onCloseAutoFocus={returnFocus}
           tabIndex={-1}
           className={cn(
             "fixed inset-0 z-50 flex flex-col overflow-hidden bg-background text-foreground outline-none duration-150 data-[state=open]:animate-in data-[state=open]:fade-in-0",

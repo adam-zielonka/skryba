@@ -78,6 +78,13 @@ Skryba nie ma własnych haseł. Są dwa tryby:
 
 Nie wystawiaj serwera do Internetu bez Cloudflare Access.
 
+Niezależnie od logowania serwer przyjmuje zmiany i połączenie na żywo tylko ze strony otwartej
+pod jego własnym adresem, żeby inna strona w tej samej przeglądarce nie mogła czytać ani zmieniać
+biblioteki cudzą sesją. Adres zna z nagłówka `Host` albo `X-Forwarded-Host`; Cloudflare Tunnel
+w zwykłym ustawieniu podaje go bez zmian. Jeśli Twój pośrednik wpisuje tam co innego, aplikacja
+powie, że serwer nie otwiera połączenia, a dziennik usługi pokaże wiersz „Odmowa: …” — wtedy wpisz
+adres aplikacji w `SKRYBA_PUBLIC_HOST`.
+
 ## Ustawienia
 
 Wszystkie zmienne z opisem są w [.env.example](.env.example). Najważniejsze:
@@ -89,6 +96,7 @@ Wszystkie zmienne z opisem są w [.env.example](.env.example). Najważniejsze:
 | `SKRYBA_MODEL` | Model Claude, gdy autor nie wybrał innego w ustawieniach aplikacji (domyślnie `claude-opus-5-6`). |
 | `SKRYBA_AUTHOR_NOTE` | Kilka zdań o Tobie i Twoim pisaniu, dołączanych do próśb do Claude. |
 | `SKRYBA_WHISPER_CMD` | Polecenie przepisujące nagrania; `{file}` to ścieżka pliku, tekst na standardowe wyjście. |
+| `SKRYBA_PUBLIC_HOST` | Adres, pod którym otwierasz aplikację. Potrzebny tylko wtedy, gdy pośrednik przed serwerem podmienia nagłówek `Host`. |
 
 Model i głębokość rozumowania zmienia się w aplikacji (Ustawienia → Claude i dyktowanie):
 raz dla wszystkich zadań albo osobno dla korekty, słownika, spójności, pytań do tekstu,
@@ -122,7 +130,10 @@ Język i liczbę wątków ustawiają zmienne `SKRYBA_WHISPER_LANGUAGE` i `SKRYBA
 ## Import i eksport
 
 Serwer musi być zatrzymany na czas importu. Każdy import ma tryb próbny
-(`--dry-run`), a powtórzony niczego nie dubluje.
+(`--dry-run`), a powtórzony niczego nie dubluje. Import z Gita rozpoznaje teksty
+po nazwie źródła (nazwa katalogu repozytorium albo `--source-id`), ścieżce pliku
+i tytule: powtarzając go z kopii pod inną nazwą, podaj `--source-id` z nazwą
+z pierwszego razu. Raport mówi, ile tekstów jest nowych, a ile biblioteka już ma.
 
 ```bash
 # Repozytorium Git z plikami Markdown: każdy plik to tekst, historia zatwierdzeń

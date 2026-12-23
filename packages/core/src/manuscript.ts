@@ -18,14 +18,24 @@ export type Block =
   | { type: "list"; ordered: boolean; items: Inline[][] }
   | { type: "break" };
 
-const EMPHASIS = /(\*\*\*|___)(?=\S)([\s\S]+?)(?<=\S)\1|(\*\*|__)(?=\S)([\s\S]+?)(?<=\S)\3|(\*|_)(?=\S)([\s\S]+?)(?<=\S)\5/;
+/** Znak, przy którym podkreślnik jest częścią słowa, a nie znacznikiem. */
+const WORD = "[\\p{L}\\p{N}_]";
+
+/**
+ * Wyróżnienie gwiazdkami albo podkreślnikami. Podkreślniki otwierają je i zamykają tylko na granicy
+ * słowa (jak w CommonMark): inaczej „jan_przyklad_88” traciłby je i stawał się kursywą.
+ */
+const marked = (stars: string, lines: string) =>
+  `(${stars})(?=\\S)([\\s\\S]+?)(?<=\\S)${stars}|(?<!${WORD})(${lines})(?=\\S)([\\s\\S]+?)(?<=\\S)${lines}(?!${WORD})`;
+
+const EMPHASIS = new RegExp([marked("\\*\\*\\*", "___"), marked("\\*\\*", "__"), marked("\\*", "_")].join("|"), "u");
 
 export function parseInline(source: string, style: { bold?: boolean; italic?: boolean } = {}): Inline[] {
   const text = source.replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
   const match = EMPHASIS.exec(text);
   if (!match) return text ? [{ text: text.replace(/\\([*_`#>\\-])/g, "$1"), ...style }] : [];
-  const inner = match[2] ?? match[4] ?? match[6] ?? "";
-  const marker = match[1] ?? match[3] ?? match[5] ?? "";
+  // Z sześciu wariantów pasuje jeden: jego dwie grupy to znacznik i treść.
+  const [marker = "", inner = ""] = match.slice(1).filter((group) => group !== undefined);
   const nested = {
     ...style,
     ...(marker.length >= 2 ? { bold: true } : {}),
@@ -40,7 +50,8 @@ export function parseInline(source: string, style: { bold?: boolean; italic?: bo
 
 export function parseBlocks(markdown: string): Block[] {
   const blocks: Block[] = [];
-  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  // Miękki enter i znak nowej strony (U+000B, U+000C), wklejane z Worda i PDF-ów, też kończą wiersz.
+  const lines = markdown.replace(/\r\n?|[\u000B\u000C]/g, "\n").split("\n");
   let paragraph: string[] = [];
   let quote: string[] = [];
   let list: { ordered: boolean; items: string[] } | null = null;
@@ -195,8 +206,17 @@ export function compileMarkdown(book: BookSource, options: CompileOptions): stri
   return `${out.join("\n\n")}\n`;
 }
 
+/** Znaki, których XML 1.0 nie dopuszcza: jeden wystarczy, żeby Word albo czytnik nie otworzył pliku. */
+const XML_FORBIDDEN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+
 export function escapeXml(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  return text
+    .replace(/[\u000B\u000C]/g, " ") // miękki enter i nowa strona rozdzielały słowa
+    .replace(XML_FORBIDDEN, "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 function htmlInline(inlines: Inline[]): string {
@@ -239,6 +259,7 @@ h1, h2, h3, h4 { font-weight: 600; line-height: 1.25; }
 .title-page h1 { font-size: 2.2em; margin: 0 0 0.4em; }
 .title-page .subtitle { font-style: italic; font-size: 1.2em; }
 .title-page .author { margin-top: 3em; font-size: 1.1em; }
+.title-page p { text-align: center; text-indent: 0; }
 .part { text-align: center; padding-top: 30%; }
 .chapter h2 { margin: 2.5em 0 1.5em; text-align: center; }
 p { margin: 0; text-indent: 1.5em; text-align: justify; }

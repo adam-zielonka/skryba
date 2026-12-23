@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import os from "node:os";
-import path from "node:path";
 import { test } from "node:test";
 import { type AnyDraftEvent, SearchIndex } from "@skryba/core";
 import { Ai, AiError, AiTruncated } from "../src/ai.ts";
@@ -11,6 +8,7 @@ import { Engine } from "../src/engine.ts";
 import { slowJson } from "../src/http.ts";
 import { askLibrary } from "../src/library.ts";
 import { Store } from "../src/store.ts";
+import { tempDir } from "./tmp.ts";
 
 let n = 0;
 const prefs = (ai: unknown): AnyDraftEvent => ({ id: `p${++n}`, at: "2026-12-21T10:00:00.000Z", device: "test", type: "prefs.set", payload: { ai } }) as AnyDraftEvent;
@@ -65,7 +63,7 @@ test("Claude dostaje model i namysł wybrane przez autora, a zużycie zapisuje s
   const api = await fakeApi({ lemma: "latarnia", partOfSpeech: "rzeczownik", definitions: ["wieża ze światłem"], synonyms: [], examples: [], spellingNote: "", fitsContext: "" });
   process.env.ANTHROPIC_API_KEY = "proba";
   process.env.ANTHROPIC_BASE_URL = api.url;
-  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "skryba-ai-")));
+  const store = new Store(tempDir("ai"));
   const engine = new Engine(store);
   const ai = new Ai(engine, "claude-opus-5-6", true, "");
   try {
@@ -113,7 +111,7 @@ test("odpowiedź przerwana, bo nie mieściła się w zadanym kształcie, kończy
   const api = await fakeApi(MISFIT);
   process.env.ANTHROPIC_API_KEY = "proba";
   process.env.ANTHROPIC_BASE_URL = api.url;
-  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "skryba-ai-")));
+  const store = new Store(tempDir("ai"));
   const engine = new Engine(store);
   const ai = new Ai(engine, "claude-opus-5-6", true, "");
   try {
@@ -138,7 +136,7 @@ test("seria gęstych kartek: urwana odpowiedź dzieli zdjęcia na mniejsze czę�
   });
   process.env.ANTHROPIC_API_KEY = "proba";
   process.env.ANTHROPIC_BASE_URL = api.url;
-  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "skryba-ai-")));
+  const store = new Store(tempDir("ai"));
   const engine = new Engine(store);
   const ai = new Ai(engine, "claude-opus-5-6", true, "");
   try {
@@ -175,7 +173,7 @@ test("pytanie do biblioteki: Claude podpowiada słowa, serwer dobiera fragmenty,
   });
   process.env.ANTHROPIC_API_KEY = "proba";
   process.env.ANTHROPIC_BASE_URL = api.url;
-  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "skryba-ai-")));
+  const store = new Store(tempDir("ai"));
   const engine = new Engine(store);
   const ai = new Ai(engine, "claude-opus-5-6", true, "");
   const text = "Wieczorem przyszła mgła. Latarnik wspinał się po schodach wolno, licząc stopnie, choć znał je na pamięć. Na górze ktoś już był.";
@@ -237,14 +235,30 @@ test("pytanie do biblioteki: Claude podpowiada słowa, serwer dobiera fragmenty,
   }
 });
 
-test("długie zapytanie: puste wiersze podtrzymują połączenie, wynik albo błąd przychodzi w ostatnim", async () => {
-  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-  const ok = slowJson(async () => {
-    await wait(120);
-    return { answer: "gotowe" };
-  }, 25);
+test("długie zapytanie: puste wiersze podtrzymują połączenie, wynik albo błąd przychodzi w ostatnim", { timeout: 10_000 }, async () => {
+  // Praca kończy się dopiero, gdy odbiorca dostał kilka pustych wierszy: test nie zależy od punktualności zegara
+  // na zajętej maszynie. Gdyby wiersze przestały przychodzić, skończy go limit czasu.
+  let finish: (result: { answer: string }) => void = () => {};
+  const ok = slowJson(() => new Promise<{ answer: string }>((resolve) => (finish = resolve)), 5);
   assert.match(ok.headers.get("content-type") ?? "", /ndjson/);
-  const text = await ok.text();
+  assert.ok(ok.body);
+  const reader = ok.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    for (let reads = 0; text.split("\n").length - 1 < 4; reads++) {
+      assert.ok(reads < 100, "puste wiersze nie przychodzą");
+      const { value, done } = await reader.read();
+      assert.equal(done, false, "strumień nie kończy się przed wynikiem");
+      text += decoder.decode(value, { stream: true });
+    }
+    assert.equal(text.trim(), "", "przed wynikiem idą same puste wiersze");
+    finish({ answer: "gotowe" });
+    for (let part = await reader.read(); !part.done; part = await reader.read()) text += decoder.decode(part.value, { stream: true });
+  } finally {
+    // Także po porażce: zegar podtrzymujący połączenie nie może trzymać procesu testów przy życiu.
+    await reader.cancel().catch(() => {});
+  }
   const lines = text.split("\n");
   assert.ok(lines.filter((line) => line === "").length >= 4, "kilka pustych wierszy przed wynikiem");
   // starsza wersja aplikacji czyta całość jako JSON i dostaje ten sam wynik

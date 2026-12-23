@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { countWords, fold, type AnyDraftEvent, type Library, type ShelfKind } from "@skryba/core";
+import { countWords, fold, isIsoDate, type AnyDraftEvent, type Library, type ShelfKind } from "@skryba/core";
 import { decode, wrap } from "./apple-journal.ts";
 import { keyOf, normalizeText, similarity } from "./markdown.ts";
 
@@ -216,7 +216,7 @@ const MONTHS = [["sty", "jan"], ["lut", "feb"], ["mar"], ["kwi", "apr"], ["maj",
 
 function isoDate(year: string, month: number, day: string): string | null {
   const date = `${year}-${String(month).padStart(2, "0")}-${day.padStart(2, "0")}`;
-  return month >= 1 && month <= 12 && !Number.isNaN(Date.parse(date)) ? date : null;
+  return isIsoDate(date) ? date : null;
 }
 
 /** Data z nagłówka strony: „30 września 2015”, „September 30, 2015”, „30.09.2015” albo „2015-09-30”. */

@@ -24,8 +24,12 @@ export interface Backend {
   info(): Promise<ServerInfo>;
   snapshot(): Promise<Snapshot>;
   postEvents(events: AnyDraftEvent[]): Promise<PostEventsResponse>;
-  /** Otwiera kanał zdarzeń na żywo i sam wznawia go po zerwaniu. Zwraca funkcję zamykającą. */
-  connect(after: () => number, onMessage: (message: ServerMessage) => void, onStatus: (status: LinkStatus) => void): () => void;
+  /**
+   * Otwiera kanał zdarzeń na żywo i sam wznawia go po zerwaniu. Zwraca funkcję zamykającą.
+   * `blocked` przy „offline” znaczy, że to nie brak sieci: serwer odpowiada na zwykłe pytania,
+   * a kanału nie otworzył kilka razy z rzędu.
+   */
+  connect(after: () => number, onMessage: (message: ServerMessage) => void, onStatus: (status: LinkStatus, blocked?: boolean) => void): () => void;
   revisions(workId: string): Promise<RevisionMeta[]>;
   revisionText(workId: string, revisionId: string): Promise<string>;
   uploadBlob(blob: Blob, name: string): Promise<BlobRef>;

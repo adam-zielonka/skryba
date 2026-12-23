@@ -32,10 +32,13 @@ function matches(work: Work, query: string): boolean {
   return !query || fold(work.title).includes(query) || fold(work.text).includes(query) || work.tags.some((tag) => fold(tag).includes(query));
 }
 
-/** Przycisk nowego wpisu; przy kilku dziennikach najpierw pyta, do którego. */
-function NewEntry({ journals, current, date, variant = "default", label = "Nowy wpis" }: { journals: ShelfView[]; current: ShelfView | null; date: string; variant?: "default" | "outline"; label?: string }) {
+/**
+ * Przycisk nowego wpisu; przy kilku dziennikach najpierw pyta, do którego. Bez `date` wpis dostaje
+ * dzisiejszą datę z chwili kliknięcia: strona otwarta przed północą nie może datować go na wczoraj.
+ */
+function NewEntry({ journals, current, date, variant = "default", label = "Nowy wpis" }: { journals: ShelfView[]; current: ShelfView | null; date?: string; variant?: "default" | "outline"; label?: string }) {
   const create = (journal: string) => {
-    const id = createWork(journal, { date });
+    const id = createWork(journal, { date: date ?? today() });
     if (id) go({ name: "work", workId: id });
   };
   const only = current ?? (journals.length === 1 ? journals[0] : undefined);
@@ -314,7 +317,8 @@ export function JournalView({ shelves, current }: { shelves: ShelfView[]; curren
   const all = useMemo(() => (current ? current.works : journals.flatMap((j) => j.works)), [current, journals]);
   const q = fold(query.trim());
   const entries = useMemo(() => all.filter((w) => matches(w, q)).sort(byDate), [all, q]);
-  const memories = useMemo(() => (q ? [] : onThisDay(all, today())), [all, q]);
+  const now = today();
+  const memories = useMemo(() => (q ? [] : onThisDay(all, now)), [all, q, now]);
   const showJournal = !current && journals.length > 1;
 
   if (journals.length === 0) {
@@ -363,7 +367,7 @@ export function JournalView({ shelves, current }: { shelves: ShelfView[]; curren
         description={current?.meta?.description ? `${current.meta.description} ${stats}` : stats}
         actions={
           <>
-            <NewEntry journals={journals} current={current} date={today()} />
+            <NewEntry journals={journals} current={current} />
             {current && (
               <ShelfMenuButton shelf={current}>
                 <DropdownMenuItem onSelect={() => selection.start()}>

@@ -27,13 +27,24 @@ export interface Column {
   segments: Segment[];
 }
 
-/** Okrągła górna granica osi i odstęp między liniami siatki. */
-function scale(max: number): { top: number; step: number } {
+/**
+ * Okrągła górna granica osi i odstęp między liniami siatki. Wykres, który liczy sztuki (`whole`),
+ * ma linie tylko na całych liczbach: inaczej oś dla jednego słowa brzmiałaby „0, 0, 1, 1, 1”.
+ */
+function scale(max: number, whole: boolean): { top: number; step: number } {
   if (max <= 0) return { top: 4, step: 1 };
   const raw = max / 4;
   const power = 10 ** Math.floor(Math.log10(raw));
-  const step = ([1, 2, 2.5, 5, 10].find((m) => m * power >= raw) ?? 10) * power;
+  const fits = (step: number) => step >= raw && (!whole || Number.isInteger(step));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * power).find(fits) ?? (whole ? 1 : 10 * power);
   return { top: Math.ceil(max / step) * step, step };
+}
+
+/** Tyle miejsc po przecinku ma odstęp między liniami siatki; mniej dałoby dwóm liniom ten sam podpis. */
+function decimalsOf(step: number): number {
+  let digits = 0;
+  while (digits < 8 && Math.abs(step * 10 ** digits - Math.round(step * 10 ** digits)) > 1e-9) digits += 1;
+  return digits;
 }
 
 export function Legend({ items, className }: { items: { name: string; color: string }[]; className?: string }) {
@@ -64,8 +75,8 @@ export function ColumnChart({
 }: {
   columns: Column[];
   format?(value: number): string;
-  /** Krótszy zapis liczb na osi, gdy pełny (np. z walutą) się nie mieści. */
-  axisFormat?(value: number): string;
+  /** Krótszy zapis liczb na osi, gdy pełny (np. z walutą) się nie mieści; `digits` to miejsca po przecinku, bez których podpisy by się powtarzały. */
+  axisFormat?(value: number, digits: number): string;
   /** Linia odniesienia z nazwą, np. dzienny cel. */
   goal?: { value: number; name: string };
   height?: number;
@@ -77,10 +88,12 @@ export function ColumnChart({
   const [active, setActive] = useState<number | null>(null);
   const totals = columns.map((column) => column.segments.reduce((sum, s) => sum + s.value, 0));
   const peak = Math.max(0, ...totals, goal?.value ?? 0);
-  const { top, step } = scale(peak);
+  // Domyślny zapis zaokrągla do całości, więc i linie siatki stoją wtedy na całych liczbach.
+  const { top, step } = scale(peak, format === formatCount);
   const ticks: number[] = [];
   for (let value = 0; value <= top + step / 2; value += step) ticks.push(value);
-  const axis = (value: number) => (axisFormat ? axisFormat(value) : top >= 10_000 ? compact.format(value) : Number.isInteger(value) ? full.format(value) : format(value));
+  const digits = decimalsOf(step);
+  const axis = (value: number) => (axisFormat ? axisFormat(value, digits) : top >= 10_000 ? compact.format(value) : Number.isInteger(value) ? full.format(value) : format(value));
   const count = columns.length;
 
   // Kilka kolumn podpisujemy wszystkie; przy większej liczbie najwyżej sześć podpisów, rozłożonych równo.
@@ -109,7 +122,7 @@ export function ColumnChart({
 
   return (
     <div className="flex gap-2">
-      <div className="relative w-9 shrink-0 text-right text-[0.6875rem] text-muted-foreground tabular-nums" style={{ height }} aria-hidden>
+      <div className="relative w-9 shrink-0 text-right text-[0.6875rem] text-muted-foreground tabular-nums" style={{ height }} aria-hidden data-testid="chart-axis">
         {ticks.map((value) => (
           <span key={value} className="absolute right-0 translate-y-1/2 leading-none" style={{ bottom: `${(value / top) * 100}%` }}>
             {axis(value)}

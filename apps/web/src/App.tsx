@@ -1,15 +1,17 @@
 import { X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type ShelfKind, shelfViews } from "@skryba/core";
+import { type ShelfKind, entryOf, shelfViews } from "@skryba/core";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { CaptureSheet } from "./components/Capture.tsx";
+import { ErrorBoundary, ViewFailed } from "./components/ErrorBoundary.tsx";
 import { Inbox } from "./components/Inbox.tsx";
+import { Overlay, OverlayHeader } from "./components/Overlay.tsx";
 import { WorkView } from "./components/WorkView.tsx";
 import { NewShelfDialog } from "./components/shelf.tsx";
 import { Hint, Spinner } from "./components/ui.tsx";
-import { lastPlace, rememberPlace } from "./lib/place.ts";
-import { type Route, currentRoute, go, href, isOverlay, replaceRoute, useRoute } from "./lib/router.ts";
+import { forgetPlace, lastPlace, rememberPlace } from "./lib/place.ts";
+import { type Route, closeOverlay, currentRoute, go, href, isOverlay, replaceRoute, useRoute } from "./lib/router.ts";
 import { warmSearch } from "./lib/search.ts";
 import { AppSidebar } from "./shell/AppSidebar.tsx";
 import { CommandPalette } from "./shell/CommandPalette.tsx";
@@ -50,6 +52,20 @@ function typingSomewhere(target: EventTarget | null): boolean {
   return target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
 }
 
+/** Komputery i tablety Apple: skróty aplikacji są tam pod ⌘, a Ctrl z literą to klawisze edycji tekstu. */
+function applePlatform(): boolean {
+  return /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+}
+
+/** Wyjście z widoku, który zawiódł: strona Dziś zamiast niego i czysta pamięć miejsca, żeby aplikacja otwarta od nowa nie wróciła prosto do niego. */
+function leaveFailed(failed: Route): void {
+  forgetPlace(failed);
+  replaceRoute({ name: "home" });
+}
+
+/** Tytuły okien nad widokiem, potrzebne, gdy samo okno nie dało się narysować. */
+const OVERLAY_TITLE: Partial<Record<Route["name"], string>> = { settings: "Ustawienia", stats: "Statystyki", search: "Szukaj w bibliotece" };
+
 export function App() {
   const state = useSync();
   const address = useRoute();
@@ -68,7 +84,7 @@ export function App() {
   const demo = sync().backend.demo;
 
   const shelves = useMemo(() => shelfViews(state.library), [state.library]);
-  const work = route.name === "work" ? state.library.works[route.workId] : undefined;
+  const work = route.name === "work" ? entryOf(state.library.works, route.workId) : undefined;
   const shelf = route.name === "shelf" ? shelves.find((s) => s.name === route.shelf) : undefined;
   const journals = shelves.filter((s) => s.kind === "journal");
   const inboxCount = useMemo(() => Object.values(state.library.captures).filter((c) => c.status !== "filed" && c.status !== "discarded").length, [state.library.captures]);
@@ -100,10 +116,14 @@ export function App() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const mod = event.metaKey || event.ctrlKey;
-      if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
+      // Na Macu szybkie przejście otwiera tylko ⌘K: Ctrl+K kasuje tam tekst do końca wiersza.
+      const jump = applePlatform() ? event.metaKey : mod;
+      // W ustawieniach „/” należy do ich własnej wyszukiwarki, tak jak mówi podpowiedź przy polu.
+      const slash = event.key === "/" && !mod && !event.altKey && !typingSomewhere(event.target) && currentRoute().name !== "settings";
+      if (jump && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setSearching((open) => !open);
-      } else if ((mod && event.shiftKey && !event.altKey && event.key.toLowerCase() === "f") || (event.key === "/" && !mod && !event.altKey && !typingSomewhere(event.target))) {
+      } else if ((mod && event.shiftKey && !event.altKey && event.key.toLowerCase() === "f") || slash) {
         event.preventDefault();
         // Edytor ma własne „znajdź w tekście” pod Ctrl+F i brałby ten skrót za swój.
         event.stopPropagation();
@@ -121,11 +141,11 @@ export function App() {
     if (state.ready) warmSearch();
   }, [state.ready]);
 
-  // Komunikaty znikają same; dłuższe zostają dłużej.
+  // Komunikaty znikają same; dłuższe zostają dłużej. Te o czymś, czego nie da się powtórzyć, czekają na zamknięcie.
   const notice = state.notice;
   useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => sync().clearNotice(), Math.max(5000, notice.length * 70));
+    if (!notice || notice.sticky) return;
+    const timer = setTimeout(() => sync().clearNotice(), Math.max(notice.action ? 8000 : 5000, notice.text.length * 70));
     return () => clearTimeout(timer);
   }, [notice]);
 
@@ -209,35 +229,66 @@ export function App() {
               </p>
             )}
             <div className="min-h-0 flex-1">
-              {route.name === "home" && <Home library={state.library} shelves={shelves} inboxCount={inboxCount} />}
-              {route.name === "writing" && <Writing library={state.library} shelves={shelves} />}
-              {route.name === "journal" && <JournalView key="wszystkie" shelves={shelves} current={journals.length === 1 ? (journals[0] ?? null) : null} />}
-              {shelf?.kind === "book" && <BookView key={shelf.name} shelf={shelf} library={state.library} />}
-              {shelf?.kind === "journal" && <JournalView key={shelf.name} shelves={shelves} current={shelf} />}
-              {shelf?.kind === "collection" && <CollectionView key={shelf.name} shelf={shelf} />}
-              {route.name === "work" && work && !work.trashed && <WorkView key={work.id} work={work} find={route.find} at={route.at} />}
-              {route.name === "inbox" && <Inbox />}
-              {awaited && (
-                <div className="grid h-full place-items-center">
-                  <Spinner label="Otwieram…" />
-                </div>
-              )}
+              {/* Błąd jednego widoku zostaje w nim: pasek, zakładki, komunikaty i synchronizacja działają dalej. */}
+              <ErrorBoundary resetKey={href(route)} fallback={(retry) => <ViewFailed retry={retry} home={route.name === "home" ? undefined : () => leaveFailed(route)} />}>
+                {route.name === "home" && <Home library={state.library} shelves={shelves} inboxCount={inboxCount} />}
+                {route.name === "writing" && <Writing library={state.library} shelves={shelves} />}
+                {route.name === "journal" && <JournalView key="wszystkie" shelves={shelves} current={journals.length === 1 ? (journals[0] ?? null) : null} />}
+                {shelf?.kind === "book" && <BookView key={shelf.name} shelf={shelf} library={state.library} />}
+                {shelf?.kind === "journal" && <JournalView key={shelf.name} shelves={shelves} current={shelf} />}
+                {shelf?.kind === "collection" && <CollectionView key={shelf.name} shelf={shelf} />}
+                {route.name === "work" && work && !work.trashed && <WorkView key={work.id} work={work} find={route.find} at={route.at} />}
+                {route.name === "inbox" && <Inbox />}
+                {awaited && (
+                  <div className="grid h-full place-items-center">
+                    <Spinner label="Otwieram…" />
+                  </div>
+                )}
+              </ErrorBoundary>
             </div>
             {!writing && <MobileTabs active={tab} inboxCount={inboxCount} />}
           </SidebarInset>
         </SidebarProvider>
 
-        {address.name === "settings" && <SettingsView section={address.section ?? null} library={state.library} shelves={shelves} onClose={() => go(route)} />}
-        {address.name === "stats" && <StatsView library={state.library} shelves={shelves} onClose={() => go(route)} />}
-        {address.name === "search" && <SearchView initial={address.query ?? ""} library={state.library} shelves={shelves} onClose={() => go(route)} />}
+        <ErrorBoundary
+          resetKey={href(address)}
+          fallback={(retry) => {
+            const title = OVERLAY_TITLE[address.name];
+            return title ? (
+              <Overlay title={title} onClose={() => closeOverlay(route)}>
+                <OverlayHeader>
+                  <span className="font-semibold">{title}</span>
+                </OverlayHeader>
+                <ViewFailed title="To okno nie dało się wyświetlić" retry={retry} home={() => leaveFailed(address)} />
+              </Overlay>
+            ) : null;
+          }}
+        >
+          {address.name === "settings" && <SettingsView section={address.section ?? null} library={state.library} shelves={shelves} onClose={() => closeOverlay(route)} />}
+          {address.name === "stats" && <StatsView library={state.library} shelves={shelves} onClose={() => closeOverlay(route)} />}
+          {address.name === "search" && <SearchView initial={address.query ?? ""} library={state.library} shelves={shelves} onClose={() => closeOverlay(route)} />}
+        </ErrorBoundary>
         <CommandPalette open={searching} onOpenChange={setSearching} library={state.library} shelves={shelves} />
         {capturing && <CaptureSheet onClose={() => setCapturing(false)} stay={writing} />}
         {newShelf && <NewShelfDialog initialKind={newShelf} onClose={() => setNewShelf(null)} />}
 
-        {state.notice && (
-          <div className={`pointer-events-none fixed inset-x-0 z-[60] flex justify-center px-4 ${writing ? "bottom-[calc(3rem+env(safe-area-inset-bottom))]" : "bottom-[calc(5rem+env(safe-area-inset-bottom))] md:bottom-6"}`} role="status">
+        {notice && (
+          <div className={`pointer-events-none fixed inset-x-0 z-[60] flex justify-center px-4 ${writing ? "bottom-[calc(3rem+env(safe-area-inset-bottom))]" : "bottom-[calc(5rem+env(safe-area-inset-bottom))] md:bottom-6"}`} role="status" data-notice>
             <div className="pointer-events-auto flex max-w-md items-start gap-2 rounded-xl bg-foreground px-4 py-3 text-sm text-background shadow-lg">
-              <span className="leading-relaxed">{state.notice}</span>
+              <span className="leading-relaxed">{notice.text}</span>
+              {notice.action && (
+                <button
+                  type="button"
+                  className="shrink-0 rounded px-1.5 py-0.5 font-semibold underline underline-offset-2 hover:bg-background/15"
+                  onClick={() => {
+                    const action = notice.action;
+                    sync().clearNotice();
+                    action?.run();
+                  }}
+                >
+                  {notice.action.label}
+                </button>
+              )}
               <button type="button" className="-mr-1 shrink-0 rounded p-0.5 hover:bg-background/15" onClick={() => sync().clearNotice()} aria-label="Zamknij komunikat">
                 <X className="size-4" aria-hidden />
               </button>

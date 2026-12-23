@@ -93,7 +93,8 @@ export function AppSidebar({
     state.link === "auth"
       ? { icon: CloudOff, text: "Logowanie wygasło" }
       : state.link !== "online"
-        ? { icon: CloudOff, text: state.pendingCount > 0 ? `Bez sieci · czeka: ${state.pendingCount}` : "Bez sieci · zapis lokalny" }
+        ? // Serwer, który odpowiada, a kanału zmian nie otwiera, to nie brak sieci: napis ma się zgadzać z komunikatem.
+          { icon: CloudOff, text: `${state.blocked ? "Brak połączenia" : "Bez sieci"} · ${state.pendingCount > 0 ? `czeka: ${state.pendingCount}` : "zapis lokalny"}` }
         : state.pendingCount > 0
           ? { icon: LoaderCircle, text: "Wysyłam zmiany…" }
           : null;

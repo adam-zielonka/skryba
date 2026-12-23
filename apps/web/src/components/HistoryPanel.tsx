@@ -130,11 +130,13 @@ export function HistoryPanel({ work, revisions, error, selected, onSelect, onClo
 type Against = "previous" | "current";
 
 /** Porównanie wybranej wersji z poprzednią albo z bieżącą; pokazywane w miejscu edytora. */
-export function RevisionDiff({ work, revisions, revisionId, currentText, onBack, onRestored, onLabeled }: {
+export function RevisionDiff({ work, revisions, revisionId, currentText, blocked, onBack, onRestored, onLabeled }: {
   work: Work;
   revisions: RevisionMeta[] | null;
   revisionId: string;
   currentText: string;
+  /** Powód, dla którego wersji nie da się teraz przywrócić: w edytorze jest treść, której nie udało się zapisać. */
+  blocked?: string | null;
   onBack(): void;
   onRestored(text: string, revisionId: string): void;
   onLabeled(): void;
@@ -219,11 +221,12 @@ export function RevisionDiff({ work, revisions, revisionId, currentText, onBack,
           <button type="button" className="btn" onClick={() => setLabelling(true)} disabled={!revision}>
             <Tag className="size-4" aria-hidden /> Nazwij
           </button>
-          <button type="button" className="btn-primary" onClick={restore} disabled={!texts || isCurrent}>
+          <button type="button" className="btn-primary" onClick={restore} disabled={!texts || isCurrent || Boolean(blocked)}>
             <RotateCcw className="size-4" aria-hidden /> Przywróć
           </button>
         </div>
       </div>
+      {blocked && <p className="border-b border-line bg-warn-soft px-4 py-2 text-sm text-warn">{blocked}</p>}
       {revision && (
         <p className="border-b border-line px-4 py-2 text-sm text-ink-2">
           Wersja z {formatDay(revision.at)}, {formatTime(revision.at)} · {revision.device} · {originLabel(revision.origin)}

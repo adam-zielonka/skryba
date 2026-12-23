@@ -74,8 +74,15 @@ export interface WritingStats {
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
+/**
+ * Dzień lokalny jako RRRR-MM-DD. Rok ma zawsze cztery cyfry: „202-05-01” nie jest datą, którą
+ * przeglądarka umie odczytać z powrotem, a tekst może nosić datę sprzed roku 1000 (choćby przez
+ * literówkę). Rok spoza zakresu 0–9999 dostaje zapis rozszerzony ze znakiem, też odczytywalny.
+ */
 export function dayKey(date: Date): string {
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const year = date.getFullYear();
+  const yyyy = year >= 0 && year <= 9999 ? String(year).padStart(4, "0") : `${year < 0 ? "-" : "+"}${String(Math.abs(year)).padStart(6, "0")}`;
+  return `${yyyy}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 /** Dzień przesunięty o podaną liczbę dni; liczy w południe, żeby zmiana czasu nie zgubiła doby. */
@@ -85,12 +92,20 @@ export function shiftDay(day: string, delta: number): string {
   return dayKey(date);
 }
 
-/** Najdłuższy zakres statystyk: sto lat. Chroni przed nieskończoną pętlą przy zepsutej dacie, nie przycina biblioteki. */
-const MAX_DAYS = 36_600;
+/**
+ * Najdłuższy zakres statystyk: sto lat. Chroni przed pętlą bez końca i tysiącami pustych lat, gdy
+ * jeden tekst ma zepsutą albo bardzo dawną datę.
+ */
+export const MAX_DAYS = 36_600;
 
+/**
+ * Dni od `from` do `to` włącznie. Zakres dłuższy niż sto lat zostaje przycięty od początku:
+ * zostaje ostatnie sto lat, bo to tam jest bieżące pisanie.
+ */
 export function daysBetween(from: string, to: string): string[] {
+  const oldest = shiftDay(to, 1 - MAX_DAYS);
   const days: string[] = [];
-  for (let day = from; day <= to && days.length < MAX_DAYS; day = shiftDay(day, 1)) days.push(day);
+  for (let day = from < oldest ? oldest : from; day <= to && days.length < MAX_DAYS; day = shiftDay(day, 1)) days.push(day);
   return days;
 }
 
@@ -145,6 +160,20 @@ function localEntries(lib: Library): LocalEntry[] {
 
 const sourceOf = (entry: ActivityEntry): WordSource | null => (entry.origin === "restore" ? null : entry.origin);
 
+/** Zawężenie do jednego zbioru i jednego urządzenia. */
+export type StatsScope = Pick<StatsFilter, "shelf" | "device">;
+
+/** Ślad zawężony do zbioru i urządzenia: jedno miejsce, żeby kafelki i wykresy liczyły to samo. */
+function scopedEntries(lib: Library, only: StatsScope): LocalEntry[] {
+  const all = localEntries(lib);
+  if (!only.device && !only.shelf) return all;
+  return all.filter((entry) => {
+    if (only.device && entry.device !== only.device) return false;
+    if (only.shelf && lib.works[entry.workId]?.shelf !== only.shelf) return false;
+    return true;
+  });
+}
+
 const zeroKinds = (): Record<ShelfKind, number> => ({ book: 0, journal: 0, collection: 0 });
 
 /** Rodzaj każdego zbioru, liczony tak samo jak w paskach i listach. */
@@ -191,11 +220,7 @@ function netByDayAndWork(entries: LocalEntry[]): Map<string, { day: string; work
 
 export function writingStats(lib: Library, filter: StatsFilter): WritingStats {
   const kindOf = kindsOf(lib);
-  const all = localEntries(lib).filter((entry) => {
-    if (filter.device && entry.device !== filter.device) return false;
-    if (filter.shelf && lib.works[entry.workId]?.shelf !== filter.shelf) return false;
-    return true;
-  });
+  const all = scopedEntries(lib, filter);
   const net = netByDayAndWork(all);
 
   const dayMap = new Map<string, DayStat>();
@@ -275,10 +300,10 @@ export function writingStats(lib: Library, filter: StatsFilter): WritingStats {
   };
 }
 
-/** Słowa napisane każdego dnia w całej historii biblioteki. */
-export function dailyWords(lib: Library): Map<string, number> {
+/** Słowa napisane każdego dnia w całej historii biblioteki, także tylko w jednym zbiorze albo na jednym urządzeniu. */
+export function dailyWords(lib: Library, only: StatsScope = {}): Map<string, number> {
   const days = new Map<string, number>();
-  for (const cell of netByDayAndWork(localEntries(lib)).values()) {
+  for (const cell of netByDayAndWork(scopedEntries(lib, only)).values()) {
     if (cell.written > 0) days.set(cell.day, (days.get(cell.day) ?? 0) + cell.written);
   }
   return days;
@@ -294,8 +319,8 @@ export interface Streaks {
   firstDay: string | null;
 }
 
-export function streaks(lib: Library, today: string): Streaks {
-  const days = dailyWords(lib);
+export function streaks(lib: Library, today: string, only: StatsScope = {}): Streaks {
+  const days = dailyWords(lib, only);
   const sorted = [...days.keys()].sort();
   let longest = 0;
   let longestEnd: string | null = null;

@@ -1,17 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import {
   MAX_BLOB_BYTES,
   SearchIndex,
   type AnyDraftEvent,
-  type PostEventsRequest,
   type RevisionList,
   type RevisionText,
   type ServerInfo,
   type Snapshot,
   type Work,
+  entryOf,
 } from "@skryba/core";
 import type { Ai } from "./ai.ts";
 import { AiError } from "./ai.ts";
@@ -38,6 +39,113 @@ const STATIC_TYPES: Record<string, string> = {
 };
 
 const HEARTBEAT_MS = 15_000;
+
+/** Najdłuższy tekst, jaki przyjmuje dziennik zdarzeń; dłuższego nie ma po co wysyłać do Claude. */
+const MAX_TEXT_CHARS = 2_000_000;
+
+/**
+ * Największa treść żądania z danymi JSON. Aplikacja wysyła w jednej paczce najwyżej cztery miliony znaków
+ * tekstu; w JSON-ie znak zajmuje do sześciu bajtów, więc każda jej paczka mieści się tu z zapasem.
+ */
+const MAX_JSON_BYTES = 32 * 1024 * 1024;
+
+/** Nagłówki każdej odpowiedzi: także plików aplikacji, załączników i strumieni, które nie idą przez `c.json`. */
+const RESPONSE_HEADERS: Record<string, string> = {
+  "X-Robots-Tag": "noindex, nofollow",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+  // Aplikacji nie wolno osadzić w cudzej stronie: zalogowany autor klikałby w nią, nie wiedząc o tym.
+  "X-Frame-Options": "DENY",
+  "Content-Security-Policy": "frame-ancestors 'none'",
+};
+
+/** Błąd po stronie pytającego: wraca jako JSON z kodem 4xx, bez wpisu w dzienniku usługi. */
+export class RequestError extends Error {
+  readonly status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/**
+ * Czy żądanie przyszło z samej aplikacji. Ciasteczko logowania przeglądarka dołącza także wtedy,
+ * gdy pyta inna strona z tej samej domeny nadrzędnej, a połączeń WebSocket nie obejmuje CORS:
+ * bez tego sprawdzenia taka strona mogłaby czytać bibliotekę albo dopisywać do niej zdarzenia.
+ * Program bez nagłówków przeglądarki (skrypt, curl) nie niesie cudzej sesji, więc przechodzi.
+ *
+ * Przeglądarka mówi to wprost w Sec-Fetch-Site, ale nie każda dokłada ten nagłówek do połączenia
+ * WebSocket. Gdy go brak albo mówi co innego, rozstrzyga Origin: ma wskazywać adres, pod którym
+ * przeglądarka widzi aplikację. Serwer zna go z nagłówka Host albo X-Forwarded-Host, a gdy pośrednik
+ * przed serwerem podaje tam własny adres — z ustawienia SKRYBA_PUBLIC_HOST (`publicHosts`).
+ * Adresy porównuje się w jednej pisowni (`plainHost`), bo ten sam adres bywa zapisany różnie.
+ */
+export function sameOrigin(headers: Headers, publicHosts: readonly string[] = []): boolean {
+  const site = headers.get("sec-fetch-site");
+  if (site === "same-origin" || site === "none") return true;
+  const origin = headers.get("origin");
+  if (origin === null) return site === null;
+  let from: URL;
+  try {
+    from = new URL(origin);
+  } catch {
+    return false;
+  }
+  // Aplikację przeglądarka otwiera przez HTTP albo HTTPS; strona z innym protokołem (np. rozszerzenie) nią nie jest.
+  if (from.protocol !== "http:" && from.protocol !== "https:") return false;
+  // Strona bez szyfrowania pod adresem aplikacji, którą przeglądarka otwiera przez HTTPS, nie jest aplikacją:
+  // mógł ją podstawić ktoś, kto siedzi na tej samej sieci.
+  const forwardedProto = (headers.get("x-forwarded-proto") ?? "").split(",")[0]?.trim().toLowerCase();
+  if (from.protocol === "http:" && forwardedProto === "https") return false;
+  const host = plainHost(from.host, from.protocol);
+  const known = [headers.get("host") ?? "", ...(headers.get("x-forwarded-host") ?? "").split(","), ...publicHosts];
+  return host !== "" && known.some((name) => plainHost(name, from.protocol) === host);
+}
+
+/**
+ * Adres (nazwa, ewentualnie z portem) w jednej pisowni: małymi literami, bez portu domyślnego dla protokołu
+ * strony, która pyta, bez kropki na końcu nazwy, a adres IPv6 w zapisie skróconym. Pośrednik potrafi podać
+ * „skryba.example:443” tam, gdzie przeglądarka mówi „skryba.example”; to wciąż ten sam adres.
+ * Napis, który nie jest samą nazwą z portem, daje pusty wynik i nie pasuje do niczego.
+ */
+function plainHost(name: string, protocol: string): string {
+  const host = name.trim();
+  if (!/^[a-z0-9._[\]:-]+$/i.test(host)) return "";
+  try {
+    const url = new URL(`${protocol}//${host}`);
+    return url.hostname.replace(/\.$/, "") + (url.port ? `:${url.port}` : "");
+  } catch {
+    return "";
+  }
+}
+
+let lastRefusalLogged = 0;
+
+/**
+ * Wiersz w dzienniku usługi o żądaniu odrzuconym jako obce. Bez niego aplikacja, której pośrednik
+ * przed serwerem podaje inny adres niż przeglądarka, po prostu „nie ma połączenia” i nie wiadomo dlaczego.
+ */
+export function logForeignRequest(what: string, headers: Headers, now = Date.now()): void {
+  if (now - lastRefusalLogged < 5000) return;
+  lastRefusalLogged = now;
+  const show = (name: string) => JSON.stringify((headers.get(name) ?? "brak").slice(0, 200));
+  console.warn(
+    `Odmowa: ${what} nie przyszło z adresu aplikacji (Origin ${show("origin")}, Sec-Fetch-Site ${show("sec-fetch-site")}, ` +
+      `Host ${show("host")}, X-Forwarded-Host ${show("x-forwarded-host")}). Jeśli Origin to adres, pod którym otwierasz Skrybę, wpisz go w SKRYBA_PUBLIC_HOST.`,
+  );
+}
+
+/** Treść żądania jako obiekt JSON. Zła treść to błąd pytającego (400), nie serwera. */
+async function jsonBody(c: Context): Promise<Record<string, unknown>> {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    throw new RequestError("Treść żądania nie jest poprawnym JSON-em.");
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) throw new RequestError("Treść żądania ma zły kształt.");
+  return body as Record<string, unknown>;
+}
 
 /**
  * Odpowiedź na zapytanie, które może trwać minuty (głębokie rozumowanie Claude). Pośrednik przed
@@ -90,15 +198,24 @@ export interface AppDeps {
   captures: CaptureProcessor;
   verify: Verifier;
   webDir: string | null;
+  /** Adresy, pod którymi przeglądarka widzi aplikację, gdy nie mówi tego nagłówek Host (SKRYBA_PUBLIC_HOST). */
+  publicHosts?: readonly string[];
 }
 
 type Env = { Variables: { user: string } };
 
 export function createApp(deps: AppDeps): Hono<Env> {
-  const { engine, store, ai, captures, verify, webDir } = deps;
+  const { engine, store, ai, captures, verify, webDir, publicHosts = [] } = deps;
   const app = new Hono<Env>();
   /** Indeks do pytań o całą bibliotekę; powstaje przy pierwszym pytaniu i dogania zmiany przy kolejnych. */
   const searchIndex = new SearchIndex();
+
+  // Nagłówki dokładane po obsłudze, wprost do gotowej odpowiedzi: `c.header()` nie sięga odpowiedzi
+  // budowanych przez `new Response` (pliki aplikacji, załączniki, strumień z wynikiem Claude).
+  app.use("*", async (c, next) => {
+    await next();
+    for (const [name, value] of Object.entries(RESPONSE_HEADERS)) c.res.headers.set(name, value);
+  });
 
   app.get("/healthz", (c) => c.text("ok"));
   app.get("/robots.txt", (c) => c.text("User-agent: *\nDisallow: /\n"));
@@ -106,15 +223,21 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.use("*", async (c, next) => {
     const user = await verify(c.req.raw.headers);
     if (!user) return c.json({ error: "Brak ważnego logowania Cloudflare Access." }, 401);
+    if (c.req.method !== "GET" && c.req.method !== "HEAD" && !sameOrigin(c.req.raw.headers, publicHosts)) {
+      logForeignRequest(`żądanie ${c.req.method} ${c.req.path.slice(0, 100)}`, c.req.raw.headers);
+      return c.json({ error: "To żądanie przyszło z innej strony niż aplikacja." }, 403);
+    }
     c.set("user", user);
-    c.header("X-Robots-Tag", "noindex, nofollow");
-    c.header("Referrer-Policy", "no-referrer");
-    c.header("X-Content-Type-Options", "nosniff");
     await next();
   });
 
+  // Treść ponad limit dostaje odmowę, zanim serwer wczyta ją do pamięci, także gdy żądanie nie zapowiada rozmiaru.
+  const blobLimit = bodyLimit({ maxSize: MAX_BLOB_BYTES, onError: (c) => c.json({ error: "Plik jest pusty albo za duży." }, 413) });
+  const jsonLimit = bodyLimit({ maxSize: MAX_JSON_BYTES, onError: (c) => c.json({ error: "Żądanie jest za duże." }, 413) });
+  app.use("/api/*", (c, next) => (c.req.path === "/api/blobs" ? blobLimit(c, next) : jsonLimit(c, next)));
+
   app.onError((error, c) => {
-    if (error instanceof AiError) return c.json({ error: error.message }, error.status as 400);
+    if (error instanceof AiError || error instanceof RequestError) return c.json({ error: error.message }, error.status as 400);
     console.error(error);
     return c.json({ error: "Błąd serwera." }, 500);
   });
@@ -134,18 +257,18 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.get("/api/snapshot", (c) => c.json(engine.snapshot() satisfies Snapshot));
 
   app.post("/api/events", async (c) => {
-    const body = (await c.req.json()) as PostEventsRequest;
-    if (!body || !Array.isArray(body.events) || body.events.length > 500) {
+    const list = (await jsonBody(c)).events;
+    if (!Array.isArray(list) || list.length > 500) {
       return c.json({ error: "Zła paczka zdarzeń." }, 400);
     }
-    const events = body.events.filter(isEventShaped);
-    if (events.length !== body.events.length) return c.json({ error: "Zdarzenie o złym kształcie." }, 400);
+    const events = list.filter(isEventShaped);
+    if (events.length !== list.length) return c.json({ error: "Zdarzenie o złym kształcie." }, 400);
     return c.json(engine.dispatch(events, true));
   });
 
   app.get("/api/works/:id/revisions", (c) => {
-    const work = engine.state.works[c.req.param("id")];
-    if (!work) return c.json({ error: "Nie ma takiego utworu." }, 404);
+    const work = entryOf(engine.state.works, c.req.param("id"));
+    if (!work) return c.json({ error: "Nie ma takiego tekstu." }, 404);
     return c.json({ revisions: store.revisions(work.id) } satisfies RevisionList);
   });
 
@@ -160,8 +283,13 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (!BLOB_MIME.test(mime)) return c.json({ error: "Ten rodzaj pliku nie jest obsługiwany." }, 415);
     const data = Buffer.from(await c.req.arrayBuffer());
     if (data.length === 0 || data.length > MAX_BLOB_BYTES) return c.json({ error: "Plik jest pusty albo za duży." }, 413);
-    const name = decodeURIComponent(c.req.header("x-filename") ?? "plik").slice(0, 200);
-    return c.json(store.putBlob(data, mime, name));
+    let name = "plik";
+    try {
+      name = decodeURIComponent(c.req.header("x-filename") ?? name);
+    } catch {
+      // Zniekształcona nazwa to nie powód, żeby nie przyjąć samego pliku.
+    }
+    return c.json(store.putBlob(data, mime, name.slice(0, 200)));
   });
 
   app.get("/api/blobs/:sha", (c) => {
@@ -192,27 +320,28 @@ export function createApp(deps: AppDeps): Hono<Env> {
   });
 
   app.post("/api/captures/:id/process", (c) => {
-    const capture = engine.state.captures[c.req.param("id")];
+    const capture = entryOf(engine.state.captures, c.req.param("id"));
     if (!capture) return c.json({ error: "Nie ma takiego zapisku." }, 404);
     captures.enqueue(capture.id);
     return c.json({ ok: true });
   });
 
   const workFrom = (body: { workId?: unknown; text?: unknown }): { work: Work; text: string } => {
-    const work = typeof body.workId === "string" ? engine.state.works[body.workId] : undefined;
-    if (!work) throw new AiError("Nie ma takiego utworu.", 404);
+    const work = entryOf(engine.state.works, body.workId);
+    if (!work) throw new AiError("Nie ma takiego tekstu.", 404);
     const text = typeof body.text === "string" ? body.text : work.text;
-    if (!text.trim()) throw new AiError("Utwór jest pusty, nie ma czego sprawdzać.", 400);
+    if (!text.trim()) throw new AiError("Tekst jest pusty, nie ma czego sprawdzać.", 400);
+    if (text.length > MAX_TEXT_CHARS) throw new RequestError("Tekst jest za długi.", 413);
     return { work, text };
   };
 
   app.post("/api/ai/proofread", async (c) => {
-    const { work, text } = workFrom(await c.req.json());
+    const { work, text } = workFrom(await jsonBody(c));
     return slowJson(() => ai.proofread(work, text));
   });
 
   app.post("/api/ai/define", async (c) => {
-    const body = (await c.req.json()) as { word?: unknown; context?: unknown };
+    const body: { word?: unknown; context?: unknown } = await jsonBody(c);
     const word = typeof body.word === "string" ? body.word.trim().slice(0, 200) : "";
     if (!word) return c.json({ error: "Zaznacz słowo, którego znaczenie chcesz sprawdzić." }, 400);
     const context = typeof body.context === "string" ? body.context.slice(0, 1000) : "";
@@ -220,7 +349,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   });
 
   app.post("/api/ai/coherence", async (c) => {
-    const body = (await c.req.json()) as { workId?: unknown; text?: unknown; focus?: unknown; withShelf?: unknown };
+    const body: { workId?: unknown; text?: unknown; focus?: unknown; withShelf?: unknown } = await jsonBody(c);
     const { work, text } = workFrom(body);
     const focus = typeof body.focus === "string" && body.focus.trim() ? body.focus : null;
     const context: Work[] = [];
@@ -239,7 +368,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   });
 
   app.post("/api/ai/ask", async (c) => {
-    const body = (await c.req.json()) as { workId?: unknown; text?: unknown; question?: unknown };
+    const body: { workId?: unknown; text?: unknown; question?: unknown } = await jsonBody(c);
     const { work, text } = workFrom(body);
     const question = typeof body.question === "string" ? body.question.trim().slice(0, 4000) : "";
     if (!question) return c.json({ error: "Wpisz pytanie." }, 400);
@@ -247,7 +376,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   });
 
   app.post("/api/ai/library", async (c) => {
-    const body = (await c.req.json()) as { question?: unknown; shelves?: unknown };
+    const body: { question?: unknown; shelves?: unknown } = await jsonBody(c);
     const question = typeof body.question === "string" ? body.question.trim().slice(0, 2000) : "";
     if (!question) return c.json({ error: "Wpisz pytanie." }, 400);
     const shelves = Array.isArray(body.shelves) ? body.shelves.filter((name): name is string => typeof name === "string").slice(0, 500) : null;
@@ -265,8 +394,9 @@ export function createApp(deps: AppDeps): Hono<Env> {
     const index = path.join(root, "index.html");
     app.get("*", (c) => {
       let file = index;
+      const pathname = new URL(c.req.url).pathname;
       try {
-        const candidate = path.resolve(root, `.${path.posix.normalize(decodeURIComponent(new URL(c.req.url).pathname))}`);
+        const candidate = path.resolve(root, `.${path.posix.normalize(decodeURIComponent(pathname))}`);
         // Plik musi leżeć wewnątrz katalogu aplikacji; wszystko inne dostaje stronę główną.
         if (candidate.startsWith(root + path.sep) && fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) {
           file = candidate;
@@ -274,13 +404,17 @@ export function createApp(deps: AppDeps): Hono<Env> {
       } catch {
         /* zniekształcony adres: strona główna */
       }
+      // Brakujący plik (np. skrypt poprzedniego wydania) to 404, a nie strona główna udająca skrypt:
+      // przeglądarka i pamięć podręczna aplikacji zapisałyby HTML pod adresem pliku JS.
+      if (file === index && (pathname.startsWith("/assets/") || /\.[a-z0-9]{1,12}$/i.test(pathname)) && pathname !== "/index.html") {
+        return c.text("Nie ma takiego pliku.", 404);
+      }
       const ext = path.extname(file);
       const immutable = file.includes(`${path.sep}assets${path.sep}`);
       return new Response(Readable.toWeb(fs.createReadStream(file)) as ReadableStream, {
         headers: {
           "Content-Type": STATIC_TYPES[ext] ?? "application/octet-stream",
           "Cache-Control": immutable ? "private, max-age=31536000, immutable" : "no-cache",
-          "X-Robots-Tag": "noindex, nofollow",
         },
       });
     });

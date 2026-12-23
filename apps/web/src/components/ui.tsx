@@ -1,6 +1,8 @@
 import { LoaderCircle, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useHold } from "../lib/busy.ts";
+import { returnFocus } from "../lib/focus.ts";
 
 export function Spinner({ label }: { label?: string }) {
   return (
@@ -52,10 +54,27 @@ export function Panel({ title, onClose, children }: { title: string; onClose(): 
   );
 }
 
+/**
+ * Komunikat u dołu ekranu leży poza oknem, więc naciśnięcie go wygląda dla okna jak naciśnięcie obok
+ * i zamykałoby je razem z tym, co autor w nim wpisał. Komunikat to nie „obok”: okno zostaje otwarte.
+ */
+export function keepOpenForNotice(event: Event): void {
+  if (event.target instanceof Element && event.target.closest("[data-notice]")) event.preventDefault();
+}
+
 export function Modal({ title, description, wide, onClose, children }: { title: string; description?: string; wide?: boolean; onClose(): void; children: ReactNode }) {
+  // Otwarte okno to coś w toku: aplikacja nie przeładowuje się pod nim po pobraniu nowej wersji.
+  useHold(true);
+  // Okno otwiera stan widoku, a nie przycisk znany Radiksowi, więc po zamknięciu samo nie wie, dokąd
+  // oddać fokus. `returnFocus` oddaje go tam, skąd autor okno otworzył; inaczej klawiatura zaczynałaby
+  // od początku strony.
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className={`max-h-[92dvh] gap-4 overflow-y-auto ${wide ? "sm:max-w-3xl" : "sm:max-w-xl"}`}>
+      <DialogContent
+        className={`max-h-[92dvh] gap-4 overflow-y-auto ${wide ? "sm:max-w-3xl" : "sm:max-w-xl"}`}
+        onInteractOutside={keepOpenForNotice}
+        onCloseAutoFocus={returnFocus}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className={description ? "" : "sr-only"}>{description ?? title}</DialogDescription>

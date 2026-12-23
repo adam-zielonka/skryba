@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { test } from "node:test";
 import type { AnyDraftEvent, StoredEvent } from "@skryba/core";
 import type { Ai } from "../src/ai.ts";
@@ -9,10 +7,7 @@ import { photoBatches } from "../src/ai.ts";
 import { CaptureProcessor, filingContext } from "../src/captures.ts";
 import { Engine } from "../src/engine.ts";
 import { Store } from "../src/store.ts";
-
-function tempDir(): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), "skryba-test-"));
-}
+import { tempDir } from "./tmp.ts";
 
 let n = 0;
 function ev<T extends AnyDraftEvent["type"]>(type: T, payload: Extract<AnyDraftEvent, { type: T }>["payload"], at?: string): AnyDraftEvent {
@@ -24,7 +19,7 @@ const created = () =>
   ev("work.created", { workId: "w1", revisionId: "r1", title: "Próba", shelf: "Szkice", date: null, text: "Jedno zdanie.", origin: "editor" });
 
 test("zdarzenia trafiają do dziennika i odtwarzają stan po restarcie", () => {
-  const dir = tempDir();
+  const dir = tempDir("test");
   let store = new Store(dir);
   let engine = new Engine(store);
   const result = engine.dispatch(
@@ -45,7 +40,7 @@ test("zdarzenia trafiają do dziennika i odtwarzają stan po restarcie", () => {
 });
 
 test("ponowne wysłanie tego samego zdarzenia niczego nie dubluje", () => {
-  const dir = tempDir();
+  const dir = tempDir("test");
   const store = new Store(dir);
   const engine = new Engine(store);
   const event = created();
@@ -58,7 +53,7 @@ test("ponowne wysłanie tego samego zdarzenia niczego nie dubluje", () => {
 });
 
 test("dwie wersje z tej samej podstawy: obie zostają w historii, utwór dostaje znacznik", () => {
-  const dir = tempDir();
+  const dir = tempDir("test");
   const store = new Store(dir);
   const engine = new Engine(store);
   const seen: StoredEvent[] = [];
@@ -80,7 +75,7 @@ test("dwie wersje z tej samej podstawy: obie zostają w historii, utwór dostaje
 });
 
 test("historia: kolejność według daty tekstu, nazwy wersji, liczba słów", () => {
-  const dir = tempDir();
+  const dir = tempDir("test");
   const store = new Store(dir);
   const engine = new Engine(store);
   engine.dispatch(
@@ -102,7 +97,7 @@ test("historia: kolejność według daty tekstu, nazwy wersji, liczba słów", (
 });
 
 test("przeglądarka nie może podszyć się pod serwer, a błędne zdarzenie nie blokuje reszty paczki", () => {
-  const dir = tempDir();
+  const dir = tempDir("test");
   const store = new Store(dir);
   const engine = new Engine(store);
   const result = engine.dispatch(
@@ -121,7 +116,7 @@ test("przeglądarka nie może podszyć się pod serwer, a błędne zdarzenie nie
 });
 
 test("załączniki są adresowane treścią", () => {
-  const dir = tempDir();
+  const dir = tempDir("test");
   const store = new Store(dir);
   const a = store.putBlob(Buffer.from("kartka"), "image/jpeg", "a.jpg");
   const b = store.putBlob(Buffer.from("kartka"), "image/jpeg", "b.jpg");
@@ -134,7 +129,7 @@ test("załączniki są adresowane treścią", () => {
 });
 
 test("zdjęcie kartki: po przepisaniu serwer dokłada datę i godzinę z kartki oraz propozycję zbioru, ucząc się z decyzji autora", async () => {
-  const dir = tempDir();
+  const dir = tempDir("test");
   const store = new Store(dir);
   const engine = new Engine(store);
   const blob = store.putBlob(Buffer.from("zdjęcie"), "image/jpeg", "kartka.jpg");
@@ -196,7 +191,7 @@ test("zdjęcie kartki: po przepisaniu serwer dokłada datę i godzinę z kartki 
 });
 
 test("nagranie z pliku: data i godzina z metadanych stają się propozycją po przepisaniu", async () => {
-  const dir = tempDir();
+  const dir = tempDir("test");
   const store = new Store(dir);
   const engine = new Engine(store);
   const blob = store.putBlob(Buffer.from("dźwięk"), "audio/mp4", "Sen.m4a");
@@ -234,7 +229,7 @@ test("nagranie z pliku: data i godzina z metadanych stają się propozycją po p
 });
 
 test("podłączone urządzenie dostaje zdarzenia zapisku ze zdjęciem po kolei, a błąd jednego słuchacza nie zatrzymuje reszty", async () => {
-  const store = new Store(tempDir());
+  const store = new Store(tempDir("test"));
   const engine = new Engine(store);
   const blob = store.putBlob(Buffer.from("zdjęcie"), "image/jpeg", "kartka.jpg");
   const ai = {
@@ -258,7 +253,7 @@ test("podłączone urządzenie dostaje zdarzenia zapisku ze zdjęciem po kolei, 
 });
 
 test("seria zdjęć: każdy wpis z własną datą staje się osobnym zapiskiem ze swoimi kartkami", async () => {
-  const store = new Store(tempDir());
+  const store = new Store(tempDir("test"));
   const engine = new Engine(store);
   const pages = ["pierwsza", "druga", "trzecia"].map((name) => store.putBlob(Buffer.from(name), "image/jpeg", `${name}.jpg`));
   const asked: boolean[] = [];
@@ -309,7 +304,7 @@ test("długa seria zdjęć idzie do Claude w częściach mieszczących się w li
 });
 
 test("po wymianie bazy urządzenie ze starą kopią zaczyna od migawki, a nowe i aktualne — nie", () => {
-  const dir = tempDir();
+  const dir = tempDir("test");
   let store = new Store(dir);
   let engine = new Engine(store);
   engine.dispatch([created(), ev("work.updated", { workId: "w1", title: "Próba druga" }), ev("work.updated", { workId: "w1", title: "Próba trzecia" })], true);
@@ -319,16 +314,242 @@ test("po wymianie bazy urządzenie ze starą kopią zaczyna od migawki, a nowe i
   assert.equal(engine.isForeign(3), false);
   assert.equal(engine.isForeign(4), true);
 
-  assert.equal(store.markReplaced(), 3);
+  const resumed = store.markReplaced();
+  assert.ok(resumed > 1_000_000, "numeracja przeskakuje daleko za wszystko, co mogło pamiętać urządzenie");
   store.close();
   store = new Store(dir);
   engine = new Engine(store);
-  assert.equal(store.replacedAt(), 3);
+  assert.equal(store.replacedAt(), resumed);
+  assert.equal(engine.snapshot().seq, resumed, "migawka niesie nowy numer, zanim przybędzie pierwsze zdarzenie");
   assert.equal(engine.isForeign(0), false, "nowe urządzenie bierze cały dziennik");
   assert.equal(engine.isForeign(2), true, "kopia sprzed wymiany");
-  assert.equal(engine.isForeign(3), false, "urządzenie po świeżej migawce");
-  engine.dispatch([ev("work.updated", { workId: "w1", title: "Próba czwarta" })], true);
-  assert.equal(engine.isForeign(3), false);
-  assert.equal(engine.isForeign(4), false);
+  assert.equal(engine.isForeign(3), true, "pełna kopia sprzed wymiany też zaczyna od nowa");
+  assert.equal(engine.isForeign(resumed), false, "urządzenie po świeżej migawce");
+  const result = engine.dispatch([ev("work.updated", { workId: "w1", title: "Próba czwarta" })], true);
+  assert.equal(result.seq, resumed + 1, "nowe zdarzenia liczą się zaraz za przeskokiem");
+  assert.equal(engine.isForeign(resumed), false);
+  assert.equal(engine.isForeign(resumed + 1), false);
+  assert.equal(engine.isForeign(resumed + 2), true);
   store.close();
+  fs.rmSync(dir, { recursive: true });
+});
+
+test("baza odtworzona ze starszej kopii: urządzenie, które pamięta więcej, zostaje obce także po nowych zmianach", () => {
+  const dir = tempDir("test");
+  let store = new Store(dir);
+  let engine = new Engine(store);
+  // Kopia zapasowa ma trzy zdarzenia; utracona baza miała ich dziesięć i tyle pamięta telefon.
+  engine.dispatch([created(), ev("work.updated", { workId: "w1", title: "Druga" }), ev("work.updated", { workId: "w1", title: "Trzecia" })], true);
+  const resumed = store.markReplaced();
+  store.close();
+  store = new Store(dir);
+  engine = new Engine(store);
+  assert.equal(engine.isForeign(10), true);
+  // Na komputerze przybywa więcej zmian, niż telefonowi brakowało do swojego numeru.
+  for (let i = 0; i < 12; i++) engine.dispatch([ev("work.updated", { workId: "w1", title: `Zmiana ${i}` })], true);
+  assert.equal(engine.snapshot().seq, resumed + 12);
+  assert.equal(engine.isForeign(10), true, "numer sprzed wymiany nigdy nie staje się znowu ważny");
+  assert.equal(engine.isForeign(resumed + 5), false);
+  // Druga wymiana przeskakuje jeszcze raz, także gdy od pierwszej nic nie przybyło.
+  const again = store.markReplaced();
+  assert.ok(again > resumed + 12);
+  store.close();
+  fs.rmSync(dir, { recursive: true });
+});
+
+test("ta sama kopia zapasowa odtworzona drugi raz: urządzenie zgrane po pierwszym odtworzeniu znowu zaczyna od migawki", () => {
+  const backup = tempDir("test");
+  let store = new Store(backup);
+  new Engine(store).dispatch([created(), ev("work.updated", { workId: "w1", title: "Druga" }), ev("work.updated", { workId: "w1", title: "Trzecia" })], true);
+  store.close();
+  const restore = (now: number) => {
+    const dir = tempDir("test");
+    fs.cpSync(backup, dir, { recursive: true });
+    const restored = new Store(dir);
+    const resumed = restored.markReplaced(now);
+    restored.close();
+    return { dir, resumed };
+  };
+  const monday = Date.UTC(2026, 11, 21, 8, 0, 0);
+
+  // Pierwsze odtworzenie; telefon zgrywa się z nim i dostaje pięć nowych zmian.
+  const first = restore(monday);
+  store = new Store(first.dir);
+  let engine = new Engine(store);
+  for (let i = 0; i < 5; i++) engine.dispatch([ev("work.updated", { workId: "w1", title: `Po pierwszym ${i}` })], true);
+  const phone = engine.snapshot().seq;
+  assert.equal(phone, first.resumed + 5);
+  assert.equal(engine.isForeign(phone), false);
+  store.close();
+
+  // Dysk pada jeszcze raz; ta sama kopia wraca godzinę później. Nie pamięta pierwszego odtworzenia.
+  const second = restore(monday + 3_600_000);
+  assert.ok(second.resumed > phone, "numeracja zaczyna się za wszystkim, co rozdało pierwsze odtworzenie");
+  store = new Store(second.dir);
+  engine = new Engine(store);
+  assert.equal(engine.isForeign(phone), true);
+  // Na komputerze przybywa więcej zmian, niż telefon dostał po pierwszym odtworzeniu.
+  for (let i = 0; i < 12; i++) engine.dispatch([ev("work.updated", { workId: "w1", title: `Po drugim ${i}` })], true);
+  assert.equal(engine.isForeign(phone), true, "kopia z pierwszego odtworzenia nie staje się znowu ważna");
+  assert.equal(engine.isForeign(engine.snapshot().seq), false);
+  // Zegar cofnięty między odtworzeniami nie cofa numeracji bazy, która już raz przeskoczyła.
+  assert.ok(store.markReplaced(monday - 86_400_000) > engine.snapshot().seq);
+  store.close();
+  for (const dir of [backup, first.dir, second.dir]) fs.rmSync(dir, { recursive: true });
+});
+
+test("zdarzenie dopisane przez słuchacza w trakcie rozsyłania pary zdarzeń trafia za nią i nie cofa numeru", () => {
+  const store = new Store(tempDir("test"));
+  const engine = new Engine(store);
+  engine.dispatch([created(), ev("work.revised", { workId: "w1", revisionId: "r2", baseRevisionId: "r1", text: "Wersja z komputera.", origin: "editor" })], true);
+  const seen: string[] = [];
+  // Jak przepisywanie zapisków: słuchacz odpowiada własnym zdarzeniem, zanim rozsyłanie się skończy.
+  engine.subscribe((event) => {
+    if (event.type === "work.revised" && event.payload.revisionId === "r3") engine.dispatch([ev("work.updated", { workId: "w1", title: "Po rozjeździe" })], true);
+  });
+  engine.subscribe((event) => seen.push(`${event.seq} ${event.type}`));
+  // Wersja z telefonu pisana z tej samej podstawy: serwer dopisuje do niej znacznik rozjazdu.
+  const result = engine.dispatch([ev("work.revised", { workId: "w1", revisionId: "r3", baseRevisionId: "r1", text: "Wersja z telefonu.", origin: "editor" })], true);
+  assert.deepEqual(seen, ["3 work.revised", "4 work.diverged", "5 work.updated"]);
+  assert.equal(result.seq, 5);
+  assert.equal(engine.snapshot().seq, 5, "numer serwera nie cofa się do środka pary");
+  assert.equal(engine.isForeign(5), false, "urządzenie, które dostało wszystko, nie jest obce");
+  store.close();
+});
+
+test("nazwy odziedziczone po Object nie są identyfikatorami ani zbiorami", () => {
+  const dir = tempDir("test");
+  let store = new Store(dir);
+  let engine = new Engine(store);
+  engine.dispatch([created(), ev("capture.added", { captureId: "c1", kind: "text", text: "Myśl", blobs: [] })], true);
+  const attempts: AnyDraftEvent[] = [
+    ev("work.revised", { workId: "__proto__", revisionId: "rx", baseRevisionId: null, text: "x", origin: "editor" }),
+    ev("work.revised", { workId: "constructor", revisionId: "ry", baseRevisionId: null, text: "x", origin: "editor" }),
+    ev("work.trashed", { workId: "constructor" }),
+    ev("work.updated", { workId: "toString", title: "x" }),
+    ev("work.updated", { workId: "w1", shelf: "__proto__" }),
+    ev("work.created", { workId: "__proto__", revisionId: "rz", title: "", shelf: "Szkice", date: null, text: "", origin: "editor" }),
+    ev("work.created", { workId: "w9", revisionId: "constructor", title: "", shelf: "Szkice", date: null, text: "", origin: "editor" }),
+    ev("work.created", { workId: "w9", revisionId: "r9", title: "", shelf: "hasOwnProperty", date: null, text: "", origin: "editor" }),
+    ev("capture.text-set", { captureId: "__proto__", text: "x" }),
+    ev("capture.discarded", { captureId: "valueOf" }),
+    ev("capture.added", { captureId: "constructor", kind: "text", text: "x", blobs: [] }),
+    ev("capture.filed", { captureId: "c1", workId: "__proto__" }),
+    ev("shelf.set", { shelf: "__proto__", kind: "book" }),
+    ev("shelf.set", { shelf: "constructor", kind: "book" }),
+    ev("shelf.renamed", { from: "Szkice", to: "toString" }),
+    ev("revision.labeled", { workId: "__proto__", revisionId: "r1", label: "x" }),
+  ];
+  const result = engine.dispatch(attempts, true);
+  assert.deepEqual(result.accepted, []);
+  assert.equal(result.rejected.length, attempts.length);
+  assert.equal(result.seq, 2, "nic z tego nie trafiło do dziennika");
+  assert.deepEqual(Object.keys(engine.state.works), ["w1"]);
+  assert.deepEqual(Object.keys(engine.state.captures), ["c1"]);
+  assert.deepEqual(Object.keys(engine.state.shelves), []);
+  store.close();
+  // Dziennik da się odtworzyć: żadne z tych zdarzeń nie zatrzymuje startu serwera.
+  store = new Store(dir);
+  engine = new Engine(store);
+  assert.equal(engine.snapshot().seq, 2);
+  store.close();
+  fs.rmSync(dir, { recursive: true });
+});
+
+test("zdarzenie o złym kształcie dostaje odmowę i nie trafia do dziennika", () => {
+  const dir = tempDir("test");
+  const store = new Store(dir);
+  const engine = new Engine(store);
+  engine.dispatch([created(), ev("capture.added", { captureId: "c1", kind: "text", text: "Myśl", blobs: [] })], true);
+  const sha = "a".repeat(64);
+  const bad = (type: string, payload: unknown): AnyDraftEvent => ev(type as "work.trashed", payload as { workId: string });
+  const attempts: AnyDraftEvent[] = [
+    bad("work.created", { workId: "w2", revisionId: "r2", title: "Bez tekstu", shelf: "Szkice", date: null, origin: "editor" }),
+    bad("work.created", { workId: "w2", revisionId: "r2", title: "Zła data", shelf: "Szkice", date: "2023-02-31", text: "", origin: "editor" }),
+    bad("work.created", { workId: "w2", revisionId: "r2", title: "Złe pochodzenie", shelf: "Szkice", date: null, text: "", origin: "obce" }),
+    bad("work.created", { workId: "w2", revisionId: "r2", title: "Zły opis", shelf: "Szkice", date: null, text: "", origin: "editor", note: { a: 1 } }),
+    bad("work.revised", { workId: "w1", revisionId: "r2", baseRevisionId: "r1", origin: "editor" }),
+    bad("work.revised", { workId: "w1", revisionId: "r2", baseRevisionId: { a: 1 }, text: "x", origin: "editor" }),
+    bad("capture.added", { captureId: "c2", kind: "text", blobs: [] }),
+    bad("capture.added", { captureId: "c2", kind: "photo", text: "", blobs: [null] }),
+    bad("capture.added", { captureId: "c2", kind: "photo", text: "", blobs: [{ sha }] }),
+    bad("capture.added", { captureId: "c2", kind: "photo", text: "", blobs: [{ sha, mime: "image/jpeg", size: "duży", name: "a.jpg" }] }),
+    bad("capture.text-set", { captureId: "c1" }),
+    bad("shelf.set", { shelf: "Szkice", color: { a: 1 } }),
+    bad("shelf.set", { shelf: "Szkice", goal: 5 }),
+    bad("shelf.removed", { shelf: { a: 1 } }),
+    bad("revision.labeled", { workId: "w1", revisionId: "r1", label: { a: 1 } }),
+    bad("work.updated", { workId: "w1", tags: ["a", 5] }),
+    { id: "zly-czas", at: "valueOf Dec 22 2026 10:00:00Z", device: "test", type: "work.trashed", payload: { workId: "w1" } },
+    { id: "bez-tresci", at: "2026-12-20T10:00:00.000Z", device: "test", type: "work.trashed", payload: null } as unknown as AnyDraftEvent,
+  ];
+  for (const attempt of attempts) {
+    const result = engine.dispatch([attempt], true);
+    assert.deepEqual(result.accepted, [], `${attempt.type}: ${JSON.stringify(attempt.payload)}`);
+    assert.equal(result.rejected.length, 1);
+    assert.equal(typeof result.rejected[0]?.reason, "string");
+  }
+  assert.equal(engine.snapshot().seq, 2);
+  // Poprawne wersje tych samych zdarzeń przechodzą dalej bez przeszkód.
+  const good = engine.dispatch(
+    [
+      ev("capture.added", { captureId: "c2", kind: "photo", text: "", blobs: [{ sha, mime: "image/jpeg", size: 10, name: "a.jpg" }] }),
+      ev("work.created", { workId: "w2", revisionId: "r2", title: "Luty", shelf: "Szkice", date: "2024-02-29", text: "", origin: "editor", note: "opis" }),
+      ev("shelf.set", { shelf: "Szkice", kind: "collection", color: "plum", goal: { words: 1000, deadline: null } }),
+      ev("revision.labeled", { workId: "w1", revisionId: "r1", label: "pierwsza" }),
+    ],
+    true,
+  );
+  assert.deepEqual(good.rejected, []);
+  store.close();
+  fs.rmSync(dir, { recursive: true });
+});
+
+test("wersja o zajętym identyfikatorze nie zastępuje tamtej w historii", () => {
+  const dir = tempDir("test");
+  const store = new Store(dir);
+  const engine = new Engine(store);
+  engine.dispatch([created(), ev("work.revised", { workId: "w1", revisionId: "r2", baseRevisionId: "r1", text: "Druga wersja.", origin: "editor" })], true);
+  // Inne zdarzenie, ten sam identyfikator wersji: bieżącej, wcześniejszej albo z innego tekstu.
+  const head = engine.dispatch([ev("work.revised", { workId: "w1", revisionId: "r2", baseRevisionId: "r2", text: "Podmiana bieżącej.", origin: "editor" })], true);
+  const older = engine.dispatch([ev("work.revised", { workId: "w1", revisionId: "r1", baseRevisionId: "r2", text: "Podmiana pierwszej.", origin: "editor" })], true);
+  const other = engine.dispatch([ev("work.created", { workId: "w2", revisionId: "r1", title: "Inny", shelf: "Szkice", date: null, text: "Inny tekst.", origin: "editor" })], true);
+  for (const result of [head, older, other]) {
+    assert.deepEqual(result.accepted, []);
+    assert.equal(result.rejected[0]?.reason, "Wersja o tym identyfikatorze już istnieje.");
+  }
+  assert.equal(store.revisionText("w1", "r1"), "Jedno zdanie.");
+  assert.equal(store.revisionText("w1", "r2"), "Druga wersja.");
+  assert.equal(engine.state.works.w1?.text, "Druga wersja.");
+  assert.equal(engine.state.works.w2, undefined);
+  assert.equal(engine.snapshot().seq, 2);
+  store.close();
+  fs.rmSync(dir, { recursive: true });
+});
+
+test("zdarzenie, którego nie da się złożyć, nie zatrzymuje startu serwera", () => {
+  const dir = tempDir("test");
+  let store = new Store(dir);
+  let engine = new Engine(store);
+  engine.dispatch([created()], true);
+  // Tak wyglądał dziennik zatruty przed tą poprawką: zdarzenie zapisane, choć `apply` się na nim wykłada.
+  store.append([{ id: "zatrute", at: "2026-12-20T11:00:00.000Z", device: "test", type: "work.created", payload: { workId: "w2", revisionId: "rz", title: "Zatruty", shelf: "Szkice", date: null, text: "", origin: "editor", place: 5 } } as unknown as AnyDraftEvent]);
+  store.append([ev("work.updated", { workId: "w1", title: "Po zatrutym" })]);
+  store.close();
+  const logged = console.error;
+  const errors: string[] = [];
+  console.error = (message: unknown) => errors.push(String(message));
+  try {
+    store = new Store(dir);
+    engine = new Engine(store);
+  } finally {
+    console.error = logged;
+  }
+  assert.equal(engine.snapshot().seq, 3);
+  assert.equal(engine.state.works.w1?.title, "Po zatrutym");
+  assert.equal(engine.state.works.w2, undefined);
+  assert.equal(errors.length, 1);
+  assert.match(errors[0] ?? "", /nr 2/);
+  store.close();
+  fs.rmSync(dir, { recursive: true });
 });

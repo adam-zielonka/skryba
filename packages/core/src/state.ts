@@ -1,7 +1,7 @@
 import type { AnyDraftEvent, BlobRef, CaptureKind, EventType, Origin, OutlineItem, ShelfGoal, ShelfKind, WorkRole, WorkStatus } from "./events.ts";
 import { type AiPrefs, aiPrefsError, cleanAiPrefs } from "./assistant.ts";
 import { CLIENT_EVENT_TYPES } from "./events.ts";
-import { countWords, isClockTime, isIsoDate, rememberWords, wordsOf } from "./text.ts";
+import { countWords, isBlankWork, isClockTime, isIsoDate, isIsoInstant, rememberWords, wordsOf } from "./text.ts";
 
 export interface Work {
   id: string;
@@ -128,9 +128,23 @@ export function emptyLibrary(): Library {
   return { works: {}, shelves: {}, captures: {}, usage: {}, activity: {}, aiLog: {}, prefs: {} };
 }
 
+/**
+ * Wpis rekordu pod kluczem, który przyszedł z zewnątrz (zdarzenie, adres strony). Zwykłe `rekord[klucz]`
+ * znajduje też to, co każdy obiekt dziedziczy (`constructor`, `__proto__`, `toString`): taki „wpis”
+ * przeszedłby sprawdzenie „czy istnieje”, a potem zepsuł bibliotekę na każdym urządzeniu.
+ */
+export function entryOf<T>(record: Record<string, T>, key: unknown): T | undefined {
+  return typeof key === "string" && Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+/** Nazwa, którą dziedziczy każdy obiekt: nie może być identyfikatorem ani nazwą zbioru. */
+function isInherited(key: string): boolean {
+  return key in Object.prototype;
+}
+
 /** Godzina zdarzenia w czasie uniwersalnym; znaczniki ze strefą (np. z historii Gita) są przeliczane. */
 function hourOf(at: string): string {
-  if (at.endsWith("Z") && at.length >= 13) return at.slice(0, 13);
+  if (at.endsWith("Z") && /^\d{4}-\d{2}-\d{2}T\d{2}/.test(at)) return at.slice(0, 13);
   const time = Date.parse(at);
   return Number.isNaN(time) ? at.slice(0, 13) : new Date(time).toISOString().slice(0, 13);
 }
@@ -139,7 +153,7 @@ function withActivity(lib: Library, event: AnyDraftEvent, workId: string, origin
   const hour = hourOf(event.at);
   const month = hour.slice(0, 7);
   const key = `${hour}|${workId}|${event.device}|${origin}`;
-  const bucket = lib.activity[month] ?? {};
+  const bucket = entryOf(lib.activity, month) ?? {};
   const prev = bucket[key] ?? { hour, workId, device: event.device, origin, added: 0, removed: 0, saves: 0 };
   const next: ActivityEntry = {
     ...prev,
@@ -150,28 +164,70 @@ function withActivity(lib: Library, event: AnyDraftEvent, workId: string, origin
   return { ...lib.activity, [month]: { ...bucket, [key]: next } };
 }
 
-const MAX_TEXT = 2_000_000;
+export const MAX_TEXT = 2_000_000;
 const MAX_TITLE = 300;
 const MAX_NOTE = 4000;
+const MAX_ID = 200;
+const MAX_BLOBS = 500;
+const MAX_TAGS = 500;
 const KINDS: readonly string[] = ["book", "journal", "collection"];
 const STATUSES: readonly string[] = ["idea", "draft", "revision", "done"];
 const ROLES: readonly string[] = ["manuscript", "note", "cut"];
+const ORIGINS: readonly string[] = ["editor", "import", "capture", "ai", "restore"];
 
 function shelfExists(lib: Library, name: string): boolean {
-  return Boolean(lib.shelves[name]) || Object.values(lib.works).some((w) => w.shelf === name);
+  return Boolean(entryOf(lib.shelves, name)) || Object.values(lib.works).some((w) => w.shelf === name);
+}
+
+/** Identyfikator tekstu, wersji albo zapisku: niepusty, niedługi i nie nazwa odziedziczona po Object. */
+function isId(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= MAX_ID && !isInherited(value);
+}
+
+function isString(value: unknown, max: number): value is string {
+  return typeof value === "string" && value.length <= max;
+}
+
+/** Pole nieobowiązkowe: nieobecne albo napis nie dłuższy niż `max`. */
+function isOptionalString(value: unknown, max: number): boolean {
+  return value === undefined || isString(value, max);
+}
+
+/** Nazwa zbioru w tekście: może być pusta (tekst bez zbioru), ale nie może psuć rekordu zbiorów. */
+function isShelfName(value: unknown): value is string {
+  return isString(value, MAX_TITLE) && !isInherited(value);
+}
+
+function isBlobRef(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+  const b = value as Record<string, unknown>;
+  return (
+    typeof b.sha === "string" &&
+    /^[0-9a-f]{64}$/.test(b.sha) &&
+    isString(b.mime, MAX_TITLE) &&
+    isString(b.name, 1000) &&
+    typeof b.size === "number" &&
+    Number.isFinite(b.size) &&
+    b.size >= 0
+  );
 }
 
 /**
  * Sprawdza, czy zdarzenie ma sens w danym stanie biblioteki.
  * Zwraca opis błędu po polsku albo null, gdy zdarzenie można dopisać.
+ *
+ * Dziennik jest tylko do dopisywania, więc to jedyna zapora: co tu przejdzie, zostaje na zawsze
+ * i musi dać się złożyć przez `apply` na serwerze i w każdej przeglądarce. Dlatego sprawdzany jest
+ * kształt każdego pola, które `apply` albo widoki biorą bez pytania.
  */
 export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean): string | null {
   if (fromClient && !CLIENT_EVENT_TYPES.has(event.type as EventType)) {
     return `Zdarzenia „${event.type}” nie można wysłać z przeglądarki.`;
   }
-  if (!event.id || !event.device || Number.isNaN(Date.parse(event.at))) {
+  if (!isString(event.id, MAX_ID) || !event.id || !isString(event.device, MAX_ID) || !event.device || !isIsoInstant(event.at)) {
     return "Zdarzenie nie ma identyfikatora, urządzenia albo poprawnej daty.";
   }
+  if (typeof event.payload !== "object" || event.payload === null) return "Zdarzenie nie ma treści.";
   const text = (event.payload as { text?: unknown }).text;
   if (text !== undefined && (typeof text !== "string" || text.length > MAX_TEXT)) {
     return "Tekst jest za długi albo ma zły format.";
@@ -179,11 +235,14 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
   switch (event.type) {
     case "work.created": {
       const p = event.payload;
-      if (!p.workId || !p.revisionId) return "Brak identyfikatora utworu lub wersji.";
-      if (lib.works[p.workId]) return "Utwór o tym identyfikatorze już istnieje.";
+      if (!isId(p.workId) || !isId(p.revisionId)) return "Brak identyfikatora tekstu lub wersji.";
+      if (entryOf(lib.works, p.workId)) return "Tekst o tym identyfikatorze już istnieje.";
+      if (typeof p.text !== "string") return "Tekst jest za długi albo ma zły format.";
       if (typeof p.title !== "string" || p.title.length > MAX_TITLE) return "Zły tytuł.";
-      if (typeof p.shelf !== "string" || p.shelf.length > MAX_TITLE) return "Zła półka.";
-      if (p.date !== null && !isIsoDate(p.date)) return "Zła data utworu.";
+      if (!isShelfName(p.shelf)) return "Zła nazwa zbioru.";
+      if (p.date !== null && !isIsoDate(p.date)) return "Zła data tekstu: ma mieć postać RRRR-MM-DD i istnieć w kalendarzu.";
+      if (!ORIGINS.includes(p.origin)) return "Nieznane pochodzenie wersji.";
+      if (!isOptionalString(p.note, MAX_NOTE) || !isOptionalString(p.source, MAX_NOTE)) return "Za długi opis wersji albo źródła.";
       if (p.status !== undefined && !STATUSES.includes(p.status)) return "Nieznany etap pracy.";
       if (p.role !== undefined && !ROLES.includes(p.role)) return "Nieznane miejsce w książce.";
       if (p.time !== undefined && !isClockTime(p.time)) return "Godzina ma postać GG:MM.";
@@ -192,17 +251,24 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
     }
     case "work.revised": {
       const p = event.payload;
-      if (!lib.works[p.workId]) return "Nie ma takiego utworu.";
-      if (!p.revisionId) return "Brak identyfikatora wersji.";
+      const work = entryOf(lib.works, p.workId);
+      if (!work) return "Nie ma takiego tekstu.";
+      if (!isId(p.revisionId)) return "Brak identyfikatora wersji.";
+      // Wersja o identyfikatorze już zajętym zastąpiłaby tamtą w historii; serwer sprawdza to dla całej historii.
+      if (p.revisionId === work.headRevisionId) return "Wersja o tym identyfikatorze już istnieje.";
+      if (typeof p.text !== "string") return "Tekst jest za długi albo ma zły format.";
+      if (p.baseRevisionId !== null && p.baseRevisionId !== undefined && !isString(p.baseRevisionId, MAX_ID)) return "Zła wersja wyjściowa.";
+      if (!ORIGINS.includes(p.origin)) return "Nieznane pochodzenie wersji.";
+      if (!isOptionalString(p.note, MAX_NOTE)) return "Za długi opis wersji albo źródła.";
       return null;
     }
     case "work.updated": {
       const p = event.payload;
-      if (!lib.works[p.workId]) return "Nie ma takiego utworu.";
+      if (!entryOf(lib.works, p.workId)) return "Nie ma takiego tekstu.";
       if (p.title !== undefined && (typeof p.title !== "string" || p.title.length > MAX_TITLE)) return "Zły tytuł.";
-      if (p.shelf !== undefined && (typeof p.shelf !== "string" || p.shelf.length > MAX_TITLE)) return "Zła półka.";
-      if (p.date !== undefined && p.date !== null && !isIsoDate(p.date)) return "Zła data utworu.";
-      if (p.tags !== undefined && !(Array.isArray(p.tags) && p.tags.every((t) => typeof t === "string"))) {
+      if (p.shelf !== undefined && !isShelfName(p.shelf)) return "Zła nazwa zbioru.";
+      if (p.date !== undefined && p.date !== null && !isIsoDate(p.date)) return "Zła data tekstu: ma mieć postać RRRR-MM-DD i istnieć w kalendarzu.";
+      if (p.tags !== undefined && !(Array.isArray(p.tags) && p.tags.length <= MAX_TAGS && p.tags.every((t) => isString(t, MAX_TITLE)))) {
         return "Złe etykiety.";
       }
       if (p.status !== undefined && p.status !== null && !STATUSES.includes(p.status)) return "Nieznany etap pracy.";
@@ -214,11 +280,12 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
     }
     case "shelf.set": {
       const p = event.payload;
-      if (typeof p.shelf !== "string" || !p.shelf.trim() || p.shelf.length > MAX_TITLE) return "Zła nazwa zbioru.";
+      if (typeof p.shelf !== "string" || !p.shelf.trim() || p.shelf.length > MAX_TITLE || isInherited(p.shelf)) return "Zła nazwa zbioru.";
       if (p.kind !== undefined && !KINDS.includes(p.kind)) return "Nieznany rodzaj zbioru.";
       for (const field of [p.description, p.author, p.subtitle]) {
         if (field !== undefined && (typeof field !== "string" || field.length > MAX_NOTE)) return "Za długi opis zbioru.";
       }
+      if (p.color !== undefined && p.color !== null && !isString(p.color, MAX_TITLE)) return "Zły kolor zbioru.";
       if (p.outline !== undefined) {
         if (!Array.isArray(p.outline) || p.outline.length > 5000) return "Zły konspekt.";
         for (const item of p.outline) {
@@ -226,43 +293,56 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
             item !== null &&
             typeof item === "object" &&
             ("work" in item
-              ? typeof item.work === "string"
-              : typeof item.part === "string" && item.part.length <= MAX_TITLE && typeof item.id === "string");
+              ? isString(item.work, MAX_ID)
+              : typeof item.part === "string" && item.part.length <= MAX_TITLE && isString(item.id, MAX_ID));
           if (!ok) return "Zły konspekt.";
         }
       }
       if (p.goal !== undefined && p.goal !== null) {
-        if (!Number.isFinite(p.goal.words) || p.goal.words <= 0) return "Zły cel.";
+        if (typeof p.goal !== "object" || !Number.isFinite(p.goal.words) || p.goal.words <= 0) return "Zły cel.";
         if (p.goal.deadline !== null && !isIsoDate(p.goal.deadline)) return "Zły termin.";
       }
       return null;
     }
     case "shelf.renamed": {
       const p = event.payload;
-      if (typeof p.to !== "string" || !p.to.trim() || p.to.length > MAX_TITLE) return "Zła nazwa zbioru.";
-      if (!shelfExists(lib, p.from)) return "Nie ma takiego zbioru.";
+      if (typeof p.to !== "string" || !p.to.trim() || p.to.length > MAX_TITLE || isInherited(p.to)) return "Zła nazwa zbioru.";
+      if (typeof p.from !== "string" || !shelfExists(lib, p.from)) return "Nie ma takiego zbioru.";
       if (p.from !== p.to && shelfExists(lib, p.to)) return "Zbiór o tej nazwie już istnieje.";
       return null;
     }
     case "shelf.removed":
+      if (typeof event.payload.shelf !== "string") return "Zła nazwa zbioru.";
       if (Object.values(lib.works).some((w) => w.shelf === event.payload.shelf && !w.trashed)) {
         return "Zbiór nie jest pusty. Najpierw przenieś albo wyrzuć jego teksty.";
       }
       return null;
     case "work.trashed":
+      if (event.payload.ifBlank !== undefined && typeof event.payload.ifBlank !== "boolean") return "Zły warunek wyrzucenia do kosza.";
+      return entryOf(lib.works, event.payload.workId) ? null : "Nie ma takiego tekstu.";
     case "work.untrashed":
-    case "work.diverged":
     case "work.conflict-resolved":
-    case "revision.labeled":
-      return lib.works[event.payload.workId] ? null : "Nie ma takiego utworu.";
+      return entryOf(lib.works, event.payload.workId) ? null : "Nie ma takiego tekstu.";
+    case "work.diverged": {
+      const p = event.payload;
+      if (!entryOf(lib.works, p.workId)) return "Nie ma takiego tekstu.";
+      return isString(p.revisionId, MAX_ID) && isString(p.otherRevisionId, MAX_ID) ? null : "Brak identyfikatora wersji.";
+    }
+    case "revision.labeled": {
+      const p = event.payload;
+      if (!entryOf(lib.works, p.workId)) return "Nie ma takiego tekstu.";
+      if (!isString(p.revisionId, MAX_ID) || !p.revisionId) return "Brak identyfikatora wersji.";
+      return p.label === null || isString(p.label, MAX_TITLE) ? null : "Za długa nazwa wersji.";
+    }
     case "capture.added": {
       const p = event.payload;
-      if (!p.captureId) return "Brak identyfikatora zapisku.";
-      if (lib.captures[p.captureId]) return "Zapisek o tym identyfikatorze już istnieje.";
+      if (!isId(p.captureId)) return "Brak identyfikatora zapisku.";
+      if (entryOf(lib.captures, p.captureId)) return "Zapisek o tym identyfikatorze już istnieje.";
       if (!["text", "photo", "audio"].includes(p.kind)) return "Nieznany rodzaj zapisku.";
-      if (!Array.isArray(p.blobs) || p.blobs.some((b) => !/^[0-9a-f]{64}$/.test(b.sha))) return "Złe załączniki.";
+      if (typeof p.text !== "string") return "Tekst jest za długi albo ma zły format.";
+      if (!Array.isArray(p.blobs) || p.blobs.length > MAX_BLOBS || !p.blobs.every(isBlobRef)) return "Złe załączniki.";
       if (p.split !== undefined && typeof p.split !== "boolean") return "Zły znacznik podziału serii.";
-      if (p.from !== undefined && (fromClient || !lib.captures[p.from])) return "Zapisek można wydzielić tylko z istniejącej serii, po stronie serwera.";
+      if (p.from !== undefined && (fromClient || !entryOf(lib.captures, p.from))) return "Zapisek można wydzielić tylko z istniejącej serii, po stronie serwera.";
       if (p.recorded !== undefined) {
         const r = p.recorded as { date?: unknown; time?: unknown } | null;
         if (!r || typeof r.date !== "string" || !isIsoDate(r.date) || (r.time !== null && (typeof r.time !== "string" || !isClockTime(r.time)))) return "Zła data nagrania.";
@@ -270,17 +350,27 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       return null;
     }
     case "capture.filed":
-      if (!lib.works[event.payload.workId]) return "Nie ma takiego utworu.";
-      return lib.captures[event.payload.captureId] ? null : "Nie ma takiego zapisku.";
+      if (!entryOf(lib.works, event.payload.workId)) return "Nie ma takiego tekstu.";
+      return entryOf(lib.captures, event.payload.captureId) ? null : "Nie ma takiego zapisku.";
     case "capture.text-set":
-    case "capture.processing":
     case "capture.transcribed":
+      if (!entryOf(lib.captures, event.payload.captureId)) return "Nie ma takiego zapisku.";
+      if (typeof event.payload.text !== "string") return "Tekst jest za długi albo ma zły format.";
+      if (event.type === "capture.transcribed" && !isString(event.payload.engine, MAX_TITLE)) return "Zła nazwa narzędzia, które przepisało zapisek.";
+      if (event.type === "capture.text-set" && !isOptionalString(event.payload.seen, MAX_TEXT)) return "Tekst jest za długi albo ma zły format.";
+      return null;
     case "capture.failed":
+      if (!entryOf(lib.captures, event.payload.captureId)) return "Nie ma takiego zapisku.";
+      return isString(event.payload.error, MAX_NOTE) ? null : "Zły opis błędu.";
+    case "capture.processing":
     case "capture.discarded":
-      return lib.captures[event.payload.captureId] ? null : "Nie ma takiego zapisku.";
+    case "capture.restored":
+      return entryOf(lib.captures, event.payload.captureId) ? null : "Nie ma takiego zapisku.";
     case "capture.suggested": {
       const p = event.payload;
-      if (!lib.captures[p.captureId]) return "Nie ma takiego zapisku.";
+      if (!entryOf(lib.captures, p.captureId)) return "Nie ma takiego zapisku.";
+      if (p.shelf !== null && !isShelfName(p.shelf)) return "Zła nazwa zbioru.";
+      if (!isString(p.title, MAX_TITLE) || !isString(p.reason, MAX_NOTE)) return "Za długi tytuł albo uzasadnienie propozycji.";
       if (p.date !== null && !isIsoDate(p.date)) return "Data z zapisku ma postać RRRR-MM-DD.";
       if (p.time !== null && !isClockTime(p.time)) return "Godzina z zapisku ma postać GG:MM.";
       return null;
@@ -292,8 +382,14 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       if (ai !== undefined && ai !== null) return aiPrefsError(ai);
       return null;
     }
-    case "ai.used":
+    case "ai.used": {
+      const p = event.payload;
+      if (!isString(p.kind, MAX_TITLE) || !isString(p.model, MAX_TITLE)) return "Zły opis zużycia.";
+      for (const count of [p.inputTokens, p.outputTokens, p.cacheReadTokens, p.cacheWriteTokens, p.costUsd]) {
+        if (typeof count !== "number" || !Number.isFinite(count) || count < 0) return "Zły opis zużycia.";
+      }
       return null;
+    }
     default:
       return "Nieznany rodzaj zdarzenia.";
   }
@@ -332,7 +428,7 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
     }
     case "work.revised": {
       const p = event.payload;
-      const previous = lib.works[p.workId];
+      const previous = entryOf(lib.works, p.workId);
       if (!previous) return lib;
       const work: Work = {
         ...previous,
@@ -362,7 +458,7 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
     }
     case "shelf.set": {
       const { shelf: name, ...patch } = event.payload;
-      const previous: Shelf = lib.shelves[name] ?? { name, createdAt: event.at };
+      const previous: Shelf = entryOf(lib.shelves, name) ?? { name, createdAt: event.at };
       const next: Shelf = { ...previous };
       if (patch.kind !== undefined) next.kind = patch.kind;
       if (patch.description !== undefined) next.description = patch.description;
@@ -392,7 +488,8 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
       return { ...lib, shelves: rest };
     }
     case "work.trashed":
-      return patchWork(lib, event.payload.workId, (w) => ({ ...w, trashed: true }));
+      // Sprzątanie pustego tekstu nie rusza tego, w którym tymczasem coś powstało.
+      return patchWork(lib, event.payload.workId, (w) => (event.payload.ifBlank === true && !isBlankWork(w) ? w : { ...w, trashed: true }));
     case "work.untrashed":
       return patchWork(lib, event.payload.workId, (w) => ({ ...w, trashed: false }));
     case "work.diverged": {
@@ -419,16 +516,22 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         ...(p.recorded ? { recorded: { date: p.recorded.date, time: p.recorded.time } } : {}),
         at: event.at,
         // Wydzielony zapisek pochodzi z tego samego urządzenia co seria, nie „z serwera”.
-        device: (p.from && lib.captures[p.from]?.device) || event.device,
+        device: (p.from && entryOf(lib.captures, p.from)?.device) || event.device,
       };
       return { ...lib, captures: { ...lib.captures, [capture.id]: capture } };
     }
     case "capture.text-set":
-      return patchCapture(lib, event.payload.captureId, (c) => ({
-        ...c,
-        text: event.payload.text,
-        status: c.status === "filed" || c.status === "discarded" ? c.status : "ready",
-      }));
+      return patchCapture(lib, event.payload.captureId, (c) => {
+        // Poprawka z aplikacji, która podaje `seen`, nie kończy czekania na przepisanie: zdjęcie albo
+        // nagranie jest nadal w kolejce, karta dalej mówi „Przepisuję”, a serwer po restarcie do niego
+        // wraca. Starsze zdarzenia, bez `seen`, składają się jak dotąd.
+        const waiting = event.payload.seen !== undefined && (c.status === "new" || c.status === "processing");
+        return {
+          ...c,
+          text: editedCaptureText(c.text, event.payload.text, event.payload.seen),
+          status: c.status === "filed" || c.status === "discarded" || waiting ? c.status : "ready",
+        };
+      });
     case "capture.processing":
       return patchCapture(lib, event.payload.captureId, (c) =>
         c.status === "filed" || c.status === "discarded" ? c : { ...withoutError(c), status: "processing" },
@@ -456,6 +559,14 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
       }));
     case "capture.discarded":
       return patchCapture(lib, event.payload.captureId, (c) => ({ ...c, status: "discarded" }));
+    case "capture.restored":
+      // Zapisek z treścią (albo sam tekst) jest gotowy do odłożenia. Zdjęcie lub nagranie, którego
+      // nikt jeszcze nie przepisał, wraca z przyciskiem ponowienia: samo się już nie przepisze.
+      return patchCapture(lib, event.payload.captureId, (c) => {
+        if (c.status !== "discarded") return c;
+        if (c.text.trim() || c.blobs.length === 0) return { ...withoutError(c), status: "ready" };
+        return { ...c, status: "failed", error: c.error ?? "Ten zapisek wrócił do Zebranych bez przepisanej treści." };
+      });
     case "prefs.set": {
       const prefs: Prefs = { ...lib.prefs };
       const goal = event.payload.dailyGoal;
@@ -472,10 +583,10 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
     case "ai.used": {
       const p = event.payload;
       const month = event.at.slice(0, 7);
-      const prev = lib.usage[month] ?? { costUsd: 0, inputTokens: 0, outputTokens: 0, calls: 0 };
+      const prev = entryOf(lib.usage, month) ?? { costUsd: 0, inputTokens: 0, outputTokens: 0, calls: 0 };
       const hour = hourOf(event.at);
       const key = `${hour}|${p.kind}|${p.model}`;
-      const bucket = lib.aiLog[hour.slice(0, 7)] ?? {};
+      const bucket = entryOf(lib.aiLog, hour.slice(0, 7)) ?? {};
       const entry = bucket[key] ?? { hour, kind: p.kind, model: p.model, calls: 0, costUsd: 0, inputTokens: 0, outputTokens: 0 };
       return {
         ...lib,
@@ -509,19 +620,34 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
   }
 }
 
+/**
+ * Treść zapisku po poprawce autora. Poprawka zrobiona na treści, której zapisek już nie ma, niczego
+ * nie kasuje: to, co doszło w międzyczasie (zwykle przepisana kartka albo nagranie), zostaje pod tekstem
+ * autora. Bez `seen` poprawka zastępuje treść, jak w zdarzeniach sprzed wprowadzenia tego pola.
+ */
+function editedCaptureText(current: string, text: string, seen: string | undefined): string {
+  if (seen === undefined || current === seen) return text;
+  const now = current.trim();
+  const base = seen.trim();
+  // Najczęściej do treści, którą autor widział, coś dopisano na końcu: nowe jest tylko to, co za nią.
+  const arrived = base && now.startsWith(base) ? now.slice(base.length).trim() : now;
+  if (!arrived || text.includes(arrived)) return text;
+  return text.trim() ? `${text.trimEnd()}\n\n${arrived}` : arrived;
+}
+
 function withoutError(c: Capture): Capture {
   const { error: _error, ...rest } = c;
   return rest;
 }
 
 function patchWork(lib: Library, id: string, fn: (w: Work) => Work): Library {
-  const work = lib.works[id];
+  const work = entryOf(lib.works, id);
   if (!work) return lib;
   return { ...lib, works: { ...lib.works, [id]: fn(work) } };
 }
 
 function patchCapture(lib: Library, id: string, fn: (c: Capture) => Capture): Library {
-  const capture = lib.captures[id];
+  const capture = entryOf(lib.captures, id);
   if (!capture) return lib;
   return { ...lib, captures: { ...lib.captures, [id]: fn(capture) } };
 }

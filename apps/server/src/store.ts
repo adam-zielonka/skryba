@@ -11,6 +11,9 @@ import {
   streamOf,
 } from "@skryba/core";
 
+/** O tyle przeskakuje numeracja zdarzeń po wymianie bazy: więcej, niż mógł pamiętać którykolwiek dziennik. */
+const REPLACED_GAP = 1_000_000_000;
+
 /**
  * Trwały dziennik zdarzeń w SQLite oraz załączniki (zdjęcia, nagrania) na dysku.
  * Dziennik jest tylko dopisywany; tabela `revisions` to indeks wersji utworów,
@@ -67,8 +70,8 @@ export class Store {
   }
 
   /**
-   * Numer zdarzenia, przy którym dziennik został wymieniony w całości (0, gdy nigdy).
-   * Urządzenie, które pamięta mniej zdarzeń, trzyma kopię innej biblioteki.
+   * Numer, od którego liczy się dziennik po wymianie w całości (0, gdy nigdy jej nie było).
+   * Urządzenie, które pamięta mniejszy numer, trzyma kopię innej biblioteki.
    */
   replacedAt(): number {
     const row = this.db.prepare("SELECT value FROM meta WHERE key = 'replaced_at'").get() as { value: string } | undefined;
@@ -78,11 +81,30 @@ export class Store {
   /**
    * Do wywołania po wymianie albo odtworzeniu bazy: odtąd każde urządzenie z kopią
    * sprzed tej chwili zaczyna od świeżej migawki, zamiast dokładać nowe zdarzenia do starej.
+   *
+   * Numeracja przeskakuje daleko do przodu. Baza odtworzona ze starszej kopii ma mniej zdarzeń,
+   * niż pamiętają urządzenia; gdyby liczyła dalej od swojego końca, po kilku nowych zmianach
+   * dogoniłaby ich numer i przestałaby je odróżniać od urządzeń z aktualną kopią.
+   *
+   * Nowy numer nie może być mniejszy niż chwila wymiany liczona w milisekundach (`now`). Baza odtworzona
+   * drugi raz z tej samej kopii zapasowej nie pamięta pierwszego odtworzenia: bez zegara dostałaby
+   * ten sam numer co wtedy, a urządzenie zsynchronizowane między odtworzeniami wyglądałoby na aktualne.
    */
-  markReplaced(): number {
+  markReplaced(now = Date.now()): number {
     const row = this.db.prepare("SELECT COALESCE(MAX(seq), 0) AS seq FROM events").get() as { seq: number };
-    this.db.prepare("INSERT INTO meta (key, value) VALUES ('replaced_at', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(String(row.seq));
-    return row.seq;
+    const resume = Math.max(row.seq, this.replacedAt(), now) + REPLACED_GAP;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare("INSERT INTO meta (key, value) VALUES ('replaced_at', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(String(resume));
+      // Następne zdarzenie dostanie numer o jeden większy od zapisanego tutaj.
+      const bumped = this.db.prepare("UPDATE sqlite_sequence SET seq = ? WHERE name = 'events'").run(resume);
+      if (Number(bumped.changes) === 0) this.db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES ('events', ?)").run(resume);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    return resume;
   }
 
   close(): void {
@@ -91,6 +113,11 @@ export class Store {
 
   has(id: string): boolean {
     return this.db.prepare("SELECT 1 FROM events WHERE id = ?").get(id) !== undefined;
+  }
+
+  /** Czy w historii któregokolwiek tekstu jest już wersja o tym identyfikatorze. */
+  hasRevision(revisionId: string): boolean {
+    return this.db.prepare("SELECT 1 FROM revisions WHERE revision_id = ?").get(revisionId) !== undefined;
   }
 
   /** Dopisuje zdarzenia w jednej transakcji i zwraca je z nadanymi numerami. */

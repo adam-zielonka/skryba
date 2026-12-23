@@ -24,11 +24,16 @@ export async function askLibrary(ai: Ai, index: SearchIndex, library: () => Libr
     const passage = passages[source.fragment - 1];
     const work = passage ? current.works[passage.workId] : undefined;
     if (!passage || !work) continue;
-    const at = locateQuote(work.text, source.quote);
+    // Claude czytał fragment, więc cytat wskazuje miejsce w nim: to samo zdanie może stać w tekście
+    // także wcześniej. Dopiero gdy we fragmencie go nie ma, liczy się cały tekst.
+    const within = locateQuote(passage.text, source.quote);
+    const found = within >= 0 ? passage.from + within : locateQuote(work.text, source.quote);
     // Cytat, którego nie ma w tekście, nie jest cytatem: zostaje samo wskazanie fragmentu.
-    const quote = at >= 0 ? source.quote.trim() : "";
-    if (sources.some((other) => other.workId === work.id && other.quote === quote)) continue;
-    sources.push({ workId: work.id, title: work.title, shelf: work.shelf, date: work.date, quote, at: at >= 0 ? at : passage.from });
+    const quote = found >= 0 ? source.quote.trim() : "";
+    const at = found >= 0 ? found : passage.from;
+    // Bez cytatu źródła odróżnia tylko miejsce: dwa fragmenty jednego tekstu to dwa źródła.
+    if (sources.some((other) => other.workId === work.id && other.quote === quote && (quote !== "" || other.at === at))) continue;
+    sources.push({ workId: work.id, title: work.title, shelf: work.shelf, date: work.date, quote, at });
   }
   // Numery fragmentów znaczą coś tylko w rozmowie z Claude; autor widzi tytuły i cytaty.
   const answer = reply.answer.replace(/\s*\[\d+(?:\s*[,–-]\s*\d+)*\]/g, "").trim();

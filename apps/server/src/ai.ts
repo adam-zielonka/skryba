@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { type AiEffort, type AiTask, aiChoice } from "@skryba/core";
+import { type AiEffort, type AiTask, aiChoice, isIsoDate } from "@skryba/core";
 import type {
   AskResult,
   CoherenceResult,
@@ -17,17 +17,35 @@ import type { Engine } from "./engine.ts";
  * z listy wyboru są tu te, na które API samo przechodzi po odmowie (`fallbacks`), bo koszt liczy
  * się według modelu, który faktycznie odpowiedział.
  */
-const PRICES: Record<string, [number, number, number, number]> = {
+type Price = [number, number, number, number];
+
+const PRICES: Record<string, Price> = {
   "claude-opus-5-6": [4, 20, 0.2, 5],
   "claude-sonnet-5-6": [2, 10, 0.1, 2.5],
   "claude-haiku-5-5": [0.1, 0.5, 0.01, 0.125],
   "claude-fable-5-2": [8, 40, 0.2, 10],
+  "claude-fable-5-1": [10, 50, 0.25, 12.5],
   "claude-opus-5-5": [4, 20, 0.2, 5],
   "claude-sonnet-5-5": [2, 10, 0.1, 2.5],
   "claude-opus-5": [5, 25, 0.5, 6.25],
   "claude-opus-4-8": [5, 25, 0.5, 6.25],
   "claude-sonnet-5": [2, 10, 0.2, 2.5],
 };
+
+/**
+ * Claude Haiku 5.5 liczy drożej prośbę, której wejście (razem z odczytem i zapisem cache)
+ * przekracza 100 000 tokenów; pozostałe modele mają jedną cenę niezależnie od długości.
+ */
+const LONG_PROMPT_TOKENS = 100_000;
+const LONG_PROMPT_PRICES: Record<string, Price> = {
+  "claude-haiku-5-5": [0.5, 2.5, 0.05, 0.625],
+};
+
+/**
+ * Odmowy, za które API nie liczy tokenów, jeśli model nie zdążył nic napisać (`null` to odmowa
+ * bez nazwanej kategorii). Każda inna odmowa i każda przerwana w połowie odpowiedzi jest płatna.
+ */
+const FREE_REFUSALS = new Set<string | null>(["cyber", "cryptanalysis", "general_harms", null]);
 
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 
@@ -53,8 +71,9 @@ const Suggestions = z.object({
     z.object({
       original: z.string(),
       replacement: z.string(),
-      category: z.enum(["ortografia", "interpunkcja", "gramatyka", "styl"]),
       explanation: z.string(),
+      // Krótkie pole zamyka element listy: gdy ostatni jest długi tekst, nowsze modele potrafią urwać listę po pierwszym elemencie.
+      category: z.enum(["ortografia", "interpunkcja", "gramatyka", "styl"]),
     }),
   ),
   summary: z.string(),
@@ -75,9 +94,9 @@ const Coherence = z.object({
   findings: z.array(
     z.object({
       quote: z.string(),
-      severity: z.enum(["sprzeczność", "niejasność", "drobiazg"]),
       issue: z.string(),
       suggestion: z.string(),
+      severity: z.enum(["sprzeczność", "niejasność", "drobiazg"]),
     }),
   ),
 });
@@ -88,7 +107,7 @@ const LibraryQueries = z.object({ queries: z.array(z.string()) });
 
 const LibraryReply = z.object({
   answer: z.string(),
-  sources: z.array(z.object({ fragment: z.number(), quote: z.string() })),
+  sources: z.array(z.object({ quote: z.string(), fragment: z.number() })),
 });
 
 const PhotoTranscript = z.object({
@@ -166,7 +185,6 @@ export function photoBatches<T extends { data: { length: number } }>(images: T[]
   return batches;
 }
 
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 interface CallOptions<S extends z.ZodType> {
@@ -191,6 +209,59 @@ const MAX_TOKENS: Record<AiEffort, number> = { low: 16000, medium: 16000, high: 
 
 /** Przepisanie gęsto zapisanych kartek to długi tekst i sporo namysłu nad pismem: dostaje największy limit. */
 const PHOTO_MAX_TOKENS = 64000;
+
+/** Jedna próba odpowiedzi rozliczana przez API: model, który ją wykonał, i jego tokeny. */
+interface Attempt {
+  model: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+/**
+ * Próby, za które API policzy tokeny. Po odmowie API samo ponawia prośbę na innym modelu (`fallbacks`)
+ * i rozlicza każdą próbę osobno, według cen modelu, który ją wykonał: listę prób niesie `usage.iterations`,
+ * a powód każdego przekazania blok `fallback` w treści. Suma na górze `usage` opisuje tylko próbę,
+ * z której pochodzi zwrócona odpowiedź, więc sama zaniżałaby koszt.
+ */
+export function billedAttempts(response: Anthropic.Beta.BetaMessage, requested: string): Attempt[] {
+  const refusal = response.stop_reason === "refusal" ? (response.stop_details?.category ?? null) : undefined;
+  const steps = (response.usage.iterations ?? []).filter((step) => step.type === "message" || step.type === "fallback_message");
+  if (steps.length === 0) {
+    const whole = {
+      model: response.model,
+      input: response.usage.input_tokens ?? 0,
+      output: response.usage.output_tokens ?? 0,
+      cacheRead: response.usage.cache_read_input_tokens ?? 0,
+      cacheWrite: response.usage.cache_creation_input_tokens ?? 0,
+    };
+    return isFree(whole, refusal) ? [] : [whole];
+  }
+  // Kolejne bloki `fallback` mówią, dlaczego kolejne próby oddały odpowiedź następnemu modelowi.
+  const handovers = response.content.filter((block) => block.type === "fallback").map((block) => block.trigger.category);
+  const billed: Attempt[] = [];
+  for (const [index, step] of steps.entries()) {
+    const last = index === steps.length - 1;
+    const attempt = {
+      model: step.model ?? (last ? response.model : requested),
+      input: step.input_tokens ?? 0,
+      output: step.output_tokens ?? 0,
+      cacheRead: step.cache_read_input_tokens ?? 0,
+      cacheWrite: step.cache_creation_input_tokens ?? 0,
+    };
+    // Wcześniejsza próba zawsze skończyła się odmową; ostatnia tylko wtedy, gdy odmówił także ostatni model.
+    // Próba bez znanego powodu (`"?"`) liczy się jak płatna: lepiej zawyżyć koszt, niż go zgubić.
+    const declined = last ? refusal : index < handovers.length ? (handovers[index] ?? null) : "?";
+    if (!isFree(attempt, declined)) billed.push(attempt);
+  }
+  return billed;
+}
+
+/** Odmowa przed pierwszym słowem odpowiedzi w kategorii, za którą API nie liczy tokenów. `undefined`: próba nie była odmową. */
+function isFree(attempt: Attempt, refusal: string | null | undefined): boolean {
+  return refusal !== undefined && attempt.output === 0 && FREE_REFUSALS.has(refusal);
+}
 
 export class Ai {
   private readonly client: Anthropic | null;
@@ -252,7 +323,7 @@ export class Ai {
       throw error;
     }
     // Zużycie liczy się także wtedy, gdy odpowiedź okazała się nieprzydatna: tokeny zostały wydane.
-    this.recordUsage(options.kind, response.model, response.usage, options.workId);
+    for (const attempt of billedAttempts(response, model)) this.recordUsage(options.kind, attempt, options.workId);
     if (response.stop_reason === "refusal") {
       throw new AiError("Claude odmówił przetworzenia tego fragmentu.", 422);
     }
@@ -262,21 +333,23 @@ export class Ai {
     if ((response.stop_reason as string | null) === "schema_enforcement_failed") {
       throw new AiError("Claude nie zdołał ułożyć odpowiedzi w oczekiwanej postaci. Spróbuj ponownie.");
     }
-    const text = response.content.find((block) => block.type === "text")?.text;
+    // Gdy odpowiedź w połowie przejął inny model, tekst jest w dwóch blokach: drugi to dalszy ciąg pierwszego.
+    const text = response.content
+      .filter((block) => block.type === "text")
+      .map((block) => block.text)
+      .join("");
     try {
-      if (text === undefined) throw new Error("brak tekstu");
+      if (!text) throw new Error("brak tekstu");
       return format.parse(text) as z.infer<S>;
     } catch {
       throw new AiError("Claude zwrócił odpowiedź w nieoczekiwanym formacie.");
     }
   }
 
-  private recordUsage(kind: string, model: string, usage: Anthropic.Beta.BetaUsage, workId?: string): void {
-    const input = usage.input_tokens ?? 0;
-    const output = usage.output_tokens ?? 0;
-    const cacheRead = usage.cache_read_input_tokens ?? 0;
-    const cacheWrite = usage.cache_creation_input_tokens ?? 0;
-    const price = PRICES[model] ?? PRICES[this.model] ?? [4, 20, 0.2, 5];
+  private recordUsage(kind: string, attempt: Attempt, workId?: string): void {
+    const { model, input, output, cacheRead, cacheWrite } = attempt;
+    const long = input + cacheRead + cacheWrite > LONG_PROMPT_TOKENS ? LONG_PROMPT_PRICES[model] : undefined;
+    const price = long ?? PRICES[model] ?? PRICES[this.model] ?? [4, 20, 0.2, 5];
     const costUsd = (input * price[0] + output * price[1] + cacheRead * price[2] + cacheWrite * price[3]) / 1_000_000;
     this.engine.emit("ai.used", {
       kind,
@@ -526,7 +599,7 @@ zmieniony choćby jednym znakiem nie zadziała.`,
         if (!text && entries.length > 0) continue;
         entries.push({
           text,
-          date: raw.writtenDate && ISO_DATE.test(raw.writtenDate) && !Number.isNaN(Date.parse(raw.writtenDate)) ? raw.writtenDate : null,
+          date: raw.writtenDate && isIsoDate(raw.writtenDate) ? raw.writtenDate : null,
           time: raw.writtenTime && CLOCK.test(raw.writtenTime) ? raw.writtenTime : null,
           pages,
         });

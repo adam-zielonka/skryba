@@ -39,7 +39,10 @@ const server = createServer(async (request, response) => {
   if (file.startsWith(prefix)) file = file.slice(prefix.length);
   if (file === "/" || file === "") file = "/index.html";
   try {
-    const data = await readFile(path.join(root, path.normalize(file)));
+    // Adres z zakodowanym „..” nie może wskazać pliku spoza katalogu wersji pokazowej.
+    const target = path.resolve(root, `.${file}`);
+    if (!target.startsWith(`${path.resolve(root)}${path.sep}`)) throw new Error("poza katalogiem");
+    const data = await readFile(target);
     response.writeHead(200, { "content-type": types[path.extname(file)] ?? "application/octet-stream" });
     response.end(data);
   } catch {

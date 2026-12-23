@@ -336,6 +336,28 @@ test("dziennik: wpisy z kilku dzienników na osi czasu, hurtowe przeniesienie do
   expect(page()).toContain("Przeniesiono 2 teksty do „Kolej”.");
 });
 
+test("hurtowe „Do kosza”: przywrócenie obiecane jest tekstom z treścią, puste po prostu znikają", async () => {
+  // pusty wpis w tym samym dzienniku co wpisy z treścią
+  const shelf = library().works.pod2?.shelf ?? "";
+  await act(async () => {
+    sync.dispatch("work.created", { workId: "pusty1", revisionId: "rp1", title: "", shelf, date: "2026-11-30", text: "", origin: "editor" });
+  });
+  await visit("#/dziennik");
+  await click(button("Zaznacz"));
+  await type(host.querySelector('input[aria-label="Filtruj wpisy"]'), "pociag");
+  await click(button("Zaznacz widoczne (2)"));
+  await click(button("Do kosza"));
+  expect(sync.getState().notice?.text).toBe("2 teksty trafiły do kosza. Przywrócisz je w Ustawieniach.");
+  expect(library().works.pod2?.trashed).toBe(true);
+
+  await click(button("Zaznacz"));
+  await type(host.querySelector('input[aria-label="Filtruj wpisy"]'), "");
+  await click(button(/^Zaznacz widoczne \(\d\d+\)$/));
+  await click(button("Do kosza"));
+  expect(library().works.pusty1?.trashed).toBe(true);
+  expect(sync.getState().notice?.text).toMatch(/^\d+ tekst(y trafiły|ów trafiło) do kosza\. Przywrócisz je w Ustawieniach\. 1 pusty tekst został usunięty\.$/);
+});
+
 test("wpis dziennika pokazuje godzinę i miejsce pisania, a szczegóły tekstu pozwalają je zmienić", async () => {
   await visit("#/dziennik");
   const row = [...host.querySelectorAll("main a")].find((a) => a.textContent?.includes("Rozewie, latarnia"));
@@ -352,12 +374,15 @@ test("wpis dziennika pokazuje godzinę i miejsce pisania, a szczegóły tekstu p
   expect(library().works.pod1?.place).toBe("Rozewie, klif");
   expect(library().works.pod1?.time).toBeUndefined();
 
-  // Rok wpisywany z klawiatury: przeglądarka podaje po drodze 0002, 0020, 0201 — zapisuje się dopiero 2012.
+  // Rok wpisywany z klawiatury: przeglądarka podaje po drodze 0002, 0020, 0201 i wreszcie 2012.
+  // Data zapisuje się dopiero, gdy autor wyjdzie z pola.
   const dated = library().works.pod1?.updatedAt;
   const field = () => host.querySelector('input[aria-label="Data wpisu"]');
-  for (const partial of ["0002-01-01", "0020-01-01", "0201-01-01"]) await type(field(), partial);
+  for (const partial of ["0002-01-01", "0020-01-01", "0201-01-01", "2012-01-01"]) await type(field(), partial);
   expect(library().works.pod1?.updatedAt).toBe(dated);
-  await type(field(), "2012-01-01");
+  await act(async () => {
+    field()?.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+  });
   expect(library().works.pod1?.date).toBe("2012-01-01");
 });
 
@@ -432,7 +457,7 @@ test("nowy wpis, w którym nic nie powstało, znika po wyjściu; zaczęty zostaj
 
 test("utwór otwiera się w edytorze, a historia pokazuje wersje i porównanie", async () => {
   await open("latarnik");
-  expect(host.querySelector<HTMLInputElement>('input[aria-label="Tytuł utworu"]')?.value).toBe("Latarnik");
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="Tytuł tekstu"]')?.value).toBe("Latarnik");
   expect(editorText()).toContain("Latarnik z Rozewia nie lubił mgły");
 
   await click(button("Historia"));
@@ -573,8 +598,9 @@ test("ustawienia: sekcje w oknie nad widokiem, wyszukiwarka i informacje o proje
   await click(button("Sprawdź aktualizacje"));
   await until(() => /Nie udało się sprawdzić|Masz najnowszą wersję/.test(about()?.querySelector('[role="status"]')?.textContent ?? ""), "wynik sprawdzenia aktualizacji");
 
+  // zamknięcie cofa historię przeglądarki do widoku spod okna, a ta robi to z opóźnieniem
   await click(button("Zamknij"));
-  expect(location.hash).toBe("#/z/Sennik");
+  await until(() => location.hash === "#/z/Sennik", "powrót do widoku spod okna");
   expect(dialog()).toBeNull();
 });
 

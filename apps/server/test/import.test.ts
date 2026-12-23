@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { Engine } from "../src/engine.ts";
@@ -9,8 +7,9 @@ import { type Change, planGitImport } from "../src/import/git-history.ts";
 import { plainForm, sectionUnits, similarity } from "../src/import/markdown.ts";
 import { type NotePage, parseNoteDate, parsePage, planNoteImport } from "../src/import/onenote.ts";
 import { Store } from "../src/store.ts";
+import { tempDir } from "./tmp.ts";
 
-function library(dir = fs.mkdtempSync(path.join(os.tmpdir(), "skryba-import-"))): { engine: Engine; store: Store } {
+function library(dir = tempDir("import")): { engine: Engine; store: Store } {
   const store = new Store(dir);
   return { engine: new Engine(store), store };
 }

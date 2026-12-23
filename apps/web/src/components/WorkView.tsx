@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type Origin, type Range, type ShelfView, type Work, type WorkRole, byEntryTime, countWords, manuscript, matchRanges, newId, shelfViews } from "@skryba/core";
+import { MAX_TEXT, type Origin, type Range, type ShelfView, type Work, type WorkRole, byEntryTime, countWords, entryOf, isBlankWork, isIsoDate, manuscript, matchRanges, newId, shelfViews } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -31,8 +31,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { act, dropIfUntouched, moveWorks } from "../lib/actions.ts";
+import { useHold } from "../lib/busy.ts";
 import { formatDay, formatRelative, plural } from "../lib/history.ts";
-import { ROLE_LABEL } from "../lib/meta.ts";
+import { ROLE_LABEL, formatNumber } from "../lib/meta.ts";
 import { type Spot, rememberSpot, spotOf } from "../lib/place.ts";
 import { type Route, go, href, replaceRoute } from "../lib/router.ts";
 import { highlighterFor } from "../lib/search.ts";
@@ -73,6 +74,12 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
   const [words, setWords] = useState(() => countWords(work.text));
   const [dirty, setDirty] = useState(false);
   const [incoming, setIncoming] = useState(false);
+  /** Serwer nie przyjął wersji, która jest w edytorze: zostaje na ekranie, ale sama drugi raz nie wychodzi. */
+  const [refused, setRefused] = useState(false);
+  /** Treść przekroczyła długość, jaką biblioteka przyjmuje: nie zapisze się, dopóki autor jej nie podzieli. */
+  const [tooLong, setTooLong] = useState(false);
+  // Niezapisany akapit istnieje tylko w tym oknie: dopóki jest, aplikacja nie przeładowuje się sama.
+  useHold(dirty);
   const [refresh, setRefresh] = useState(0);
   const [, tick] = useState(0);
   // Tekst otwiera się tam, gdzie autor go zostawił; trafienie z wyszukiwania ma pierwszeństwo.
@@ -88,40 +95,59 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
   const latest = useRef(work.text);
   /** Wersja, na której opiera się to, co jest teraz w edytorze. */
   const base = useRef(work.headRevisionId);
+  /** Wersje, które były już podstawą tego edytora. Powrót biblioteki do którejś z nich znaczy, że serwer nie przyjął późniejszej. */
+  const seen = useRef(new Set([work.headRevisionId]));
+  /** Treść wersji, której serwer nie przyjął. */
+  const refusedText = useRef<string | null>(null);
   const aiFixes = useRef(0);
   const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const maxTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const workId = work.id;
 
-  const commit = useCallback(() => {
-    clearTimeout(idleTimer.current);
-    clearTimeout(maxTimer.current);
-    maxTimer.current = undefined;
-    const text = latest.current;
-    if (text === committed.current) return;
-    const revisionId = newId();
-    const origin: Origin = aiFixes.current > 0 ? "ai" : "editor";
-    const reason = sync().dispatch("work.revised", {
-      workId,
-      revisionId,
-      baseRevisionId: base.current,
-      text,
-      origin,
-      ...(aiFixes.current > 0 ? { note: `Korekta: ${plural(aiFixes.current, "poprawka", "poprawki", "poprawek")}` } : {}),
-    });
-    if (reason) {
-      sync().notify(reason);
-      return;
-    }
-    committed.current = text;
-    base.current = revisionId;
-    aiFixes.current = 0;
-    setDirty(false);
-    setIncoming(false);
-  }, [workId]);
+  /**
+   * Zapisuje treść edytora jako nową wersję; prawda znaczy, że w edytorze nie zostało nic niezapisanego.
+   * Wersja, której serwer raz nie przyjął, wychodzi ponownie tylko na życzenie autora (`asked`): wysyłana
+   * przy każdym autozapisie wracałaby za każdym razem jako kolejna kopia w Zebranych.
+   */
+  const commit = useCallback(
+    (asked = false): boolean => {
+      clearTimeout(idleTimer.current);
+      clearTimeout(maxTimer.current);
+      maxTimer.current = undefined;
+      const text = latest.current;
+      if (text === committed.current) return true;
+      // Dłuższego tekstu biblioteka nie przyjmie przy żadnej próbie; autor widzi o tym stałą uwagę.
+      if (text.length > MAX_TEXT) return false;
+      if (text === refusedText.current && !asked) return false;
+      const revisionId = newId();
+      const origin: Origin = aiFixes.current > 0 ? "ai" : "editor";
+      const reason = sync().dispatch("work.revised", {
+        workId,
+        revisionId,
+        baseRevisionId: base.current,
+        text,
+        origin,
+        ...(aiFixes.current > 0 ? { note: `Korekta: ${plural(aiFixes.current, "poprawka", "poprawki", "poprawek")}` } : {}),
+      });
+      if (reason) {
+        sync().notify(reason);
+        return false;
+      }
+      committed.current = text;
+      base.current = revisionId;
+      seen.current.add(revisionId);
+      aiFixes.current = 0;
+      refusedText.current = null;
+      setRefused(false);
+      setDirty(false);
+      setIncoming(false);
+      return true;
+    },
+    [workId],
+  );
 
   // Trafienia wyszukiwania w tym tekście. Bieżące to zawsze to, przy którym stoi kursor.
-  const highlighter = useMemo(() => (find ? highlighterFor(find) : null), [find]);
+  const highlighter = useMemo(() => (find ? highlighterFor(find, workId, at) : null), [find, workId, at]);
   const [hitCount, setHitCount] = useState(0);
   const [activeHit, setActiveHit] = useState(-1);
   const hitsTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -138,11 +164,17 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
   const underCursor = useCallback((ranges: Range[], cursor: number) => ranges.findIndex(([from, to]) => from <= cursor && cursor <= to), []);
 
   useEffect(() => {
+    let marked = false;
     paintHits((ranges) => {
+      marked = true;
       if (at === undefined) return 0;
       const index = ranges.findIndex(([, to]) => to > at);
       return index < 0 ? ranges.length - 1 : index;
     }, true);
+    // Nie ma czego wyróżnić, a adres wskazuje miejsce: źródło odpowiedzi bez dosłownego cytatu albo
+    // trafienie, którego po zmianie tekstu już nie widać. Miejsce podane wprost w adresie wygrywa
+    // z zapamiętanym, bo edytor ustawił tamto, zanim doszło do tego wołania.
+    if (!marked && at !== undefined) editor.current?.reveal(at, at);
     return () => clearTimeout(hitsTimer.current);
   }, [paintHits, at]);
 
@@ -161,6 +193,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
       latest.current = text;
       setWords(countWords(text));
       setDirty(text !== committed.current);
+      setTooLong(text.length > MAX_TEXT);
       clearTimeout(idleTimer.current);
       idleTimer.current = setTimeout(commit, IDLE_SAVE_MS);
       maxTimer.current ??= setTimeout(commit, MAX_UNSAVED_MS);
@@ -172,9 +205,57 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
     [commit, highlighter, paintHits, underCursor],
   );
 
+  /** Podmienia treść edytora na wersję z biblioteki; od tej chwili to ona jest podstawą dalszego pisania. */
+  const show = useCallback(
+    (text: string, revisionId: string) => {
+      clearTimeout(idleTimer.current);
+      clearTimeout(maxTimer.current);
+      maxTimer.current = undefined;
+      editor.current?.setText(text);
+      latest.current = text;
+      committed.current = text;
+      base.current = revisionId;
+      seen.current.add(revisionId);
+      // Poprawki Claude i odmowa serwera dotyczyły treści, której w edytorze już nie ma.
+      aiFixes.current = 0;
+      refusedText.current = null;
+      setRefused(false);
+      setTooLong(false);
+      setWords(countWords(text));
+      setDirty(false);
+      setIncoming(false);
+      paintHits(underCursor, false);
+    },
+    [paintHits, underCursor],
+  );
+
+  /** Tytuł w trakcie wpisywania; `null` — pole pokazuje tytuł z biblioteki, także zmieniony gdzie indziej. */
+  const [titleDraft, setTitleDraft] = useState<string | null>(null);
+  const typedTitle = useRef<string | null>(null);
+  /** Tytuł, który pole pokazywało, zanim autor zaczął w nim pisać. */
+  const titleBefore = useRef(work.title);
+  /**
+   * Zapisuje tytuł z pola, o ile autor sam go zmienił: pole otwarte przed zmianą tytułu na innym
+   * urządzeniu nie może przywrócić dawnego. `left` — autor opuścił pole, więc wraca ono do tytułu z biblioteki.
+   */
+  const saveTitle = useCallback(
+    (left: boolean) => {
+      const typed = typedTitle.current;
+      if (typed === null) return;
+      const title = typed.trim();
+      if (title !== titleBefore.current && act("work.updated", { workId, title })) titleBefore.current = title;
+      if (!left) return;
+      typedTitle.current = null;
+      setTitleDraft(null);
+    },
+    [workId],
+  );
+
   // Zapis przy wyjściu z utworu i gdy karta lub aplikacja znika z ekranu.
   useEffect(() => {
     const flush = () => {
+      // Wyjście „wstecz” nie zdejmuje fokusu z pola tytułu, więc tytuł w trakcie wpisywania zapisuje się tutaj.
+      saveTitle(false);
       commit();
       sync().persistNow();
     };
@@ -190,23 +271,26 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
       // Po zapisie i po zmianie trasy: nowy wpis, w którym nic nie powstało, nie zostaje w bibliotece.
       setTimeout(() => dropIfUntouched(workId), 0);
     };
-  }, [commit]);
+  }, [commit, saveTitle]);
 
   // Nowa wersja z innego urządzenia: wczytaj ją, chyba że tutaj są niezapisane zmiany.
   useEffect(() => {
     if (work.headRevisionId === base.current) return;
-    if (latest.current === committed.current) {
-      editor.current?.setText(work.text);
-      latest.current = work.text;
-      committed.current = work.text;
+    if (seen.current.has(work.headRevisionId)) {
+      // Biblioteka wróciła do wersji, którą ten edytor miał już za sobą: serwer nie przyjął tego, co stąd
+      // wyszło. Treść zostaje na ekranie, a następny zapis oprze się na tym, co serwer naprawdę ma.
       base.current = work.headRevisionId;
-      setWords(countWords(work.text));
-      setIncoming(false);
-      paintHits(underCursor, false);
-    } else {
-      setIncoming(true);
+      if (latest.current === committed.current && latest.current !== work.text) {
+        refusedText.current = latest.current;
+        setRefused(true);
+      }
+      committed.current = work.text;
+      setDirty(latest.current !== work.text);
+      return;
     }
-  }, [work.headRevisionId, work.text, paintHits, underCursor]);
+    if (latest.current === committed.current) show(work.text, work.headRevisionId);
+    else setIncoming(true);
+  }, [work.headRevisionId, work.text, show]);
 
   // Odświeżanie napisu „zapisano … temu”.
   useEffect(() => {
@@ -214,26 +298,32 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
     return () => clearInterval(timer);
   }, []);
 
-  const history = useRevisions(work, panel === "history", refresh);
+  // Porównanie wersji potrzebuje listy także wtedy, gdy panel historii jest schowany (wąski ekran).
+  const history = useRevisions(work, panel === "history" || selectedRevision !== null, refresh);
   const shelf = useMemo(() => shelfViews(library).find((s) => s.name === work.shelf), [library, work.shelf]);
   const place = useMemo(() => placeOf(library, shelf, work), [library, shelf, work]);
   const focus = shell.focus;
   const shelfRoute: Route = shelf ? { name: "shelf", shelf: shelf.name } : { name: "home" };
 
-  const update = (patch: { title?: string; date?: string | null }) => act("work.updated", { workId, ...patch });
+  const update = (patch: { date?: string | null }) => act("work.updated", { workId, ...patch });
 
   const takeIncoming = () => {
-    editor.current?.setText(work.text);
-    latest.current = work.text;
-    committed.current = work.text;
+    if (latest.current === committed.current) return show(work.text, work.headRevisionId);
+    // Najpierw treść z edytora staje się wersją — na wierzchu tamtej, bo autor właśnie rozstrzyga między
+    // nimi — a dopiero potem wraca tamta. Obie zostają w historii.
     base.current = work.headRevisionId;
-    clearTimeout(idleTimer.current);
-    clearTimeout(maxTimer.current);
-    maxTimer.current = undefined;
-    setWords(countWords(work.text));
-    setDirty(false);
-    setIncoming(false);
-    paintHits(underCursor, false);
+    if (!commit(true)) return;
+    const revisionId = newId();
+    const reason = sync().dispatch("work.revised", { workId, revisionId, baseRevisionId: base.current, text: work.text, origin: "restore", note: "Wczytano wersję z innego urządzenia" });
+    if (reason) sync().notify(reason);
+    else show(work.text, revisionId);
+  };
+
+  const keepMine = () => {
+    // Treść z edytora ma zostać nowszą także wtedy, gdy autor cofnął w niej wszystko do ostatniego zapisu.
+    if (latest.current === committed.current) committed.current = work.text;
+    if (latest.current === committed.current) show(work.text, work.headRevisionId);
+    else commit(true);
   };
 
   const toggle = (name: PanelName) => {
@@ -260,19 +350,29 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
   }, [focus, setFocus]);
 
   const trash = () => {
+    saveTitle(true);
     commit();
+    // Kosz nie pokazuje tekstu, w którym nic nie powstało, więc komunikat nie obiecuje jego przywrócenia.
+    const blank = isBlankWork(entryOf(sync().getState().library.works, workId) ?? work);
     if (!act("work.trashed", { workId })) return;
-    sync().notify(`„${work.title || "Bez tytułu"}” jest w koszu. Przywrócisz go w Ustawieniach.`);
+    sync().notify(blank ? "Pusty tekst został usunięty." : `„${work.title || "Bez tytułu"}” jest w koszu. Przywrócisz go w Ustawieniach.`);
     go(shelfRoute);
   };
 
-  const status = dirty
-    ? "Piszesz… zapis za chwilę"
-    : link === "online"
-      ? pendingCount > 0
-        ? "Wysyłam na serwer…"
-        : `Zapisano ${formatRelative(work.updatedAt)}`
-      : "Zapisano na tym urządzeniu";
+  // Kopia nieprzyjętej wersji, którą synchronizacja odłożyła do Zebranych.
+  const rescued = refused && Object.values(library.captures).some((capture) => capture.status === "ready" && capture.text === refusedText.current?.trim());
+
+  const status = tooLong
+    ? "Tekst jest za długi i nie zapisuje się"
+    : refused && dirty
+      ? "Ta wersja nie jest zapisana"
+      : dirty
+        ? "Piszesz… zapis za chwilę"
+        : link === "online"
+          ? pendingCount > 0
+            ? "Wysyłam na serwer…"
+            : `Zapisano ${formatRelative(work.updatedAt)}`
+          : "Zapisano na tym urządzeniu";
 
   const step = (target: Work | undefined, label: string, Icon: typeof ChevronLeft) => (
     <Tooltip>
@@ -380,15 +480,17 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
             </div>
             <div className="flex flex-wrap items-center gap-x-3 px-2 md:px-4">
               <input
-                key={`title-${work.id}`}
                 className="min-w-0 flex-1 rounded-md bg-transparent px-2 py-1 font-serif text-xl font-semibold placeholder:text-ink-3 hover:bg-muted focus:bg-muted focus:outline-none md:text-2xl"
-                defaultValue={work.title}
+                value={titleDraft ?? work.title}
                 placeholder="Tytuł"
-                aria-label="Tytuł utworu"
-                onBlur={(event) => {
-                  const title = event.target.value.trim();
-                  if (title !== work.title) update({ title });
+                aria-label="Tytuł tekstu"
+                maxLength={300}
+                onChange={(event) => {
+                  if (typedTitle.current === null) titleBefore.current = work.title;
+                  typedTitle.current = event.target.value;
+                  setTitleDraft(event.target.value);
                 }}
+                onBlur={() => saveTitle(true)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") {
                     event.currentTarget.blur();
@@ -444,8 +546,11 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
               type="button"
               className="btn"
               onClick={() => {
+                // Jak przy wyborze wersji z listy: to, co autor właśnie napisał, najpierw staje się wersją.
+                commit();
                 setFocus(false);
-                setPanel("history");
+                // Na węższym ekranie panel zasłoniłby porównanie, o które autor prosi.
+                setPanel(window.matchMedia("(max-width: 1279px)").matches ? null : "history");
                 setSelectedRevision(work.conflict?.otherRevisionId ?? null);
               }}
             >
@@ -462,9 +567,26 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
             <button type="button" className="btn" onClick={takeIncoming}>
               Wczytaj tamtą
             </button>
-            <button type="button" className="btn" onClick={commit}>
+            <button type="button" className="btn" onClick={keepMine}>
               Zapisz moją jako nowszą
             </button>
+          </Banner>
+        )}
+        {refused && dirty && (
+          <Banner>
+            <span>
+              Serwer nie przyjął tej wersji tekstu{rescued ? "; jej kopia czeka w Zebranych" : ""}. To, co widzisz, zostaje w edytorze, a następna zmiana zapisze się jako nowa wersja.
+            </span>
+            <button type="button" className="btn" onClick={() => commit(true)}>
+              Zapisz ponownie
+            </button>
+          </Banner>
+        )}
+        {tooLong && (
+          <Banner>
+            <span>
+              Ten tekst jest za długi, żeby go zapisać: ma ponad {formatNumber(MAX_TEXT)} znaków. Podziel go na mniejsze teksty — dopóki tego nie zrobisz, zmiany zostają tylko w tym oknie.
+            </span>
           </Banner>
         )}
 
@@ -481,15 +603,12 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
                 currentText={latest.current}
                 onBack={() => setSelectedRevision(null)}
                 onLabeled={() => setTimeout(() => setRefresh((n) => n + 1), 800)}
+                // Wybór wersji najpierw zapisuje treść edytora. Gdy to się nie udało (odmowa serwera, za długi tekst),
+                // przywrócona wersja zajęłaby miejsce jedynego egzemplarza.
+                blocked={dirty ? "To, co jest teraz w edytorze, nie zapisało się. Przywrócenie tej wersji by to skasowało." : null}
                 onRestored={(text, revisionId) => {
-                  editor.current?.setText(text);
-                  latest.current = text;
-                  committed.current = text;
-                  base.current = revisionId;
-                  setWords(countWords(text));
-                  setDirty(false);
+                  show(text, revisionId);
                   setSelectedRevision(null);
-                  paintHits(underCursor, false);
                 }}
               />
             </div>
@@ -587,50 +706,102 @@ function placeOf(library: Parameters<typeof manuscript>[0], shelf: ShelfView | u
 
 const ROLES: WorkRole[] = ["manuscript", "note", "cut"];
 
+/** Granice pola daty: rok ma cztery cyfry. */
+const MIN_DATE = "1000-01-01";
+const MAX_DATE = "9999-12-31";
+
 /**
- * Data wpisu w nagłówku. Przy wpisywaniu roku z klawiatury przeglądarka podaje po drodze
- * daty z roku 2, 20 i 201; zapisuje się dopiero pełny rok, żeby historia nie zbierała pomyłek.
+ * Wartość pola daty, którą wolno zapisać: `null`, gdy autor pole wyczyścił, a `undefined`, gdy przeglądarka
+ * uznaje wpis za błędny albo niedokończony. Przy wpisywaniu roku z klawiatury przeglądarka podaje po drodze
+ * daty z roku 2, 20 i 202; tekst datowany na taki rok psuje statystyki.
+ */
+function dateFrom(field: HTMLInputElement): string | null | undefined {
+  if (!field.validity.valid) return undefined;
+  if (field.value === "") return null;
+  return isIsoDate(field.value) && field.value >= MIN_DATE && field.value <= MAX_DATE ? field.value : undefined;
+}
+
+/**
+ * Data wpisu w nagłówku. Zapisuje się dopiero, gdy autor opuści pole albo zatwierdzi je Enterem:
+ * w trakcie wpisywania pole przechodzi przez daty, których autor nie miał na myśli.
  */
 function EntryDate({ value, onCommit }: { value: string | null; onCommit(date: string | null): void }) {
   const [draft, setDraft] = useState<string | null>(null);
+  /** Ostatnia poprawna wartość wpisana w pole i jeszcze niezapisana. */
+  const typed = useRef<string | null | undefined>(undefined);
+  const stored = useRef(value);
+  stored.current = value;
+  const commitRef = useRef(onCommit);
+  commitRef.current = onCommit;
+  const save = useCallback(() => {
+    const next = typed.current;
+    typed.current = undefined;
+    if (next !== undefined && next !== stored.current) commitRef.current(next);
+  }, []);
+  // Wyjście „wstecz” nie zdejmuje fokusu z pola, a po wyborze dnia z kalendarza kursor w nim zostaje:
+  // data zapisuje się także wtedy, gdy znika pole albo cała aplikacja, tak jak tytuł w trakcie wpisywania.
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === "hidden") save();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", save);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", save);
+      save();
+    };
+  }, [save]);
   return (
     <input
       type="date"
       aria-label="Data wpisu"
       className="h-8 shrink-0 rounded-md bg-transparent px-2 text-sm text-muted-foreground hover:bg-muted focus:bg-muted focus:outline-none"
+      min={MIN_DATE}
+      max={MAX_DATE}
       value={draft ?? value ?? ""}
       onChange={(event) => {
-        const next = event.target.value;
-        if (next !== "" && next < "1000") return setDraft(next);
-        setDraft(null);
-        if (next !== (value ?? "")) onCommit(next || null);
+        typed.current = dateFrom(event.target);
+        setDraft(event.target.value);
       }}
-      onBlur={() => setDraft(null)}
+      onBlur={() => {
+        save();
+        setDraft(null);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") save();
+      }}
     />
   );
 }
 
 function DetailsDialog({ work, shelf, onClose }: { work: Work; shelf: ShelfView | undefined; onClose(): void }) {
-  const [synopsis, setSynopsis] = useState(work.synopsis ?? "");
-  const [tags, setTags] = useState(work.tags.join(", "));
-  const [date, setDate] = useState(work.date ?? "");
-  const [time, setTime] = useState(work.time ?? "");
-  const [place, setPlace] = useState(work.place ?? "");
-  const [role, setRole] = useState<WorkRole>(work.role ?? "manuscript");
+  // Wartości z chwili otwarcia okna. Zapisują się tylko pola, które autor sam zmienił: to, co w tym czasie
+  // zmieniło inne urządzenie, zostaje nietknięte.
+  const [initial] = useState(() => ({ synopsis: work.synopsis ?? "", tags: work.tags, date: work.date, time: work.time ?? "", place: work.place ?? "", role: work.role ?? ("manuscript" as WorkRole) }));
+  const [synopsis, setSynopsis] = useState(initial.synopsis);
+  const [tags, setTags] = useState(initial.tags.join(", "));
+  const [date, setDate] = useState(initial.date ?? "");
+  const [time, setTime] = useState(initial.time);
+  const [place, setPlace] = useState(initial.place);
+  const [role, setRole] = useState<WorkRole>(initial.role);
+  const dateField = useRef<HTMLInputElement>(null);
 
   const save = (event: FormEvent) => {
     event.preventDefault();
     const nextTags = [...new Set(tags.split(",").map((tag) => tag.trim().replace(/^#/, "")).filter(Boolean))];
-    const ok = act("work.updated", {
-      workId: work.id,
-      ...(synopsis.trim() !== (work.synopsis ?? "") ? { synopsis: synopsis.trim() } : {}),
-      ...(nextTags.join("\n") !== work.tags.join("\n") ? { tags: nextTags } : {}),
-      ...((date || null) !== work.date ? { date: date || null } : {}),
-      ...(time !== (work.time ?? "") ? { time: time || null } : {}),
-      ...(place.trim() !== (work.place ?? "") ? { place: place.trim() || null } : {}),
-      ...(role !== (work.role ?? "manuscript") ? { role } : {}),
-    });
-    if (ok) onClose();
+    // Data błędna albo niedokończona nie zapisuje się wcale.
+    const nextDate = dateField.current ? dateFrom(dateField.current) : undefined;
+    const changed = {
+      ...(synopsis.trim() !== initial.synopsis ? { synopsis: synopsis.trim() } : {}),
+      ...(nextTags.join("\n") !== initial.tags.join("\n") ? { tags: nextTags } : {}),
+      ...(nextDate !== undefined && nextDate !== initial.date ? { date: nextDate } : {}),
+      ...(time !== initial.time ? { time: time || null } : {}),
+      ...(place.trim() !== initial.place ? { place: place.trim() || null } : {}),
+      ...(role !== initial.role ? { role } : {}),
+    };
+    // „Zapisz” bez żadnej zmiany tylko zamyka okno: puste zdarzenie nie trafia do dziennika.
+    if (Object.keys(changed).length === 0 || act("work.updated", { workId: work.id, ...changed })) onClose();
   };
 
   return (
@@ -648,7 +819,7 @@ function DetailsDialog({ work, shelf, onClose }: { work: Work; shelf: ShelfView 
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="work-date">Data</Label>
-            <Input id="work-date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            <Input ref={dateField} id="work-date" type="date" min={MIN_DATE} max={MAX_DATE} value={date} onChange={(e) => setDate(e.target.value)} />
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="work-time">Godzina</Label>

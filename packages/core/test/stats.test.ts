@@ -3,7 +3,7 @@ process.env.TZ = "Europe/Warsaw";
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type AnyDraftEvent, type Library, aiStats, apply, emptyLibrary, streaks, validate, writingDevices, writingStats } from "../src/index.ts";
+import { type AnyDraftEvent, type Library, aiStats, apply, dailyWords, dayKey, daysBetween, emptyLibrary, shiftDay, streaks, validate, writingDevices, writingStats } from "../src/index.ts";
 
 let n = 0;
 function ev<T extends AnyDraftEvent["type"]>(type: T, payload: Extract<AnyDraftEvent, { type: T }>["payload"], at: string, device = "Komputer"): AnyDraftEvent {
@@ -197,4 +197,64 @@ test("zapisek z kartki albo nagrania liczy się pod datą wpisu, a poprawki w dn
   assert.equal(writingStats(lib, { from: "2026-12-01", to: "2026-12-21" }).created, 2);
   assert.equal(writingStats(lib, { from: "2026-11-01", to: "2026-11-30" }).created, 1);
   assert.equal(streaks(lib, "2026-12-21").today, 85);
+});
+
+test("dzień ma zawsze czterocyfrowy rok i daje się odczytać z powrotem", () => {
+  // rok wpisany z literówką („202” zamiast „2026”) i skraje tego, co przyjmuje `validate`
+  for (const day of ["0001-01-01", "0099-12-31", "0202-05-01", "0999-12-31", "1000-01-01", "2026-12-22", "9999-12-31"]) {
+    const date = new Date(`${day}T12:00:00`);
+    assert.equal(dayKey(date), day);
+    assert.equal(shiftDay(shiftDay(day, -1), 1), day);
+    assert.ok(!Number.isNaN(new Date(`${shiftDay(day, -1)}T12:00:00`).getTime()), `dzień przed ${day} jest datą`);
+  }
+  assert.equal(shiftDay("0100-03-01", -1), "0100-02-28");
+  assert.equal(shiftDay("0999-12-31", 1), "1000-01-01");
+});
+
+test("tekst z datą sprzed roku 1000 nie psuje statystyk", () => {
+  const lib = fold([
+    ev("shelf.set", { shelf: "Sennik", kind: "journal" }, "2026-12-01T08:00:00.000Z"),
+    // rok wpisany jako „202”
+    created("pomyłka", "Sennik", 30, "2026-12-20T10:00:00.000Z", { origin: "import", date: "0202-05-01" }),
+    created("pierwszy", "Sennik", 10, "2026-12-20T11:00:00.000Z", { origin: "import", date: "0001-01-01" }),
+    created("nowy", "Sennik", 40, "2026-12-21T10:00:00.000Z"),
+  ]);
+  const run = streaks(lib, "2026-12-22");
+  assert.equal(run.firstDay, "0001-01-01");
+  assert.equal(run.longestEnd, "0001-01-01");
+  assert.deepEqual([...dailyWords(lib).keys()].sort(), ["0001-01-01", "0202-05-01", "2026-12-21"]);
+  for (const day of dailyWords(lib).keys()) assert.ok(!Number.isNaN(new Date(`${day}T12:00:00`).getTime()), `${day} jest datą`);
+  const early = writingStats(lib, { from: "0202-04-30", to: "0202-05-02" });
+  assert.deepEqual(early.days.map((day) => [day.day, day.words]), [["0202-04-30", 0], ["0202-05-01", 30], ["0202-05-02", 0]]);
+});
+
+test("całość sięga najwyżej sto lat wstecz i zostawia najnowsze dni, nie najstarsze", () => {
+  const lib = fold([
+    created("dawny", "Sennik", 120, "2026-11-01T10:00:00.000Z", { origin: "import", date: "1925-03-01" }),
+    created("nowy", "Sennik", 50, "2026-11-30T10:00:00.000Z"),
+  ]);
+  const all = writingStats(lib, { from: streaks(lib, "2026-12-21").firstDay ?? "", to: "2026-12-21" });
+  assert.equal(all.days.at(-1)?.day, "2026-12-21");
+  assert.equal(all.days.length, 36_600);
+  assert.equal(all.days[0]?.day, shiftDay("2026-12-21", -36_599));
+  assert.equal(all.total, 50);
+  // krótszy zakres zostaje nietknięty, a odwrócony jest pusty
+  assert.deepEqual(daysBetween("2026-12-19", "2026-12-21"), ["2026-12-19", "2026-12-20", "2026-12-21"]);
+  assert.deepEqual(daysBetween("2026-12-22", "2026-12-21"), []);
+});
+
+test("serie liczą się także dla jednego zbioru i jednego urządzenia", () => {
+  const lib = fold([
+    created("a", "Powieść", 10, "2026-03-01T10:00:00.000Z"),
+    revised("a", 20, "2026-03-02T10:00:00.000Z"),
+    revised("a", 30, "2026-03-03T10:00:00.000Z", { device: "Telefon" }),
+    created("s", "Sennik", 5, "2026-03-03T11:00:00.000Z", { device: "Telefon" }),
+    revised("s", 12, "2026-03-04T11:00:00.000Z", { device: "Telefon" }),
+  ]);
+  assert.deepEqual(streaks(lib, "2026-03-04"), { current: 4, longest: 4, longestEnd: "2026-03-04", today: 7, firstDay: "2026-03-01" });
+  assert.deepEqual(streaks(lib, "2026-03-04", { shelf: "Powieść" }), { current: 3, longest: 3, longestEnd: "2026-03-03", today: 0, firstDay: "2026-03-01" });
+  assert.deepEqual(streaks(lib, "2026-03-04", { shelf: "Sennik" }), { current: 2, longest: 2, longestEnd: "2026-03-04", today: 7, firstDay: "2026-03-03" });
+  assert.deepEqual(streaks(lib, "2026-03-04", { device: "Komputer" }), { current: 0, longest: 2, longestEnd: "2026-03-02", today: 0, firstDay: "2026-03-01" });
+  assert.deepEqual(streaks(lib, "2026-03-04", { shelf: "Powieść", device: "Telefon" }), { current: 1, longest: 1, longestEnd: "2026-03-03", today: 0, firstDay: "2026-03-03" });
+  assert.deepEqual([...dailyWords(lib, { shelf: "Sennik" })], [["2026-03-03", 5], ["2026-03-04", 7]]);
 });

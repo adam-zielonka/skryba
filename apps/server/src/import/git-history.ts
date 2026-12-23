@@ -144,6 +144,7 @@ export function planGitImport(files: HeadFile[], changes: Change[], options: Git
   const events: AnyDraftEvent[] = [];
   let revisions = 0;
   const shelves = new Map<string, { works: string[]; dated: boolean }>();
+  const repeats = new Map<string, number>();
   for (const unit of units) {
     const current = normalizeText(unit.text);
     const last = unit.versions[unit.versions.length - 1];
@@ -151,7 +152,13 @@ export function planGitImport(files: HeadFile[], changes: Change[], options: Git
       unit.versions.push({ at: last && last.at > options.headAt ? last.at : options.headAt, note: "Stan z repozytorium", text: current });
     }
     const collides = (byKey.get(unit.key)?.length ?? 0) > 1;
-    const workId = `g-${hash(options.sourceId, unit.kind, unit.key, collides ? `${unit.date ?? ""}|${unit.path}` : "")}`;
+    const identity = [options.sourceId, unit.kind, unit.key, collides ? `${unit.date ?? unit.written ?? ""}|${unit.path}` : ""];
+    // Dwie sekcje jednego pliku pod tym samym nagłówkiem: druga i następne dostają numer. Bez niego
+    // miałyby identyfikator pierwszej i biblioteka przyjęłaby tylko ją. Pierwsza zostaje bez numeru,
+    // więc teksty zaimportowane wcześniej zachowują swoje identyfikatory.
+    const repeat = (repeats.get(identity.join("\n")) ?? 0) + 1;
+    repeats.set(identity.join("\n"), repeat);
+    const workId = `g-${hash(...identity, ...(repeat > 1 ? [`#${repeat}`] : []))}`;
     const shelf = shelves.get(unit.shelf) ?? { works: [], dated: true };
     shelf.works.push(workId);
     // Data w nagłówku sekcji (np. data snu) odróżnia dziennik od zwykłego zbioru tekstów.

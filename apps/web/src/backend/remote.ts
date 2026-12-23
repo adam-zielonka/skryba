@@ -10,6 +10,9 @@ import type {
 } from "@skryba/core";
 import { type Backend, BackendError, type LinkStatus } from "./types.ts";
 
+/** Po tylu nieudanych z rzędu próbach otwarcia kanału, przy serwerze, który odpowiada, aplikacja mówi o tym autorowi. */
+const BLOCKED_ATTEMPTS = 3;
+
 /** Błąd oznaczający, że sesja Cloudflare Access wygasła i trzeba zalogować się ponownie. */
 export class AuthExpired extends BackendError {
   constructor() {
@@ -86,6 +89,8 @@ export const remoteBackend: Backend = {
     let socket: WebSocket | null = null;
     let closed = false;
     let attempt = 0;
+    /** Ile razy z rzędu kanał zamknął się bez jednego słowa od serwera, choć serwer odpowiadał. */
+    let silent = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     const open = () => {
@@ -94,8 +99,11 @@ export const remoteBackend: Backend = {
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
       const ws = new WebSocket(url);
       socket = ws;
+      let heard = false;
       ws.onmessage = (message) => {
         const parsed = JSON.parse(String(message.data)) as ServerMessage;
+        heard = true;
+        silent = 0;
         if (parsed.t === "hello") {
           attempt = 0;
           onStatus("online");
@@ -107,7 +115,12 @@ export const remoteBackend: Backend = {
         socket = null;
         // Zerwane połączenie to albo brak sieci, albo wygasłe logowanie: sprawdź, które.
         void request<ServerInfo>("/api/info").then(
-          () => onStatus("offline"),
+          () => {
+            // Trzecia możliwość: serwer jest i odpowiada, tylko kanału nie otwiera (odmawia on sam
+            // albo pośrednik przed nim). Bez tej wiadomości aplikacja wyglądałaby na odciętą od sieci.
+            if (!heard) silent += 1;
+            onStatus("offline", silent >= BLOCKED_ATTEMPTS);
+          },
           (error) => onStatus(error instanceof AuthExpired ? "auth" : "offline"),
         );
         attempt += 1;
@@ -138,10 +151,10 @@ export const remoteBackend: Backend = {
   },
 
   async revisions(workId) {
-    return (await request<RevisionList>(`/api/works/${workId}/revisions`)).revisions;
+    return (await request<RevisionList>(`/api/works/${encodeURIComponent(workId)}/revisions`)).revisions;
   },
   async revisionText(workId, revisionId) {
-    return (await request<RevisionText>(`/api/works/${workId}/revisions/${revisionId}`)).text;
+    return (await request<RevisionText>(`/api/works/${encodeURIComponent(workId)}/revisions/${encodeURIComponent(revisionId)}`)).text;
   },
   uploadBlob: (blob: Blob, name: string) =>
     request<BlobRef>("/api/blobs", {
@@ -149,9 +162,9 @@ export const remoteBackend: Backend = {
       headers: { "Content-Type": blob.type, "X-Filename": encodeURIComponent(name) },
       body: blob,
     }),
-  blobUrl: (sha) => `/api/blobs/${sha}`,
+  blobUrl: (sha) => `/api/blobs/${encodeURIComponent(sha)}`,
   async processCapture(captureId) {
-    await post(`/api/captures/${captureId}/process`, {});
+    await post(`/api/captures/${encodeURIComponent(captureId)}/process`, {});
   },
   proofread: (workId, text) => postSlow("/api/ai/proofread", { workId, text }),
   define: (word, context) => postSlow("/api/ai/define", { word, context }),

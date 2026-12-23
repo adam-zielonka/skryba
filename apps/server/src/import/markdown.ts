@@ -1,4 +1,4 @@
-import { fold } from "@skryba/core";
+import { fold, isIsoDate } from "@skryba/core";
 
 /**
  * Rozbiór plików Markdown na „jednostki”, czyli przyszłe utwory.
@@ -14,6 +14,11 @@ export interface Unit {
   title: string;
   /** Data z nagłówka (RRRR-MM-DD), jeśli nagłówek ją zawiera. */
   date: string | null;
+  /**
+   * Data tak, jak stała w nagłówku, gdy takiego dnia nie ma w kalendarzu (31.02). Wchodzi tylko
+   * do identyfikatorów, żeby tekst zaimportowany dawniej z taką datą nie pojawił się drugi raz.
+   */
+  written?: string;
   text: string;
 }
 
@@ -45,12 +50,19 @@ export function keyOf(title: string, date: string | null): string {
   return folded || date || "";
 }
 
-function splitHeading(heading: string): { title: string; date: string | null } {
-  const match = HEADING_DATE.exec(heading.trim());
-  if (!match) return { title: heading.trim(), date: null };
+function splitHeading(heading: string): Pick<Unit, "title" | "date" | "key" | "written"> {
+  const whole = heading.trim();
+  const match = HEADING_DATE.exec(whole);
+  if (!match) return { title: whole, date: null, key: keyOf(whole, null) };
   const [, day = "", month = "", year = "", rest = ""] = match;
   const date = `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
-  return { title: rest.trim(), date: Number.isNaN(Date.parse(date)) ? null : date };
+  const title = rest.trim();
+  if (isIsoDate(date)) return { title, date, key: keyOf(title, date) };
+  // Takiego dnia nie ma (31.02, miesiąc 13), więc biblioteka nie przyjmie go jako daty. Cały
+  // nagłówek zostaje tytułem, żeby zapis autora nie zniknął. Klucz liczy się jak dawniej, kiedy
+  // dzień spoza miesiąca uchodził za datę, a miesiąc spoza roku już nie.
+  const lenient = !Number.isNaN(Date.parse(date));
+  return { title: whole, date: null, key: keyOf(title, lenient ? date : null), ...(lenient ? { written: date } : {}) };
 }
 
 function baseName(path: string): string {
@@ -77,8 +89,7 @@ export function sectionUnits(content: string): { preamble: string; sections: Uni
   const parts = text.split(/^##\s+(.+)$/m);
   const sections: Unit[] = [];
   for (let i = 1; i < parts.length; i += 2) {
-    const { title, date } = splitHeading(parts[i] ?? "");
-    sections.push({ kind: "section", key: keyOf(title, date), title, date, text: normalizeText(parts[i + 1] ?? "") });
+    sections.push({ kind: "section", ...splitHeading(parts[i] ?? ""), text: normalizeText(parts[i + 1] ?? "") });
   }
   return { preamble: normalizeText(parts[0] ?? ""), sections };
 }

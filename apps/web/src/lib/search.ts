@@ -32,8 +32,12 @@ export function searchLibrary(query: string, options: SearchOptions = {}): Searc
   return fresh().search(query, options);
 }
 
-export function highlighterFor(query: string): Highlighter {
-  return fresh().highlighter(query);
+/**
+ * Opis trafień do wyróżnienia w otwartym tekście, w tym czytaniu zapytania, w jakim tekst trafił
+ * na listę wyników. `at` to miejsce trafienia wybranego na liście, jeśli adres je podaje.
+ */
+export function highlighterFor(query: string, workId: string, at?: number): Highlighter {
+  return fresh().highlighterIn(query, workId, at);
 }
 
 const RECENT_KEY = "skryba.szukane";

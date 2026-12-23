@@ -1,6 +1,6 @@
 import { BookOpenText, CalendarDays, Check, FolderInput, FolderOpen, MoreHorizontal, Settings2, Trash2, X } from "lucide-react";
-import { type FormEvent, type ReactNode, useMemo, useState } from "react";
-import { type ShelfKind, type ShelfView, shelfViews } from "@skryba/core";
+import { type FormEvent, type ReactNode, useMemo, useRef, useState } from "react";
+import { type ShelfKind, type ShelfView, entryOf, isBlankWork, shelfViews } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -109,9 +109,19 @@ export function SelectionBar({ selection, visible, from, kind }: { selection: Se
           size="sm"
           disabled={ids.length === 0}
           onClick={() => {
-            let count = 0;
-            for (const workId of ids) if (act("work.trashed", { workId })) count++;
-            sync().notify(`${plural(count, "tekst trafił", "teksty trafiły", "tekstów trafiło")} do kosza. Przywrócisz je w Ustawieniach.`);
+            // Pustych tekstów kosz nie pokazuje, więc obietnica przywrócenia dotyczy tylko pozostałych.
+            let kept = 0;
+            let blank = 0;
+            for (const workId of ids) {
+              const work = entryOf(sync().getState().library.works, workId);
+              if (!act("work.trashed", { workId })) continue;
+              if (work && isBlankWork(work)) blank++;
+              else kept++;
+            }
+            const said: string[] = [];
+            if (kept > 0) said.push(`${plural(kept, "tekst trafił", "teksty trafiły", "tekstów trafiło")} do kosza. Przywrócisz ${kept === 1 ? "go" : "je"} w Ustawieniach.`);
+            if (blank > 0) said.push(`${plural(blank, "pusty tekst został usunięty", "puste teksty zostały usunięte", "pustych tekstów zostało usuniętych")}.`);
+            if (said.length > 0) sync().notify(said.join(" "));
             selection.stop();
           }}
         >
@@ -299,6 +309,7 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
   const [subtitle, setSubtitle] = useState(meta?.subtitle ?? "");
   const [goalWords, setGoalWords] = useState(meta?.goal ? String(meta.goal.words) : "");
   const [deadline, setDeadline] = useState(meta?.goal?.deadline ?? "");
+  const deadlineField = useRef<HTMLInputElement>(null);
 
   const target = name.trim();
   const taken = target !== shelf.name && shelfViews(library).some((s) => s.name === target);
@@ -307,6 +318,12 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
   const save = (event: FormEvent) => {
     event.preventDefault();
     if (!target || taken) return;
+    // Data niepełna albo spoza kalendarza wraca z pola jako pusty tekst, a rok z literówką jako data
+    // sprzed tysiąca lat. Żadnej z nich nie bierzemy za termin (ani za jego brak): autor ma ją poprawić.
+    if (deadlineField.current && !deadlineField.current.validity.valid) {
+      deadlineField.current.reportValidity();
+      return;
+    }
     const ok = act("shelf.set", {
       shelf: shelf.name,
       kind,
@@ -363,7 +380,7 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
                 <Input id="shelf-goal" inputMode="numeric" value={goalWords} onChange={(e) => setGoalWords(e.target.value.replace(/[^\d\s]/g, ""))} placeholder="np. 60000" />
               </Field>
               <Field label="Termin" htmlFor="shelf-deadline" hint="Z terminem Skryba policzy, ile słów dziennie trzeba pisać.">
-                <Input id="shelf-deadline" type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
+                <Input id="shelf-deadline" ref={deadlineField} type="date" min="1000-01-01" max="9999-12-31" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
               </Field>
             </div>
           </>

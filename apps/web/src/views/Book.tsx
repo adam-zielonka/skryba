@@ -2,7 +2,7 @@ import { DndContext, type DragEndEvent, KeyboardSensor, PointerSensor, closestCe
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { ArrowDown, ArrowUp, BookOpenText, FileDown, FolderInput, GripVertical, LayoutGrid, List, MoreHorizontal, NotebookPen, Plus, Scissors, ScrollText, Trash2, Undo2 } from "lucide-react";
-import { type FormEvent, type ReactNode, useMemo, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Library,
   type Manuscript,
@@ -11,8 +11,10 @@ import {
   type ShelfView,
   type Work,
   type WorkRole,
+  entryOf,
   excerpt,
   goalProgress,
+  isBlankWork,
   manuscript,
   newId,
   outlineOf,
@@ -30,6 +32,7 @@ import { Blocks } from "../components/Blocks.tsx";
 import { Page, PageHeader, StatusBadge, StatusMenu } from "../components/bits.tsx";
 import { MoveDialog, ShelfMenuButton } from "../components/shelf.tsx";
 import { act, createWork, moveWorks, today } from "../lib/actions.ts";
+import { useHold } from "../lib/busy.ts";
 import { formatRelative, plural } from "../lib/history.ts";
 import { STATUS_META, formatFullDate, formatNumber } from "../lib/meta.ts";
 import { go, href } from "../lib/router.ts";
@@ -45,14 +48,45 @@ const PAGE_CHARS = 1800;
 
 const itemId = (item: ManuscriptItem) => (item.type === "part" ? `part:${item.id}` : item.work.id);
 
+/**
+ * Lista po przestawieniu pozycji z miejsca `from` na `to`; `null`, gdy nie ma czego przestawiać.
+ * Pozycja, która znikła w trakcie przeciągania (inne urządzenie wyrzuciło rozdział), ma indeks -1:
+ * bez tego warunku przestawiłaby się ostatnia pozycja listy.
+ */
+export function reordered<T>(items: T[], from: number, to: number): T[] | null {
+  return from >= 0 && from < items.length && to >= 0 && to < items.length && from !== to ? arrayMove(items, from, to) : null;
+}
+
 function trash(work: Work): void {
-  if (act("work.trashed", { workId: work.id })) sync().notify(`„${work.title || "Bez tytułu"}” jest w koszu. Przywrócisz go w Ustawieniach.`);
+  if (!act("work.trashed", { workId: work.id })) return;
+  // Kosz nie pokazuje tekstu, w którym nic nie powstało, więc komunikat nie obiecuje jego przywrócenia.
+  sync().notify(isBlankWork(work) ? "Pusty tekst został usunięty." : `„${work.title || "Bez tytułu"}” jest w koszu. Przywrócisz go w Ustawieniach.`);
 }
 
 /** Tekst, który po kliknięciu zamienia się w pole edycji. */
 function InlineEdit({ value, placeholder, label, multiline, className, onSave }: { value: string; placeholder: string; label: string; multiline?: boolean; className?: string; onSave(value: string): void }) {
   const [draft, setDraft] = useState<string | null>(null);
+  // Wyjście „wstecz” nie zdejmuje fokusu z pola: to, co autor wpisał, zapisuje się, gdy pole znika.
+  // Zamykana karta i aplikacja schowana w telefonie też go nie zdejmują, więc zapis idzie i wtedy;
+  // pole zostaje otwarte, żeby po powrocie pisać dalej.
+  const pending = useRef<((close?: boolean) => void) | undefined>(undefined);
+  useEffect(() => {
+    const keep = () => pending.current?.(false);
+    const onHide = () => {
+      if (document.visibilityState === "hidden") keep();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", keep);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", keep);
+      pending.current?.();
+    };
+  }, []);
+  // Dopóki w polu jest coś niezapisanego, aplikacja nie przeładowuje się sama.
+  useHold(draft !== null && draft.trim() !== value);
   if (draft === null) {
+    pending.current = undefined;
     return (
       <button
         type="button"
@@ -65,17 +99,21 @@ function InlineEdit({ value, placeholder, label, multiline, className, onSave }:
       </button>
     );
   }
-  const commit = () => {
+  const commit = (close = true) => {
     const next = draft.trim();
-    setDraft(null);
+    if (close) {
+      pending.current = undefined;
+      setDraft(null);
+    }
     if (next !== value) onSave(next);
   };
+  pending.current = commit;
   const shared = {
     value: draft,
     "aria-label": label,
     placeholder,
     autoFocus: true,
-    onBlur: commit,
+    onBlur: () => commit(),
     className: cn("-mx-1.5 block w-[calc(100%+0.75rem)] resize-none rounded-md border border-ring bg-background px-1.5 py-0.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/40", className),
   };
   return multiline ? (
@@ -129,9 +167,13 @@ function Outline({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
   const items = book.items;
   const ids = items.map(itemId);
-  const save = (next: ManuscriptItem[]) => act("shelf.set", { shelf: shelf.name, outline: outlineOf(next) });
+  // Konspekt zapisuje się w całości, więc pozycje, których ta lista nie pokazuje (rozdział odłożony albo
+  // w koszu, część dopisana tymczasem gdzie indziej), przechodzą do zapisu z bieżącego konspektu.
+  const save = (next: ManuscriptItem[]) =>
+    act("shelf.set", { shelf: shelf.name, outline: outlineOf(next, { items, outline: entryOf(sync().getState().library.shelves, shelf.name)?.outline ?? [] }) });
   const move = (from: number, to: number) => {
-    if (to >= 0 && to < items.length && from !== to) save(arrayMove(items, from, to));
+    const next = reordered(items, from, to);
+    if (next) save(next);
   };
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     if (over) move(ids.indexOf(String(active.id)), ids.indexOf(String(over.id)));

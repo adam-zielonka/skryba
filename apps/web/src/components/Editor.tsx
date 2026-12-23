@@ -1,6 +1,6 @@
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { search, searchKeymap } from "@codemirror/search";
-import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField, Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, keymap, placeholder } from "@codemirror/view";
 import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
 import type { Spot } from "../lib/place.ts";
@@ -22,10 +22,19 @@ export interface Selection {
 
 export interface EditorHandle {
   getText(): string;
+  /** Podmienia treść na wersję z biblioteki: poza historią cofania i bez ruszania kursora. */
   setText(text: string): void;
   /** Zaznaczenie albo, gdy nic nie zaznaczono, słowo pod kursorem. */
   selection(): Selection;
+  /** Zamienia fragment treści; pozycje spoza tekstu (policzone dla starszej treści) nic nie zmieniają. */
   replace(from: number, to: number, insert: string): void;
+  /**
+   * Woła `listener` po każdej zmianie treści albo zaznaczenia, także po treści wczytanej z biblioteki.
+   * `docChanged` mówi, czy zmieniła się treść, a `mapPos` przelicza pozycję sprzed zmiany na pozycję
+   * po niej (`assoc` jak w CodeMirror: po której stronie zostaje pozycja, gdy tekst wstawiono dokładnie
+   * w niej). Zwraca funkcję, która kończy nasłuch.
+   */
+  watch(listener: Watcher): () => void;
   reveal(from: number, to: number): void;
   setMarks(marks: Mark[]): void;
   /**
@@ -37,6 +46,8 @@ export interface EditorHandle {
   cursor(): number;
   focus(): void;
 }
+
+export type Watcher = (docChanged: boolean, mapPos: (pos: number, assoc?: number) => number) => void;
 
 const setMarks = StateEffect.define<Mark[]>();
 
@@ -145,7 +156,7 @@ const attributes = (spellcheck: boolean) =>
     lang: "pl",
     autocorrect: spellcheck ? "on" : "off",
     autocapitalize: "sentences",
-    "aria-label": "Treść utworu",
+    "aria-label": "Treść tekstu",
   });
 
 export function Editor({ ref, docKey, initialText, onChange, placeholderText, initialSpot, onSpot }: Props) {
@@ -160,6 +171,7 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText, in
   const flushSpot = useRef<() => void>(() => {});
   /** Zmiany wprowadzone przez `setText` nie są pisaniem autora i nie wywołują zapisu. */
   const silent = useRef(false);
+  const watchers = useRef(new Set<Watcher>());
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: edytor odtwarzamy tylko przy zmianie utworu
   useEffect(() => {
@@ -198,7 +210,12 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText, in
           hitsField,
           EditorView.updateListener.of((update) => {
             if (update.docChanged && !silent.current) onChangeRef.current(update.state.doc.toString());
-            if (update.selectionSet || update.docChanged) spotSoon();
+            if (update.selectionSet || update.docChanged) {
+              spotSoon();
+              // Pozycja spoza treści sprzed zmiany (nie powinna się zdarzyć) trafia na jej koniec, zamiast rzucać błędem.
+              const mapPos = (pos: number, assoc?: number) => update.changes.mapPos(Math.min(Math.max(0, pos), update.changes.length), assoc);
+              for (const watcher of [...watchers.current]) watcher(update.docChanged, mapPos);
+            }
           }),
         ],
       }),
@@ -239,13 +256,22 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText, in
       getText: () => view.current?.state.doc.toString() ?? "",
       setText(text) {
         const editor = view.current;
-        if (!editor || editor.state.doc.toString() === text) return;
-        const head = Math.min(editor.state.selection.main.head, text.length);
+        if (!editor) return;
+        const current = editor.state.doc.toString();
+        if (current === text) return;
+        // Zmienia się tylko to, co się różni: wspólny początek i koniec zostają, więc kursor stoi przy tych
+        // samych słowach. Zmiana omija historię cofania — inaczej Ctrl+Z przywróciłoby starszą treść
+        // i zapisało ją na miejsce nowszej wersji.
+        const shorter = Math.min(current.length, text.length);
+        let start = 0;
+        while (start < shorter && current.charCodeAt(start) === text.charCodeAt(start)) start++;
+        let end = 0;
+        while (end < shorter - start && current.charCodeAt(current.length - 1 - end) === text.charCodeAt(text.length - 1 - end)) end++;
         silent.current = true;
         try {
           editor.dispatch({
-            changes: { from: 0, to: editor.state.doc.length, insert: text },
-            selection: { anchor: head },
+            changes: { from: start, to: current.length - end, insert: text.slice(start, text.length - end) },
+            annotations: Transaction.addToHistory.of(false),
           });
         } finally {
           silent.current = false;
@@ -275,7 +301,15 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText, in
         return { from, to, text, context: line.slice(before >= 0 ? before + 2 : 0, after).trim() };
       },
       replace(from, to, insert) {
-        view.current?.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length } });
+        const editor = view.current;
+        if (!editor || from < 0 || to < from || to > editor.state.doc.length) return;
+        editor.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length } });
+      },
+      watch(listener) {
+        watchers.current.add(listener);
+        return () => {
+          watchers.current.delete(listener);
+        };
       },
       reveal(from, to) {
         const editor = view.current;

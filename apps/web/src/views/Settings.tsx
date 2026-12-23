@@ -34,11 +34,14 @@ import {
   type AiEffort,
   type AiPrefs,
   type AiTask,
+  type Capture,
   type Library,
   type ShelfView,
   aiChoice,
+  aiStats,
   cleanAiPrefs,
   countWords,
+  currentAiModel,
   excerpt,
   fold,
   isBlankWork,
@@ -57,7 +60,7 @@ import { Crumb, Overlay, OverlayHeader } from "../components/Overlay.tsx";
 import { formatCount } from "../components/charts.tsx";
 import { KIND_ICON, ShelfMenuButton } from "../components/shelf.tsx";
 import { deviceName, setDeviceName } from "../device.ts";
-import { act } from "../lib/actions.ts";
+import { act, today } from "../lib/actions.ts";
 import { formatRelative, plural } from "../lib/history.ts";
 import { KIND_META, titleOf } from "../lib/meta.ts";
 import snowballLicense from "../../../../LICENSES/snowball.txt?raw";
@@ -82,7 +85,7 @@ const SECTIONS: SectionMeta[] = [
   { id: "urzadzenie", label: "To urządzenie", icon: MonitorSmartphone, group: "Aplikacja", keywords: "nazwa urządzenia synchronizacja połączenie niewysłane zmiany offline" },
   { id: "biblioteka", label: "Biblioteka", icon: LibraryBig, group: "Warsztat", keywords: "zbiory książki dzienniki teczki liczba tekstów słów rodzaj zbioru" },
   { id: "claude", label: "Claude i dyktowanie", icon: Sparkles, group: "Warsztat", keywords: "claude api klucz model rozumowanie namysł haiku sonnet opus fable korekta słownik spójność zdjęcia przepisywanie nagrań whisper zużycie koszt logowanie konto" },
-  { id: "kosz", label: "Kosz", icon: Trash, group: "Warsztat", keywords: "usunięte teksty przywróć" },
+  { id: "kosz", label: "Kosz", icon: Trash, group: "Warsztat", keywords: "usunięte teksty odrzucone zapiski zebrane przywróć" },
   { id: "o-projekcie", label: "O projekcie", icon: Info, group: "Skryba", keywords: "wersja aktualizacja aktualizacje sprawdź nowa wersja licencja licencje snowball kod źródłowy github błąd pomysł wersja pokazowa" },
 ];
 
@@ -199,6 +202,7 @@ export function SettingsView({ section, library, shelves, onClose }: { section: 
                 {current === "biblioteka" && <LibrarySection library={library} shelves={shelves} />}
                 {current === "claude" && <Claude library={library} />}
                 {current === "kosz" && <TrashSection library={library} />}
+                {current === "kosz" && <DiscardedCaptures library={library} />}
                 {current === "o-projekcie" && <About />}
               </div>
             )}
@@ -371,12 +375,13 @@ function Writing({ library }: { library: Library }) {
   const [goal, setGoal] = useState(library.prefs.dailyGoal ? String(library.prefs.dailyGoal) : "");
   const saved = library.prefs.dailyGoal ?? null;
   const saveGoal = () => {
-    const parsed = goal.trim() === "" ? null : Math.round(Number(goal));
-    if (parsed !== null && (!Number.isFinite(parsed) || parsed < 1)) {
-      setGoal(saved ? String(saved) : "");
-      return;
-    }
+    const digits = goal.replace(/\s/g, "");
+    // Cel wyłącza tylko naprawdę puste pole. Każda liczba idzie do sprawdzenia w całości, więc odmowa ma powód.
+    const parsed = digits === "" ? null : Number(digits);
     if (parsed !== saved) act("prefs.set", { dailyGoal: parsed });
+    // Pole pokazuje to, co jest zapisane, także po odmowie: inaczej zostałaby w nim liczba, której nikt nie przyjął.
+    const now = sync().getState().library.prefs.dailyGoal;
+    setGoal(now ? String(now) : "");
   };
   const changed = (["font", "size", "width", "leading", "spellcheck"] as const).some((key) => prefs[key] !== DEFAULT_PREFS[key]);
   const chars = Math.round((prefs.width * 16) / (prefs.size * (prefs.font === "mono" ? 0.6 : 0.47)));
@@ -428,14 +433,11 @@ function Writing({ library }: { library: Library }) {
 
       <Group title="Cel">
         <Row title="Dzienny cel słów" hint="Wspólny dla wszystkich urządzeń. Widać go na stronie Dziś i jako linię na wykresie statystyk. Puste pole wyłącza cel.">
+          {/* Pole tekstowe, nie liczbowe: liczbowe oddaje pusty tekst przy każdym wpisie, którego nie rozumie, a pusty tekst wyłącza cel. */}
           <Input
-            type="number"
             inputMode="numeric"
-            min={1}
-            max={100000}
-            step={50}
             value={goal}
-            onChange={(event) => setGoal(event.target.value)}
+            onChange={(event) => setGoal(event.target.value.replace(/[^\d\s]/g, ""))}
             onBlur={saveGoal}
             onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()}
             placeholder="np. 500"
@@ -524,7 +526,9 @@ function LibrarySection({ library, shelves }: { library: Library; shelves: Shelf
 
 function Claude({ library }: { library: Library }) {
   const { info } = useSync();
-  const usage = library.usage[new Date().toISOString().slice(0, 7)];
+  // Miesiąc z zegara autora, liczony tak samo jak w statystykach, a nie miesiąc czasu uniwersalnego.
+  const now = today();
+  const usage = useMemo(() => aiStats(library, `${now.slice(0, 7)}-01`, now), [library, now]);
   if (!info) {
     return (
       <Group title="Claude i dyktowanie">
@@ -548,7 +552,7 @@ function Claude({ library }: { library: Library }) {
           title="Ten miesiąc"
           hint="Szacunek z liczby tokenów według cennika; dokładny rachunek pokazuje konsola Anthropic."
         >
-          <span className="text-sm font-medium tabular-nums">{usage ? `${usd.format(usage.costUsd)} · ${plural(usage.calls, "zapytanie", "zapytania", "zapytań")}` : "jeszcze nic"}</span>
+          <span className="text-sm font-medium tabular-nums">{usage.calls > 0 ? `${usd.format(usage.costUsd)} · ${plural(usage.calls, "zapytanie", "zapytania", "zapytań")}` : "jeszcze nic"}</span>
           <Button asChild variant="outline" size="sm">
             <a href={href({ name: "stats" })}>
               <ChartColumn /> Szczegóły
@@ -576,12 +580,22 @@ function modelSummary(prefs: AiPrefs | undefined, serverModel: string): string {
 
 const DEFAULT_CHOICE = "default";
 
+/**
+ * Model z listy, którym dziś wykonuje się zapisany wybór. Kopia biblioteki na urządzeniu może nieść
+ * poprzednika (lista pokazuje wtedy następcę) albo model, którego ta wersja aplikacji nie zna: taki
+ * wybór działa jak domyślny i tak jest pokazywany.
+ */
+function knownModel(id: string | undefined): string | undefined {
+  const current = id === undefined ? undefined : currentAiModel(id);
+  return AI_MODELS.some((model) => model.id === current) ? current : undefined;
+}
+
 /** Dwie listy: model i głębokość rozumowania. Pozycja „domyślnie” zostawia wybór serwerowi i zadaniu. */
 function ChoiceSelects({ label, choice, serverModel, taskEffort, onChange }: { label: string; choice: AiChoice; serverModel: string; taskEffort?: AiEffort; onChange: (next: AiChoice) => void }) {
   const set = (model: string | undefined, effort: AiEffort | undefined) => onChange({ ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
   return (
     <div className="flex flex-wrap gap-2 max-sm:grid max-sm:w-full max-sm:grid-cols-1">
-      <Select value={choice.model ?? DEFAULT_CHOICE} onValueChange={(value) => set(value === DEFAULT_CHOICE ? undefined : value, choice.effort)}>
+      <Select value={knownModel(choice.model) ?? DEFAULT_CHOICE} onValueChange={(value) => set(value === DEFAULT_CHOICE ? undefined : value, choice.effort)}>
         <SelectTrigger size="sm" className="w-[11.5rem] max-sm:w-full max-sm:min-w-0" aria-label={`Model: ${label}`}>
           <SelectValue />
         </SelectTrigger>
@@ -614,7 +628,13 @@ function ChoiceSelects({ label, choice, serverModel, taskEffort, onChange }: { l
 /** Którym modelem i z jakim namysłem pracuje Claude: raz dla wszystkich zadań albo osobno dla każdego. */
 function AiSettings({ prefs, serverModel }: { prefs: AiPrefs; serverModel: string }) {
   const save = (next: AiPrefs) => {
-    const clean = cleanAiPrefs(next);
+    // Ustawienia idą w całości, a jeden nieznany model odrzuca je wszystkie: taki wybór wraca
+    // do domyślnego, zamiast blokować każdą inną zmianę.
+    const known = (choice: AiChoice | undefined): AiChoice => {
+      const model = knownModel(choice?.model);
+      return { ...(model ? { model } : {}), ...(choice?.effort ? { effort: choice.effort } : {}) };
+    };
+    const clean = cleanAiPrefs({ ...next, all: known(next.all), tasks: Object.fromEntries(AI_TASKS.map((task) => [task, known(next.tasks?.[task])])) });
     act("prefs.set", { ai: Object.keys(clean).length > 0 ? clean : null });
   };
   const all = prefs.all ?? {};
@@ -694,9 +714,15 @@ function TrashSection({ library }: { library: Library }) {
     // Wpis, w którym nigdy nic nie było, nie ma czego pokazać ani przywrócić.
     .filter((w) => w.trashed && !isBlankWork(w))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const discarded = Object.values(library.captures).some((capture) => capture.status === "discarded");
   return (
     <Group title="Kosz">
-      {trashed.length === 0 && <Row title="Kosz jest pusty" hint="Teksty w koszu zachowują całą historię. Nic nie jest usuwane na stałe." />}
+      {trashed.length === 0 &&
+        (discarded ? (
+          <Row title="Nie ma tu usuniętych tekstów" hint="Teksty w koszu zachowują całą historię. Nic nie jest usuwane na stałe." />
+        ) : (
+          <Row title="Kosz jest pusty" hint="Teksty w koszu zachowują całą historię, a odrzucone zapiski czekają tu na przywrócenie. Nic nie jest usuwane na stałe." />
+        ))}
       {trashed.map((work) => {
         const words = countWords(work.text);
         const shown = open === work.id;
@@ -731,30 +757,94 @@ function TrashSection({ library }: { library: Library }) {
   );
 }
 
-const UPDATE_NOTE: Record<UpdateCheck, string> = {
+/** Tyle odrzuconych zapisków widać od razu; starsze czekają pod przyciskiem. */
+const DISCARDED_PAGE = 20;
+
+const CAPTURE_TITLE = { text: "Zapisek pisany", photo: "Zapisek ze zdjęcia", audio: "Zapisek z nagrania" } as const;
+
+/** Czym jest załącznik zapisku, którego nikt jeszcze nie przepisał. */
+function attachmentOf(capture: Capture): string {
+  if (capture.kind === "audio") return "nagranie bez przepisanej treści";
+  if (capture.blobs.length === 0) return "bez treści";
+  return `${plural(capture.blobs.length, "zdjęcie", "zdjęcia", "zdjęć")} bez przepisanej treści`;
+}
+
+/** Zapiski odrzucone w Zebranych: stąd wracają jednym kliknięciem, tak jak teksty z kosza. */
+function DiscardedCaptures({ library }: { library: Library }) {
+  const [shown, setShown] = useState(DISCARDED_PAGE);
+  // Zapisek nie pamięta chwili odrzucenia, więc kolejność wyznacza chwila, w której powstał.
+  const discarded = useMemo(() => Object.values(library.captures).filter((capture) => capture.status === "discarded").sort((a, b) => Date.parse(b.at) - Date.parse(a.at)), [library.captures]);
+  if (discarded.length === 0) return null;
+  return (
+    <Group title="Odrzucone zapiski">
+      {discarded.slice(0, shown).map((capture) => (
+        <div key={capture.id} data-testid="discarded-capture">
+          <Row
+            title={CAPTURE_TITLE[capture.kind]}
+            hint={
+              <>
+                {formatRelative(capture.at)} · {capture.device}
+                {capture.text.trim() ? <span className="mt-1 line-clamp-2 block font-serif text-foreground/80">{excerpt(capture.text, 180)}</span> : ` · ${attachmentOf(capture)}`}
+              </>
+            }
+          >
+            <Button variant="outline" size="sm" onClick={() => act("capture.restored", { captureId: capture.id })}>
+              <Undo2 /> Przywróć
+            </Button>
+          </Row>
+        </div>
+      ))}
+      {discarded.length > shown && (
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+          <span className="text-[0.8125rem] text-muted-foreground">
+            Pokazano {shown} z {discarded.length}, od najnowszych.
+          </span>
+          <Button variant="ghost" size="sm" onClick={() => setShown(shown + DISCARDED_PAGE)}>
+            Pokaż starsze
+          </Button>
+        </div>
+      )}
+      <Row title="Przywrócony zapisek wraca do Zebranych" hint="Tam znów można go odłożyć do zbioru albo dopisać do tekstu." />
+    </Group>
+  );
+}
+
+const UPDATE_NOTE: Record<UpdateCheck | "checking" | "fetching", string> = {
+  checking: "Sprawdzam…",
+  fetching: "Jest nowa wersja. Pobieram ją…",
   current: "Masz najnowszą wersję.",
-  reloading: "Jest nowa wersja. Pobieram ją, aplikacja zaraz się przeładuje.",
+  reloading: "Jest nowa wersja. Aplikacja zaraz się przeładuje.",
+  waiting: "Jest nowa wersja, ale masz coś w toku: niezapisany tekst, otwarty zapisek albo nagranie. Gdy skończysz, wybierz „Przeładuj” w komunikacie.",
   failed: "Nie udało się sprawdzić. Sprawdź połączenie, a jeśli logowanie wygasło, zaloguj się ponownie.",
 };
 
 /** Przycisk, który od razu pyta serwer o nowszą aplikację zamiast czekać na przeglądarkę. */
 function UpdateButton() {
-  const [state, setState] = useState<UpdateCheck | "checking" | null>(null);
+  const [state, setState] = useState<UpdateCheck | "checking" | "fetching" | null>(null);
+  // Kto zamknął ustawienia, zanim nowa wersja się pobrała, nie czeka już na przeładowanie: dostanie komunikat.
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+  const busy = state === "checking" || state === "fetching" || state === "reloading";
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       <Button
         variant="outline"
         size="sm"
-        disabled={state === "checking" || state === "reloading"}
+        disabled={busy}
         onClick={() => {
           setState("checking");
-          void checkForUpdate().then(setState, () => setState("failed"));
+          void checkForUpdate(undefined, { found: () => setState("fetching"), wanted: () => here.current }).then(setState, () => setState("failed"));
         }}
       >
-        <RefreshCw className={state === "checking" || state === "reloading" ? "animate-spin" : undefined} aria-hidden /> Sprawdź aktualizacje
+        <RefreshCw className={busy ? "animate-spin" : undefined} aria-hidden /> Sprawdź aktualizacje
       </Button>
       <p className="text-sm text-muted-foreground" role="status">
-        {state === "checking" ? "Sprawdzam…" : state ? UPDATE_NOTE[state] : ""}
+        {state ? UPDATE_NOTE[state] : ""}
       </p>
     </div>
   );

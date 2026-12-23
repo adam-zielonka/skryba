@@ -47,19 +47,43 @@ export function removePage<T extends { startsNew: boolean }>(pages: T[], index: 
 
 const SPLIT_KEY = "skryba.capture.split";
 
-async function toPage(blob: Blob, name: string, startsNew: boolean): Promise<Page> {
-  const sha = await sha256Hex(blob);
-  await sync().stashBlob(sha, blob);
+/** Zachowuje kartkę przy urządzeniu, żeby zapisek ze zdjęciem przetrwał brak sieci. */
+async function toPage(blob: Blob, sha: string, name: string, startsNew: boolean): Promise<Page> {
+  try {
+    await sync().stashBlob(sha, blob);
+  } catch {
+    throw new Error("Nie udało się zachować zdjęcia na tym urządzeniu. Zwolnij trochę miejsca i spróbuj ponownie.");
+  }
   return { ref: { sha, mime: blob.type, size: blob.size, name }, url: URL.createObjectURL(blob), blob, startsNew };
+}
+
+const isImage = (file: File) => file.type.startsWith("image/") || /\.(heic|heif)$/i.test(file.name);
+
+/** Nazwy plików w komunikacie; przy długiej liście pierwsze kilka i liczba pozostałych. */
+function named(names: string[]): string {
+  const shown = names.slice(0, 5).map((name) => `„${name}”`).join(", ");
+  return names.length > 5 ? `${shown} i ${names.length - 5} innych` : shown;
 }
 
 /**
  * Zdjęcia kartek: po jednym z aparatu albo cała seria z galerii, także przeciągnięta lub wklejona.
  * Kartki można ułożyć, obrócić i podzielić na kilka zapisków; wpisy z różnych dni rozdzieli Claude.
  */
-export function PhotoCapture({ onDone }: { onDone(): void }) {
+export function PhotoCapture({
+  active,
+  onContent,
+  onDone,
+}: {
+  /** Autor patrzy teraz na tę zakładkę okna; pozostałe są schowane, ale zamontowane. */
+  active: boolean;
+  /** Mówi oknu, co tu czeka na wysłanie (np. „2 kartki”), albo null, gdy nic. */
+  onContent(what: string | null): void;
+  onDone(): void;
+}) {
   const { info } = useSync();
-  const [pages, setPages] = useState<Page[]>([]);
+  const [pages, setPagesState] = useState<Page[]>([]);
+  /** To samo co `pages`, ale od razu po zmianie: dodawanie zdjęć sprawdza tu powtórki, zanim widok się odświeży. */
+  const staged = useRef<Page[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -67,38 +91,96 @@ export function PhotoCapture({ onDone }: { onDone(): void }) {
   const [split, setSplit] = useState(() => localStorage.getItem(SPLIT_KEY) !== "0");
   const startNext = useRef(false);
   startNext.current = nextNew;
+  const alive = useRef(true);
+  /** Zdjęcia przygotowują się jedno po drugim, także gdy autor doda kolejne w trakcie. */
+  const queue = useRef<Promise<void>>(Promise.resolve());
   const busy = progress !== null;
 
-  const add = async (files: Iterable<File> | null) => {
-    const list = [...(files ?? [])].filter((file) => file.type.startsWith("image/") || /\.(heic|heif)$/i.test(file.name));
-    if (list.length === 0) return;
+  const what = pages.length > 0 ? plural(pages.length, "kartka", "kartki", "kartek") : busy ? "przygotowywane zdjęcie" : null;
+  useEffect(() => onContent(what), [onContent, what]);
+
+  const setPages = (update: (list: Page[]) => Page[]) => {
+    staged.current = update(staged.current);
+    setPagesState(staged.current);
+  };
+
+  /** Kartka wypadła z serii: jej podgląd i kopia na urządzeniu nie są już potrzebne, chyba że ten sam plik w serii został. */
+  const release = (page: Page) => {
+    URL.revokeObjectURL(page.url);
+    if (!staged.current.some((other) => other.ref.sha === page.ref.sha)) void sync().forgetBlob(page.ref.sha);
+  };
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      // Okno zamknięte bez wysłania: kartki nie stały się zapiskiem, więc nie zostają na urządzeniu.
+      const left = staged.current;
+      staged.current = [];
+      for (const page of left) release(page);
+    };
+  }, []);
+
+  const prepare = async (files: File[]) => {
+    const list = files.filter(isImage);
+    const skipped = files.filter((file) => !isImage(file)).map((file) => file.name);
+    const failed: string[] = [];
+    let reason = "";
+    let added = 0;
     setError(null);
     try {
       for (const [index, file] of list.entries()) {
         setProgress({ done: index, total: list.length });
-        const jpeg = await shrinkImage(file);
-        const page = await toPage(jpeg, `${file.name.replace(/\.[^.]+$/, "") || "kartka"}.jpg`, startNext.current);
-        startNext.current = false;
-        setNextNew(false);
-        // To samo zdjęcie wybrane drugi raz nie dubluje kartki.
-        setPages((current) => (current.some((p) => p.ref.sha === page.ref.sha) ? current : [...current, { ...page, startsNew: page.startsNew && current.length > 0 }]));
+        try {
+          const jpeg = await shrinkImage(file);
+          const sha = await sha256Hex(jpeg);
+          // To samo zdjęcie wybrane drugi raz nie dubluje kartki ani nie zużywa „następnego zapisku”.
+          if (staged.current.some((page) => page.ref.sha === sha)) continue;
+          const page = await toPage(jpeg, sha, `${file.name.replace(/\.[^.]+$/, "") || "kartka"}.jpg`, startNext.current);
+          // Okno zamknięto w trakcie: ta kartka nie ma już dokąd trafić.
+          if (!alive.current) {
+            release(page);
+            return;
+          }
+          setPages((current) => [...current, { ...page, startsNew: page.startsNew && current.length > 0 }]);
+          startNext.current = false;
+          setNextNew(false);
+          added++;
+        } catch (e) {
+          // Jedno nieczytelne zdjęcie nie zatrzymuje reszty serii.
+          failed.push(file.name || `zdjęcie ${index + 1}`);
+          reason ||= errorMessage(e);
+        }
+        if (!alive.current) return;
       }
-    } catch (e) {
-      setError(errorMessage(e));
     } finally {
-      setProgress(null);
+      if (alive.current) setProgress(null);
     }
+    const problems: string[] = [];
+    if (failed.length > 0) problems.push(`${failed.length === 1 ? `Nie udało się dodać zdjęcia ${named(failed)}.` : `Nie udało się dodać ${failed.length} zdjęć: ${named(failed)}.`} ${reason}${added > 0 ? " Pozostałe są w serii." : ""}`);
+    if (skipped.length > 0) problems.push(`${skipped.length === 1 ? "Pominięto plik, który nie jest zdjęciem" : "Pominięto pliki, które nie są zdjęciami"}: ${named(skipped)}.`);
+    if (problems.length > 0) setError(problems.join(" "));
+  };
+
+  const add = (files: Iterable<File> | null) => {
+    const list = [...(files ?? [])];
+    if (list.length === 0) return;
+    queue.current = queue.current.then(() => (alive.current ? prepare(list) : undefined)).catch(() => {});
   };
   const addRef = useRef(add);
   addRef.current = add;
+  const shown = useRef(active);
+  shown.current = active;
 
   // Wklejenie zdjęcia ze schowka (zrzut, skan) działa jak wybranie pliku.
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
+      // Wszystkie zakładki okna są zamontowane naraz; zdjęcie trafia do serii tylko wtedy, gdy autor ją widzi.
+      if (!shown.current) return;
       const files = [...(event.clipboardData?.files ?? [])];
       if (files.some((file) => file.type.startsWith("image/"))) {
         event.preventDefault();
-        void addRef.current(files);
+        addRef.current(files);
       }
     };
     window.addEventListener("paste", onPaste);
@@ -109,26 +191,53 @@ export function PhotoCapture({ onDone }: { onDone(): void }) {
   const index = pages.findIndex((page) => page.ref.sha === selected);
   const current = index >= 0 ? pages[index] : undefined;
 
-  const rotate = async (page: Page) => {
+  const turn = async (page: Page) => {
     setError(null);
     setProgress({ done: 0, total: 1 });
     try {
-      const turned = await toPage(await rotateImage(page.blob), page.ref.name, page.startsNew);
-      URL.revokeObjectURL(page.url);
-      setPages((list) => list.map((p) => (p.ref.sha === page.ref.sha ? turned : p)));
+      const blob = await rotateImage(page.blob);
+      const sha = await sha256Hex(blob);
+      // Obrócona kartka wyszła identyczna z inną w serii: nie ma czego zamieniać.
+      if (staged.current.some((other) => other.ref.sha === sha)) return;
+      const turned = await toPage(blob, sha, page.ref.name, page.startsNew);
+      if (!alive.current) {
+        release(turned);
+        return;
+      }
+      // Kartki mogło już nie być w serii: wtedy obrócona kopia nie ma czego zastąpić.
+      if (!staged.current.some((other) => other.ref.sha === page.ref.sha)) {
+        release(turned);
+        return;
+      }
+      setPages((list) => list.map((p) => (p.ref.sha === page.ref.sha ? { ...turned, startsNew: p.startsNew } : p)));
+      release(page);
       setSelected(turned.ref.sha);
     } catch (e) {
-      setError(errorMessage(e));
+      if (alive.current) setError(errorMessage(e));
     } finally {
-      setProgress(null);
+      if (alive.current) setProgress(null);
     }
+  };
+  const rotate = (page: Page) => {
+    queue.current = queue.current.then(() => (alive.current ? turn(page) : undefined)).catch(() => {});
   };
 
   const send = () => {
+    const sent = new Set<Page>();
     for (const group of groups) {
       const reason = sync().dispatch("capture.added", { captureId: newId(), kind: "photo", text: "", blobs: group.map((page) => page.ref), ...(split ? { split: true } : {}) });
-      if (reason) return sync().notify(reason);
+      if (reason) {
+        // Część serii już poszła: jej kartki schodzą z okna, żeby ponowne wysłanie ich nie zdublowało.
+        setPages((list) => list.filter((page) => !sent.has(page)));
+        for (const page of sent) URL.revokeObjectURL(page.url);
+        setSelected(null);
+        return sync().notify(reason);
+      }
+      for (const page of group) sent.add(page);
     }
+    // Zapiski poszły: pliki kartek czekają na urządzeniu na wysyłkę, sprzątamy tylko adresy podglądów.
+    for (const page of staged.current) URL.revokeObjectURL(page.url);
+    staged.current = [];
     onDone();
   };
 
@@ -145,7 +254,9 @@ export function PhotoCapture({ onDone }: { onDone(): void }) {
       onDragOver={(event) => event.preventDefault()}
       onDrop={(event) => {
         event.preventDefault();
-        void add(event.dataTransfer.files);
+        // Upuszczone może być coś, co nie jest plikiem (zaznaczony tekst, obrazek ze strony): wtedy mówimy, czego tu trzeba.
+        if (event.dataTransfer.files.length === 0) setError("Tu można upuścić tylko pliki ze zdjęciami.");
+        else add(event.dataTransfer.files);
       }}
     >
       {pages.length === 0 && <Hint>Sfotografuj kartki po kolei albo wybierz całą serię z galerii. Claude przepisze pismo na tekst, a zdjęcia zostaną przy zapisku, żebyś mógł porównać.</Hint>}
@@ -185,7 +296,7 @@ export function PhotoCapture({ onDone }: { onDone(): void }) {
           <button type="button" className="btn-ghost" disabled={index === pages.length - 1 || busy} onClick={() => setPages((list) => movePage(list, index, 1))}>
             Później <ArrowRight className="size-4" aria-hidden />
           </button>
-          <button type="button" className="btn-ghost" disabled={busy} onClick={() => void rotate(current)}>
+          <button type="button" className="btn-ghost" disabled={busy} onClick={() => rotate(current)}>
             <RotateCw className="size-4" aria-hidden /> Obróć
           </button>
           {index > 0 && (
@@ -199,8 +310,8 @@ export function PhotoCapture({ onDone }: { onDone(): void }) {
             className="btn-ghost ml-auto"
             disabled={busy}
             onClick={() => {
-              URL.revokeObjectURL(current.url);
               setPages((list) => removePage(list, index));
+              release(current);
               setSelected(null);
             }}
           >
@@ -213,11 +324,11 @@ export function PhotoCapture({ onDone }: { onDone(): void }) {
       <div className="grid grid-cols-2 gap-2">
         <label className="btn cursor-pointer">
           <Camera className="size-4" aria-hidden /> {pages.length > 0 ? "Kolejne zdjęcie" : "Zrób zdjęcie"}
-          <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={(e) => { void add(e.target.files); e.target.value = ""; }} />
+          <input type="file" accept="image/*" capture="environment" className="sr-only" onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
         </label>
         <label className="btn cursor-pointer">
           <Images className="size-4" aria-hidden /> {pages.length > 0 ? "Dodaj z galerii" : "Wybierz z galerii"}
-          <input type="file" accept="image/*" multiple className="sr-only" onChange={(e) => { void add(e.target.files); e.target.value = ""; }} />
+          <input type="file" accept="image/*" multiple className="sr-only" onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
         </label>
       </div>
       {pages.length > 0 && (

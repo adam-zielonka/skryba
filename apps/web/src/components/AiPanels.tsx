@@ -1,5 +1,5 @@
 import { BookOpen, Check, ExternalLink, MessageCircleQuestion, ScanSearch, SpellCheck, X } from "lucide-react";
-import { type RefObject, useEffect, useMemo, useState } from "react";
+import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import type {
   CoherenceResult,
   DefinitionResult,
@@ -18,6 +18,16 @@ interface PanelProps {
   work: Work;
   editor: RefObject<EditorHandle | null>;
   onClose(): void;
+}
+
+/**
+ * Rośnie, gdy w edytorze zmienia się treść (z `selection` także zaznaczenie). Panel liczy wtedy na nowo
+ * to, co wziął z tekstu, zamiast trzymać pozycje i zaznaczenie sprzed zmiany.
+ */
+function useEditorTick(editor: RefObject<EditorHandle | null>, selection = false): number {
+  const [tick, setTick] = useState(0);
+  useEffect(() => editor.current?.watch((docChanged) => (docChanged || selection) && setTick((n) => n + 1)), [editor, selection]);
+  return tick;
 }
 
 /** Wspólny komunikat, gdy funkcje Claude nie są teraz dostępne. */
@@ -64,7 +74,7 @@ export function ProofreadPanel({ work, editor, onClose, onApplied }: PanelProps 
   const [result, setResult] = useState<ProofreadResult | null>(null);
   const [open, setOpen] = useState<(Suggestion & { key: number })[]>([]);
   const [active, setActive] = useState<number | null>(null);
-  const [version, setVersion] = useState(0);
+  const version = useEditorTick(editor);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `version` wymusza przeliczenie po zmianie tekstu w edytorze
   const located = useMemo(() => locate(editor.current?.getText() ?? "", open), [open, version, editor]);
@@ -97,14 +107,18 @@ export function ProofreadPanel({ work, editor, onClose, onApplied }: PanelProps 
   const applyMany = (items: Located[]) => {
     const handle = editor.current;
     if (!handle || items.length === 0) return;
+    // Pozycje liczone na nowo tuż przed zmianą: od pokazania listy tekst mógł się zmienić, a poprawka
+    // wstawiona pod dawną pozycją zamazałaby to, co autor tymczasem napisał. Czego już nie ma, zostaje.
+    const wanted = new Set(items.map((i) => i.key));
+    const found = locate(handle.getText(), open).filter((s) => wanted.has(s.key));
+    if (found.length === 0) return;
     // Od końca tekstu, żeby wcześniejsze pozycje pozostały aktualne.
-    for (const item of [...items].sort((a, b) => b.from - a.from)) {
+    for (const item of found.sort((a, b) => b.from - a.from)) {
       handle.replace(item.from, item.from + item.original.length, item.replacement);
     }
-    const done = new Set(items.map((i) => i.key));
+    const done = new Set(found.map((i) => i.key));
     setOpen((list) => list.filter((s) => !done.has(s.key)));
-    setVersion((v) => v + 1);
-    onApplied(items.length);
+    onApplied(found.length);
   };
 
   const dismiss = (key: number) => setOpen((list) => list.filter((s) => s.key !== key));
@@ -189,32 +203,57 @@ export function DictionaryPanel({ editor, onClose }: PanelProps) {
   const blocked = useAiBlocked();
   const [word, setWord] = useState("");
   const [context, setContext] = useState("");
-  const [range, setRange] = useState<{ from: number; to: number } | null>(null);
+  /** Miejsce słowa wziętego z tekstu razem z tym, co tam wtedy stało. */
+  const [range, setRange] = useState<{ from: number; to: number; text: string } | null>(null);
+  /** Tekst zmienił się w miejscu słowa: synonimu nie ma już gdzie wstawić. */
+  const [moved, setMoved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<DefinitionResult | null>(null);
+  /** Numer ostatniego pytania: odpowiedź na wcześniejsze, która przyjdzie później, jest pomijana. */
+  const asked = useRef(0);
 
   const lookup = async (term: string, sentence: string) => {
     if (!term.trim()) return;
+    const mine = ++asked.current;
     setBusy(true);
     setError(null);
     setResult(null);
     try {
-      setResult(await sync().backend.define(term.trim(), sentence));
+      const found = await sync().backend.define(term.trim(), sentence);
+      if (mine === asked.current) setResult(found);
     } catch (e) {
-      setError(errorMessage(e));
+      if (mine === asked.current) setError(errorMessage(e));
     } finally {
-      setBusy(false);
+      if (mine === asked.current) setBusy(false);
     }
   };
+
+  // Miejsce słowa wędruje razem z tekstem, gdy autor pisze przed nim albo za nim.
+  useEffect(() => editor.current?.watch((docChanged, mapPos) => docChanged && setRange((kept) => kept && { ...kept, from: mapPos(kept.from, 1), to: mapPos(kept.to, -1) })), [editor]);
 
   const fromEditor = (search: boolean) => {
     const selection = editor.current?.selection();
     if (!selection?.text.trim()) return;
     setWord(selection.text.trim());
     setContext(selection.context);
-    setRange({ from: selection.from, to: selection.to });
+    setRange({ from: selection.from, to: selection.to, text: selection.text });
+    setMoved(false);
     if (search && !blocked) void lookup(selection.text, selection.context);
+  };
+
+  const insert = (synonym: string) => {
+    const handle = editor.current;
+    if (!range || !handle) return;
+    // Synonim trafia tylko tam, gdzie dalej stoi słowo, o które pytał autor: gdy sam je zmienił
+    // albo skasował, nie ma już czego zastępować.
+    if (handle.getText().slice(range.from, range.to) !== range.text) {
+      setRange(null);
+      setMoved(true);
+      return;
+    }
+    handle.replace(range.from, range.to, synonym);
+    setRange({ from: range.from, to: range.from + synonym.length, text: synonym });
   };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: jednorazowo przy otwarciu panelu
@@ -237,6 +276,7 @@ export function DictionaryPanel({ editor, onClose }: PanelProps) {
           onChange={(e) => {
             setWord(e.target.value);
             setRange(null);
+            setMoved(false);
           }}
           placeholder="słowo lub zwrot"
           aria-label="Słowo do sprawdzenia"
@@ -281,16 +321,13 @@ export function DictionaryPanel({ editor, onClose }: PanelProps) {
                     type="button"
                     className="rounded-full border border-line px-2.5 py-1 font-serif text-[15px] hover:bg-paper-3 disabled:opacity-100"
                     disabled={!range}
-                    onClick={() => {
-                      if (!range) return;
-                      editor.current?.replace(range.from, range.to, synonym);
-                      setRange({ from: range.from, to: range.from + synonym.length });
-                    }}
+                    onClick={() => insert(synonym)}
                   >
                     {synonym}
                   </button>
                 ))}
               </div>
+              {moved && <Hint>To słowo zmieniło się w tekście od chwili sprawdzenia. Weź słowo z tekstu jeszcze raz, żeby wstawić synonim.</Hint>}
             </div>
           )}
           {result.examples.length > 0 && (
@@ -337,6 +374,8 @@ export function CoherencePanel({ work, editor, onClose }: PanelProps) {
   const [result, setResult] = useState<CoherenceResult | null>(null);
 
   const neighbours = Object.values(library.works).filter((w) => w.shelf === work.shelf && w.id !== work.id && !w.trashed).length;
+  // Zaznaczenie zrobione przy otwartym panelu też się liczy: panel odświeża się razem z nim.
+  useEditorTick(editor, true);
   const selection = editor.current?.selection();
   const hasSelection = Boolean(selection && selection.to - selection.from > 20);
 
@@ -345,7 +384,9 @@ export function CoherencePanel({ work, editor, onClose }: PanelProps) {
     setError(null);
     try {
       const text = editor.current?.getText() ?? work.text;
-      const focus = onlySelection ? (editor.current?.selection().text ?? null) : null;
+      // Zaznaczenie czytane w chwili pytania; gdy autor je zdjął, ocena dotyczy całego tekstu.
+      const picked = editor.current?.selection();
+      const focus = onlySelection && picked && picked.to - picked.from > 20 ? picked.text : null;
       setResult(await sync().backend.coherence(work.id, text, focus, withShelf));
     } catch (e) {
       setError(errorMessage(e));

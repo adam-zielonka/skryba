@@ -30,26 +30,76 @@ export function rememberWords(work: { text: string }, count: number): void {
 /** Pierwsze zdanie lub dwa bez znaczników Markdown, do listy utworów. */
 export function excerpt(text: string, max = 140): string {
   const plain = text
-    .replace(/^#{1,6}\s+.*$/gm, "")
+    .replace(/^#{1,6}[ \t]+.*$/gm, "")
     .replace(/[*_`>#]/g, "")
     .replace(/\s+/g, " ")
     .trim();
   return plain.length <= max ? plain : `${plain.slice(0, max).replace(/\s+\S*$/, "")}…`;
 }
 
+/**
+ * Data RRRR-MM-DD, która istnieje w kalendarzu. Sam wzorzec przepuszcza 31 lutego, a `Date.parse`
+ * po cichu robi z niego początek marca, więc dzień musi wrócić z daty taki sam, jaki do niej wszedł.
+ */
 export function isIsoDate(value: unknown): value is string {
-  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value));
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const time = Date.parse(`${value}T00:00:00Z`);
+  return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === value;
 }
 
 /**
- * Utwór, w którym nigdy niczego nie było: bez tytułu, bez treści i bez wcześniejszych wersji.
+ * Chwila w zapisie ISO 8601 (np. `2026-07-20T18:30:00.000Z` albo ze strefą `+02:00`). Zdarzenia
+ * niosą tylko taki zapis: z niego powstają klucze śladu pisania i kolejność wersji.
+ */
+export function isIsoInstant(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})$/.test(value) &&
+    isIsoDate(value.slice(0, 10)) &&
+    !Number.isNaN(Date.parse(value))
+  );
+}
+
+/**
+ * Tekst, w którym nigdy niczego nie było: bez tytułu, bez treści, bez wcześniejszych wersji
+ * i bez niczego, co autor wpisał o nim sam (etykiety, streszczenie, godzina, miejsce, etap).
  * Taki wpis powstaje od samego kliknięcia „nowy”; nie ma w nim nic do odzyskania.
  */
-export function isBlankWork(work: { title: string; text: string; revisionCount: number; tags: string[] }): boolean {
-  return !work.text.trim() && !work.title.trim() && work.revisionCount <= 1 && work.tags.length === 0;
+export function isBlankWork(work: {
+  title: string;
+  text: string;
+  revisionCount: number;
+  tags: string[];
+  synopsis?: string;
+  time?: string;
+  place?: string;
+  status?: string;
+}): boolean {
+  return (
+    !work.text.trim() &&
+    !work.title.trim() &&
+    work.revisionCount <= 1 &&
+    work.tags.length === 0 &&
+    !work.synopsis?.trim() &&
+    !work.time &&
+    !work.place?.trim() &&
+    !work.status
+  );
 }
 
 /** Godzina w postaci GG:MM. */
 export function isClockTime(value: unknown): value is string {
   return typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
+/**
+ * Tekst zapisku po przepisaniu zdjęcia albo nagrania. To, co autor zdążył sam dopisać, czekając na
+ * wynik, zostaje nad przepisaną treścią; ponowne przepisanie tej samej treści niczego nie dubluje.
+ */
+export function joinTranscript(own: string, transcript: string): string {
+  const mine = own.trim();
+  const read = transcript.trim();
+  if (!mine || mine === read) return transcript;
+  if (!read || mine.includes(read)) return own;
+  return `${mine}\n\n${read}`;
 }

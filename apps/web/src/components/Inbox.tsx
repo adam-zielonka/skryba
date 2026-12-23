@@ -1,11 +1,14 @@
 import { Camera, FilePlus2, Inbox as InboxIcon, Mic, PenLine, RefreshCw, Sparkles, TextCursorInput, Trash2, Type } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type BlobRef, type Capture, type ShelfKind, type ShelfView, fold, newId, shelfViews } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { createShelf, today } from "../lib/actions.ts";
+import { BackendError } from "../backend/types.ts";
+import { act, createShelf, today } from "../lib/actions.ts";
+import { useHold } from "../lib/busy.ts";
 import { formatDay, formatRelative, plural } from "../lib/history.ts";
+import { localStamp } from "../lib/media.ts";
 import { KIND_META } from "../lib/meta.ts";
 import { go } from "../lib/router.ts";
 import { useShell } from "../shell/context.ts";
@@ -78,6 +81,35 @@ function writtenLabel(capture: Capture): string {
 const whenSource = (capture: Capture) => (capture.kind === "audio" ? "nagrane" : "na kartce");
 
 /**
+ * Dzień, w którym autor złapał zapisek, w czasie tego urządzenia. Chwila zapisku jest zapisana
+ * w czasie uniwersalnym, więc jej pierwsze znaki tuż po północy wskazywałyby jeszcze wczoraj.
+ */
+function dayOf(capture: Capture): string {
+  const moment = new Date(capture.at);
+  return Number.isNaN(moment.getTime()) ? today() : localStamp(moment).date;
+}
+
+/** Data wpisu proponowana przy odkładaniu: z kartki albo z nagrania, a gdy jej nie ma — dzień zapisku. */
+const entryDay = (capture: Capture) => whenOf(capture).date ?? dayOf(capture);
+
+/**
+ * Tekst autora i tekst, który w tym czasie przyszedł z serwera, razem: autora na górze, nowy pod nim.
+ * Gdy serwer tylko dopisał coś pod tekstem, który autor miał już zapisany, pod spód trafia sam dopisek.
+ */
+export function joinBelow(mine: string, before: string, incoming: string): string {
+  const added = (before && incoming.startsWith(before) ? incoming.slice(before.length) : incoming).replace(/^\s*\n/, "");
+  if (!added.trim() || mine.includes(added.trim())) return mine;
+  return mine.trim() ? `${mine.replace(/\s+$/, "")}\n\n${added}` : added;
+}
+
+/** Ile po ostatnim znaku tekst zapisku zapisuje się sam i ile najdłużej czeka przy pisaniu bez przerwy (np. przy dyktowaniu). */
+const SAVE_MS = 1000;
+const MAX_UNSAVED_MS = 10_000;
+
+/** Tyle po odrzuceniu zapisku kolejne „Odrzuć” nie działa: karta niżej wjeżdża pod palec i drugie dotknięcie trafiłoby w nią. */
+const DISCARD_GUARD_MS = 600;
+
+/**
  * Robi z zapisku nowy tekst w zbiorze. Datę i godzinę z kartki dostaje tylko
  * wpis dziennika; to, co autor zapisał na kartce, zostaje też w opisie pierwszej wersji.
  */
@@ -112,6 +144,8 @@ function fileAsNew(capture: Capture, shelves: ShelfView[], draft: { text: string
 export function Inbox() {
   const { library } = useSync();
   const shell = useShell();
+  /** Chwila ostatniego odrzucenia, wspólna dla wszystkich kart na liście. */
+  const lastDiscard = useRef(Number.NEGATIVE_INFINITY);
   const captures = useMemo(
     () =>
       Object.values(library.captures)
@@ -152,7 +186,7 @@ export function Inbox() {
       ) : (
         <div className="flex flex-col gap-4">
           {captures.map((capture) => (
-            <CaptureCard key={capture.id} capture={capture} />
+            <CaptureCard key={capture.id} capture={capture} lastDiscard={lastDiscard} />
           ))}
         </div>
       )}
@@ -160,7 +194,7 @@ export function Inbox() {
   );
 }
 
-function CaptureCard({ capture }: { capture: Capture }) {
+function CaptureCard({ capture, lastDiscard }: { capture: Capture; lastDiscard: { current: number } }) {
   const { library, link } = useSync();
   const shelves = useMemo(() => shelfViews(library), [library]);
   const suggestion = capture.suggestion;
@@ -169,26 +203,110 @@ function CaptureCard({ capture }: { capture: Capture }) {
   const [text, setText] = useState(capture.text);
   const [mode, setMode] = useState<"idle" | "new" | "append">("idle");
   const kind = KIND[capture.kind];
+  const field = useRef<HTMLTextAreaElement>(null);
+  /** Tekst zapisku w bibliotece, o którym ta karta już wie: ostatni stąd zapisany albo ostatni, który przyszedł. */
+  const known = useRef(capture.text);
+  /** Powód ostatniej odmowy zapisu, żeby ten sam komunikat nie wracał po każdej pauzie w pisaniu. */
+  const refused = useRef<string | null>(null);
+  const unsavedSince = useRef<number | null>(null);
+  const caret = useRef<[number, number] | null>(null);
 
-  // Tekst z serwera (np. gotowa transkrypcja) zastępuje lokalny, o ile autor go nie zmienił.
-  const [seen, setSeen] = useState(capture.text);
-  if (capture.text !== seen) {
-    setSeen(capture.text);
-    if (text === seen) setText(capture.text);
-  }
+  // Tekst z serwera (np. gotowa transkrypcja) trafia do pola. Gdy autor ma w nim niezapisane zmiany,
+  // nowy tekst staje pod nimi: nie znikają ani jego słowa, ani to, co przepisano.
+  useLayoutEffect(() => {
+    const before = known.current;
+    const incoming = capture.text;
+    // Bez zmian albo własny zapis, który wrócił z biblioteki: pole ma już ten tekst lub nowszy.
+    if (incoming === before) return;
+    known.current = incoming;
+    if (incoming === text) return;
+    const area = field.current;
+    if (area && document.activeElement === area) caret.current = [area.selectionStart, area.selectionEnd];
+    setText(text === before ? incoming : joinBelow(text, before, incoming));
+  }, [capture.text]);
+
+  // Dopisany tekst nie przestawia kursora: autor pisze dalej tam, gdzie pisał.
+  useLayoutEffect(() => {
+    const at = caret.current;
+    caret.current = null;
+    if (at) field.current?.setSelectionRange(at[0], at[1]);
+  }, [text]);
+
+  const dirty = text !== capture.text;
+  // Niezapisana poprawka: aplikacja nie przeładowuje się sama, dopóki nie trafi do biblioteki.
+  useHold(dirty);
+  // Zapisek, który czeka na przepisanie albo właśnie jest przepisywany, nie staje się jeszcze tekstem: przepisana
+  // treść doszłaby po odłożeniu i została w zapisku, którego żaden widok już nie pokazuje.
+  const transcribing = capture.status === "new" || capture.status === "processing";
+  const shown = transcribing ? "idle" : mode;
+  // Formularz otwarty, zanim przepisywanie ruszyło jeszcze raz, na ten czas tylko się chowa: tytuł, zbiór i data,
+  // które autor już wpisał, czekają w nim, aż zapisek znów da się odłożyć.
+  const form = mode === "new" ? <NewWorkForm capture={capture} text={text} onCancel={() => setMode("idle")} /> : mode === "append" ? <AppendForm capture={capture} text={text} onCancel={() => setMode("idle")} /> : null;
 
   const saveText = () => {
-    if (text !== capture.text) sync().dispatch("capture.text-set", { captureId: capture.id, text });
+    if (text === known.current) return;
+    // `seen` mówi każdej kopii biblioteki, na jakiej treści autor pracował: co doszło poza nią, zostaje pod jego tekstem.
+    const reason = sync().dispatch("capture.text-set", { captureId: capture.id, text, seen: known.current });
+    if (!reason) known.current = text;
+    else if (reason !== refused.current) sync().notify(reason);
+    refused.current = reason;
   };
+  const save = useRef(saveText);
+  save.current = saveText;
+
+  // Zapis w trakcie pisania, chwilę po ostatnim znaku: poprawki nie czekają na wyjście z pola.
+  useEffect(() => {
+    if (!dirty) {
+      unsavedSince.current = null;
+      return;
+    }
+    unsavedSince.current ??= Date.now();
+    const timer = setTimeout(() => save.current(), Math.max(0, Math.min(SAVE_MS, unsavedSince.current + MAX_UNSAVED_MS - Date.now())));
+    return () => clearTimeout(timer);
+  }, [text, dirty]);
+
+  // Zapis przy wyjściu z Zebranych i gdy karta lub aplikacja znika z ekranu.
+  useEffect(() => {
+    const flush = () => save.current();
+    const onHide = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, []);
 
   const retry = () => {
     void sync()
       .backend.processCapture(capture.id)
-      .catch(() => sync().notify("Nie udało się zlecić przepisania. Spróbuj, gdy wróci połączenie."));
+      .catch((error: unknown) => {
+        // Brak sieci to co innego niż odmowa serwera albo wygasłe logowanie: każde mówi, co dalej.
+        const why =
+          !(error instanceof BackendError) || error.status === 0
+            ? "Spróbuj, gdy wróci połączenie."
+            : error.status === 401
+              ? "Logowanie wygasło: zaloguj się ponownie i spróbuj jeszcze raz."
+              : error.message;
+        sync().notify(`Nie udało się zlecić przepisania. ${why}`);
+      });
+  };
+
+  const discard = () => {
+    if (performance.now() - lastDiscard.current < DISCARD_GUARD_MS) return;
+    // Poprawki z pola idą do biblioteki przed odrzuceniem, żeby „Cofnij” oddało zapisek razem z nimi.
+    saveText();
+    const captureId = capture.id;
+    if (!act("capture.discarded", { captureId })) return;
+    lastDiscard.current = performance.now();
+    sync().notify({ text: "Zapisek odrzucony.", action: { label: "Cofnij", run: () => void act("capture.restored", { captureId }) } });
   };
 
   return (
-    <article className="card space-y-3 p-4">
+    <article className="card space-y-3 p-4" data-capture={capture.id}>
       <header className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
         <Chip>
           <kind.icon className="mr-1 size-3.5" aria-hidden /> {kind.label}
@@ -222,6 +340,7 @@ function CaptureCard({ capture }: { capture: Capture }) {
       )}
 
       <textarea
+        ref={field}
         className="field prose-text min-h-32 py-2"
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -250,34 +369,34 @@ function CaptureCard({ capture }: { capture: Capture }) {
         </div>
       )}
 
-      {mode === "idle" && (
+      {form && <div hidden={transcribing}>{form}</div>}
+      {shown === "idle" && (
         <div className="flex flex-wrap gap-2">
           {suggested && suggestion && (
             <button
               type="button"
               className="btn-primary"
-              disabled={!text.trim()}
+              disabled={!text.trim() || transcribing}
               onClick={() => {
                 saveText();
-                fileAsNew(capture, shelves, { text, title: suggestion.title, shelf: suggested.name, date: whenOf(capture).date ?? capture.at.slice(0, 10) });
+                fileAsNew(capture, shelves, { text, title: suggestion.title, shelf: suggested.name, date: entryDay(capture) });
               }}
             >
               <Sparkles className="size-4" aria-hidden /> Odłóż do: {suggested.name}
             </button>
           )}
-          <button type="button" className={suggested ? "btn" : "btn-primary"} disabled={!text.trim()} onClick={() => { saveText(); setMode("new"); }}>
+          <button type="button" className={suggested ? "btn" : "btn-primary"} disabled={!text.trim() || transcribing} onClick={() => { saveText(); setMode("new"); }}>
             <FilePlus2 className="size-4" aria-hidden /> Nowy tekst
           </button>
-          <button type="button" className="btn" disabled={!text.trim() || Object.keys(library.works).length === 0} onClick={() => { saveText(); setMode("append"); }}>
+          <button type="button" className="btn" disabled={!text.trim() || transcribing || Object.keys(library.works).length === 0} onClick={() => { saveText(); setMode("append"); }}>
             <TextCursorInput className="size-4" aria-hidden /> Dopisz do tekstu
           </button>
-          <button type="button" className="btn-ghost ml-auto" onClick={() => sync().dispatch("capture.discarded", { captureId: capture.id })}>
+          <button type="button" className="btn-ghost ml-auto" onClick={discard}>
             <Trash2 className="size-4" aria-hidden /> Odrzuć
           </button>
         </div>
       )}
-      {mode === "new" && <NewWorkForm capture={capture} text={text} onCancel={() => setMode("idle")} />}
-      {mode === "append" && <AppendForm capture={capture} text={text} onCancel={() => setMode("idle")} />}
+      {transcribing && <Hint>Zapisek odłożysz po przepisaniu: odłożony wcześniej zostałby bez przepisanej treści.</Hint>}
     </article>
   );
 }
@@ -290,15 +409,19 @@ function NewWorkForm({ capture, text, onCancel }: { capture: Capture; text: stri
   const shelves = useMemo(() => shelfViews(library), [library]);
   // Pierwszy nagłówek Markdown z zapisku staje się propozycją tytułu.
   const heading = /^#{1,3}\s+(.+)$/m.exec(text)?.[1]?.trim() ?? "";
-  // Propozycja Claude (zbiór, tytuł, data z kartki) wypełnia formularz; autor może wszystko zmienić.
+  // Propozycja Claude (zbiór, tytuł, data z kartki) wypełnia formularz; autor może wszystko zmienić. Przychodzi
+  // chwilę po przepisanej treści, a po ponownym przepisaniu jeszcze raz, więc formularz bywa już wtedy otwarty:
+  // pole, którego autor nie ruszył, bierze ją także wtedy, a ruszone zostaje przy tym, co wpisał, choćby je wyczyścił.
   const suggestion = capture.suggestion;
-  const [title, setTitle] = useState(suggestion?.title || heading);
-  const [shelf, setShelf] = useState(() => {
-    const last = localStorage.getItem(LAST_SHELF_KEY);
-    const pick = (name: string | null | undefined) => shelves.find((s) => s.name === name)?.name;
-    return pick(suggestion?.shelf) ?? pick(last) ?? shelves.find((s) => s.kind === "collection")?.name ?? shelves[0]?.name ?? FALLBACK_SHELF;
-  });
-  const [date, setDate] = useState(whenOf(capture).date ?? (capture.at.slice(0, 10) || today()));
+  const [typedTitle, setTitle] = useState<string | null>(null);
+  const [pickedShelf, setShelf] = useState<string | null>(null);
+  const [pickedDate, setDate] = useState<string | null>(null);
+  const [last] = useState(() => localStorage.getItem(LAST_SHELF_KEY));
+  const pick = (name: string | null | undefined) => shelves.find((s) => s.name === name)?.name;
+  const title = typedTitle ?? (suggestion?.title || heading);
+  const shelf = pickedShelf ?? pick(suggestion?.shelf) ?? pick(last) ?? shelves.find((s) => s.kind === "collection")?.name ?? shelves[0]?.name ?? FALLBACK_SHELF;
+  const date = pickedDate ?? entryDay(capture);
+  const dateField = useRef<HTMLInputElement>(null);
   const kind: ShelfKind = shelves.find((s) => s.name === shelf)?.kind ?? "collection";
 
   return (
@@ -306,6 +429,12 @@ function NewWorkForm({ capture, text, onCancel }: { capture: Capture; text: stri
       className="flex flex-col gap-3 rounded-lg bg-muted p-3"
       onSubmit={(event) => {
         event.preventDefault();
+        // Data, którą przeglądarka uznaje za błędną (niepełna albo spoza zakresu, np. rok 202), nie trafia do wpisu.
+        const picked = kind === "journal" ? dateField.current : null;
+        if (picked && !picked.checkValidity()) {
+          picked.reportValidity();
+          return;
+        }
         fileAsNew(capture, shelves, { text, title, shelf, date });
       }}
     >
@@ -344,7 +473,7 @@ function NewWorkForm({ capture, text, onCancel }: { capture: Capture; text: stri
         {kind === "journal" && (
           <label className="block text-sm">
             <span className="label">Data wpisu</span>
-            <input type="date" className="field mt-1" value={date} onChange={(e) => setDate(e.target.value)} />
+            <input ref={dateField} type="date" min="1000-01-01" max="9999-12-31" className="field mt-1" value={date} onChange={(e) => setDate(e.target.value)} />
           </label>
         )}
       </div>

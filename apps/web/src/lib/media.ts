@@ -1,3 +1,5 @@
+import { MAX_BLOB_BYTES } from "@skryba/core";
+
 export async function sha256Hex(blob: Blob): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -51,45 +53,94 @@ export async function rotateImage(file: Blob): Promise<Blob> {
 
 const AUDIO_TYPES = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm", "audio/ogg;codecs=opus"];
 
+/** Około 64 kbit/s: mowa zostaje wyraźna, a ponad godzina dyktowania mieści się w jednym załączniku. */
+const AUDIO_BITS_PER_SECOND = 64_000;
+
+/** Tyle przed limitem załącznika nagrywanie kończy się samo: ostatnia porcja dźwięku przychodzi już po zatrzymaniu i też musi się zmieścić. */
+const RECORDING_MARGIN_BYTES = 1024 * 1024;
+
 export function canRecord(): boolean {
   return typeof MediaRecorder !== "undefined" && Boolean(navigator.mediaDevices?.getUserMedia);
 }
 
+/** Dlaczego nagrywanie się skończyło: na życzenie autora, tuż przed limitem rozmiaru albo samo (mikrofon zniknął, błąd przeglądarki). */
+export type RecordingEnd = "stopped" | "limit" | "interrupted";
+
 export interface Recording {
-  stop(): Promise<Blob>;
+  /** Kończy nagrywanie; gotowe nagranie przychodzi przez `onEnd`. */
+  stop(): void;
+  /** Porzuca nagranie i zwalnia mikrofon; `onEnd` już się nie odezwie. */
   cancel(): void;
 }
 
-export async function startRecording(): Promise<Recording> {
+/**
+ * Zaczyna nagrywać. `onEnd` dostaje nagranie dokładnie raz, bez względu na to, kto je zakończył:
+ * autor, limit rozmiaru czy sama przeglądarka (odłączony mikrofon, przerwane nagrywanie).
+ * Obsługa końca jest podpięta od pierwszej chwili, więc nagranie przerwane przez system nie przepada,
+ * a mikrofon jest zwalniany na każdej drodze.
+ */
+export async function startRecording(onEnd: (blob: Blob, why: RecordingEnd) => void, maxBytes = MAX_BLOB_BYTES - RECORDING_MARGIN_BYTES): Promise<Recording> {
   let stream: MediaStream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch {
     throw new Error("Brak dostępu do mikrofonu. Zezwól na niego w ustawieniach przeglądarki.");
   }
-  const mimeType = AUDIO_TYPES.find((t) => MediaRecorder.isTypeSupported(t));
-  const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
-  const chunks: Blob[] = [];
-  recorder.ondataavailable = (event) => {
-    if (event.data.size > 0) chunks.push(event.data);
-  };
-  recorder.start(1000);
   const release = () => {
     for (const track of stream.getTracks()) track.stop();
   };
+  const mimeType = AUDIO_TYPES.find((t) => MediaRecorder.isTypeSupported(t));
+  const chunks: Blob[] = [];
+  let size = 0;
+  let why: RecordingEnd | null = null;
+  let over = false;
+  let recorder: MediaRecorder;
+  const finish = () => {
+    if (over) return;
+    over = true;
+    release();
+    const type = (recorder.mimeType || mimeType || "audio/webm").split(";")[0] || "audio/webm";
+    onEnd(new Blob(chunks, { type }), why ?? "interrupted");
+  };
+  /** Prosi rejestrator o zakończenie; pierwszy powód zostaje. */
+  const halt = (reason: RecordingEnd) => {
+    why ??= reason;
+    try {
+      if (recorder.state !== "inactive") return recorder.stop();
+    } catch {
+      /* rejestrator już stoi */
+    }
+    // Rejestrator stanął sam (błąd, przerwanie przez system). Koniec nagrania zwykle właśnie nadchodzi
+    // razem z ostatnią porcją dźwięku; gdyby nie przyszedł, po chwili oddajemy to, co się nagrało.
+    setTimeout(finish, 1000);
+  };
+  try {
+    recorder = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: AUDIO_BITS_PER_SECOND });
+    recorder.ondataavailable = (event) => {
+      if (event.data.size === 0) return;
+      chunks.push(event.data);
+      size += event.data.size;
+      // Tuż przed limitem załącznika nagrywanie kończy się samo; to, co już się nagrało, zostaje.
+      if (size >= maxBytes) halt("limit");
+    };
+    recorder.onstop = finish;
+    recorder.onerror = () => halt("interrupted");
+    // Mikrofon zniknął (odłączony, cofnięte pozwolenie): bez tego rejestrator mógłby „nagrywać” ciszę bez końca.
+    for (const track of stream.getTracks()) track.onended = () => halt("interrupted");
+    recorder.start(1000);
+  } catch {
+    release();
+    throw new Error("Przeglądarka nie pozwoliła rozpocząć nagrywania.");
+  }
   return {
-    stop: () =>
-      new Promise((resolve) => {
-        recorder.onstop = () => {
-          release();
-          const type = (recorder.mimeType || mimeType || "audio/webm").split(";")[0] ?? "audio/webm";
-          resolve(new Blob(chunks, { type }));
-        };
-        recorder.stop();
-      }),
+    stop: () => halt("stopped"),
     cancel: () => {
-      recorder.onstop = null;
-      if (recorder.state !== "inactive") recorder.stop();
+      over = true;
+      try {
+        if (recorder.state !== "inactive") recorder.stop();
+      } catch {
+        /* rejestrator już stoi */
+      }
       release();
     },
   };

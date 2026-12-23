@@ -1,10 +1,16 @@
+// Wpis bez godziny liczy się z godziną utworzenia w czasie lokalnym; test ustala strefę, żeby wynik nie zależał od komputera.
+process.env.TZ = "Europe/Warsaw";
+
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   type AnyDraftEvent,
   type Library,
+  type OutlineItem,
+  type Work,
   DEFAULT_COMPILE,
   apply,
+  byEntryTime,
   compileHtml,
   compileMarkdown,
   docxFiles,
@@ -126,6 +132,143 @@ test("tego dnia: wpisy z poprzednich lat", () => {
     chapter("q", "Inny dzień", "Dziennik", { date: "2025-12-21" }),
   ]);
   assert.deepEqual(onThisDay(Object.values(lib.works), "2026-12-20").map((w) => w.title), ["Rok temu", "Dawno"]);
+});
+
+test("wpisy jednego dnia mają jedną kolejność, choć godzinę ma tylko część z nich", () => {
+  const entry = (id: string, at: string, time?: string) =>
+    ev("work.created", { workId: id, revisionId: `${id}-r1`, title: id, shelf: "Dziennik", date: "2026-12-01", text: "Wpis.", origin: "editor", ...(time ? { time } : {}) }, at);
+  const lib = fold([
+    entry("ósma", "2026-12-01T12:00:00.000Z", "08:00"),
+    // Bez godziny: liczy się chwila utworzenia, w Warszawie 12:00 i 5:30.
+    entry("południe", "2026-12-01T11:00:00.000Z"),
+    entry("dziewiąta", "2026-12-01T10:00:00.000Z", "09:00"),
+    entry("świt", "2026-12-01T04:30:00.000Z"),
+    // Ta sama godzina: rozstrzyga chwila utworzenia, a przy tej samej chwili identyfikator.
+    entry("ósma-później", "2026-12-01T13:00:00.000Z", "08:00"),
+    entry("ósma-równo", "2026-12-01T13:00:00.000Z", "08:00"),
+    entry("nazajutrz", "2026-12-01T09:00:00.000Z"),
+    ev("work.updated", { workId: "nazajutrz", date: "2026-12-02" }),
+    entry("bez-daty", "2026-12-01T08:00:00.000Z"),
+    ev("work.updated", { workId: "bez-daty", date: null }),
+  ]);
+  const works = Object.values(lib.works);
+  const orders = new Set<string>();
+  const shuffle = (rest: Work[], taken: Work[]): void => {
+    if (rest.length === 0) {
+      orders.add([...taken].sort(byEntryTime).map((w) => w.id).join(" "));
+      return;
+    }
+    rest.forEach((work, i) => shuffle([...rest.slice(0, i), ...rest.slice(i + 1)], [...taken, work]));
+  };
+  // Pięć wpisów wystarcza, żeby dawny porządek (A przed C, C przed B, B przed A) dał różne wyniki.
+  shuffle(works.slice(0, 5), works.slice(5));
+  assert.deepEqual([...orders], ["świt ósma ósma-później ósma-równo dziewiąta południe nazajutrz bez-daty"]);
+  for (const a of works) for (const b of works) assert.equal(Math.sign(byEntryTime(a, b)) + Math.sign(byEntryTime(b, a)), 0, `${a.id} i ${b.id}`);
+});
+
+test("wpis dopisany nazajutrz pod wczorajszą datą zamyka tamten dzień, w każdej strefie czasowej", () => {
+  const entry = (id: string, at: string, time?: string) =>
+    ev("work.created", { workId: id, revisionId: `${id}-r1`, title: id, shelf: "Dziennik", date: "2026-07-20", text: "Wpis.", origin: "editor", ...(time ? { time } : {}) }, at);
+  const lib = fold([
+    // W Warszawie: 21 lipca 8:05, 21 lipca 0:20 i 20 lipca 21:15; wszystkie trzy pod datą 20 lipca, bez godziny.
+    entry("nazajutrz-rano", "2026-07-21T06:05:00.000Z"),
+    entry("po-północy", "2026-07-20T22:20:00.000Z"),
+    entry("wieczorem", "2026-07-20T19:15:00.000Z"),
+    // Godzina podana przez autora stawia wpis w dniu bez względu na to, kiedy go dopisano.
+    entry("w-południe", "2026-07-21T07:00:00.000Z", "12:00"),
+    // Wpis założony zawczasu, dwa dni wcześniej.
+    entry("zawczasu", "2026-07-18T10:00:00.000Z"),
+  ]);
+  const zone = process.env.TZ;
+  try {
+    for (const tz of ["Europe/Warsaw", "America/New_York", "Asia/Tokyo", "UTC"]) {
+      process.env.TZ = tz;
+      assert.deepEqual(
+        Object.values(lib.works)
+          .sort(byEntryTime)
+          .map((w) => w.id),
+        ["zawczasu", "w-południe", "wieczorem", "po-północy", "nazajutrz-rano"],
+        tz,
+      );
+    }
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
+
+test("wpis bez godziny staje między wpisami z godziną według zegara urządzenia, nie czasu uniwersalnego", () => {
+  const zone = process.env.TZ;
+  try {
+    for (const tz of ["Europe/Warsaw", "America/New_York", "Asia/Tokyo", "UTC"]) {
+      process.env.TZ = tz;
+      // Chwile z zegara tej strefy: 20 lipca o podanej godzinie.
+      const local = (hour: number, minute: number) => new Date(2026, 6, 20, hour, minute).toISOString();
+      const entry = (id: string, at: string, time?: string) =>
+        ev("work.created", { workId: id, revisionId: `${id}-r1`, title: id, shelf: "Dziennik", date: "2026-07-20", text: "Wpis.", origin: "editor", ...(time ? { time } : {}) }, at);
+      const lib = fold([
+        entry("pisany-o-23-30", local(23, 30)),
+        entry("z-godziną-23-00", local(8, 0), "23:00"),
+        entry("pisany-o-0-30", local(0, 30)),
+        entry("z-godziną-0-10", local(9, 0), "00:10"),
+      ]);
+      assert.deepEqual(
+        Object.values(lib.works)
+          .sort(byEntryTime)
+          .map((w) => w.id),
+        ["z-godziną-0-10", "pisany-o-0-30", "z-godziną-23-00", "pisany-o-23-30"],
+        tz,
+      );
+    }
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
+});
+
+test("zapis konspektu nie gubi pozycji, których lista autora nie pokazuje", () => {
+  const p1: OutlineItem = { part: "Część pierwsza", id: "p1" };
+  const p2: OutlineItem = { part: "Część druga", id: "p2" };
+  const before = fold([
+    ev("shelf.set", { shelf: "Latarnia", kind: "book" }),
+    chapter("a", "Mgła", "Latarnia", { at: "2026-01-01T10:00:00.000Z" }),
+    chapter("b", "Światło", "Latarnia", { at: "2026-01-02T10:00:00.000Z" }),
+    chapter("c", "Sztorm", "Latarnia", { at: "2026-01-03T10:00:00.000Z" }),
+    chapter("d", "Cisza", "Latarnia", { at: "2026-01-04T10:00:00.000Z" }),
+  ]);
+  let lib = fold([ev("shelf.set", { shelf: "Latarnia", outline: [p1, { work: "a" }, { work: "b" }, p2, { work: "c" }, { work: "d" }] }), ev("work.updated", { workId: "b", role: "cut" })], before);
+  const outline = () => lib.shelves.Latarnia?.outline ?? [];
+  const titles = () => manuscript(lib, "Latarnia").items.map((i) => (i.type === "part" ? `[${i.title}]` : i.work.title));
+
+  // Odłożony rozdział „Światło” nie stoi na liście, a po przestawieniu innych zostaje za „Mgłą”.
+  const items = manuscript(lib, "Latarnia").items;
+  assert.deepEqual(titles(), ["[Część pierwsza]", "Mgła", "[Część druga]", "Sztorm", "Cisza"]);
+  const [first, mist, second, storm, calm] = items as [(typeof items)[number], (typeof items)[number], (typeof items)[number], (typeof items)[number], (typeof items)[number]];
+  const moved = outlineOf([first, storm, mist, second, calm], { items, outline: outline() });
+  assert.deepEqual(moved, [p1, { work: "c" }, { work: "a" }, { work: "b" }, p2, { work: "d" }]);
+  // Bez bieżącego konspektu jego miejsce by przepadło i wróciłby na koniec.
+  assert.deepEqual(outlineOf([first, storm, mist, second, calm]), [p1, { work: "c" }, { work: "a" }, p2, { work: "d" }]);
+
+  // Nagłówek części zdjęty przez autora znika naprawdę; zmieniona nazwa zastępuje dawną.
+  assert.deepEqual(outlineOf([first, mist, storm, calm], { items, outline: outline() }), [p1, { work: "a" }, { work: "b" }, { work: "c" }, { work: "d" }]);
+  assert.deepEqual(outlineOf([{ type: "part", id: "p1", title: "Prolog" }, mist, second, storm, calm], { items, outline: outline() })[0], { part: "Prolog", id: "p1" });
+
+  lib = fold([ev("shelf.set", { shelf: "Latarnia", outline: moved }), ev("work.updated", { workId: "b", role: "manuscript" })], lib);
+  assert.deepEqual(titles(), ["[Część pierwsza]", "Sztorm", "Mgła", "Światło", "[Część druga]", "Cisza"]);
+
+  // Lista sprzed zmian z innego urządzenia: części, których nie znała, zostają tam, gdzie stały.
+  const stale = manuscript(before, "Latarnia").items;
+  const [a, b, c, d] = stale as [(typeof stale)[number], (typeof stale)[number], (typeof stale)[number], (typeof stale)[number]];
+  assert.deepEqual(outlineOf([d, a, b, c], { items: stale, outline: [p1, { work: "a" }, { work: "b" }, p2, { work: "c" }, { work: "d" }] }), [
+    p1,
+    { work: "d" },
+    { work: "a" },
+    { work: "b" },
+    p2,
+    { work: "c" },
+  ]);
+  // Pozycja powtórzona w konspekcie nie mnoży się przy zapisie.
+  assert.deepEqual(outlineOf([a], { items: [a], outline: [{ work: "x" }, { work: "a" }, { work: "x" }, { work: "a" }, p2, p2] }), [{ work: "x" }, { work: "a" }, p2]);
 });
 
 const book = {

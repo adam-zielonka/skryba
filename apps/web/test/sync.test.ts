@@ -141,7 +141,7 @@ test("załącznik, którego serwer nie przyjmie, nie blokuje kolejki: zapisek od
   expect(uploads).toEqual(["za-duze.m4a", "dobre.m4a"]);
   expect(server.log.map((event) => (event.payload as { captureId: string }).captureId)).toEqual(["dobre.m4a", "tekst"]);
   expect(Object.keys(sync.getState().library.captures).sort()).toEqual(["dobre.m4a", "tekst"]);
-  expect(sync.getState().notice).toMatch(/nie został zachowany.*za duży/);
+  expect(sync.getState().notice?.text).toMatch(/nie został zachowany.*za duży/);
 });
 
 test("nagranie z telefonu: rodzaj pliku z przeglądarki albo z rozszerzenia, gdy przeglądarka go nie zna", () => {

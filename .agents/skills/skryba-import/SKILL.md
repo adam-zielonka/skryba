@@ -7,11 +7,17 @@ description: Bring existing writing into a Skryba library from a Git repository 
 
 The importers live in `apps/server/src/import/` and run through
 `pnpm run import <git|apple-journal|onenote> <source> --data <data dir>` (see the
-header of `apps/server/scripts/import.ts` and the README for every option). Each
-one plans events from the source and the current library, so a repeated import
-adds nothing. The texts are the author's private writing: report counts,
-titles-level structure and date ranges, never page bodies, and keep working
-copies in a private temporary directory that you delete afterwards.
+header of `apps/server/scripts/import.ts` and the README for every option). A
+repeated import of an unchanged source adds nothing. The Apple Journal and
+OneNote imports match entries against the current library. The Git import
+recognises its earlier run by source name (the repository's directory name
+unless `--source-id` is given), file path and title, so a copy under another
+directory name or a changed `#` title creates the texts a second time: repeat
+it with the `--source-id` of the first run.
+
+The texts are the author's private writing: report counts, titles-level
+structure and date ranges, never page bodies, and keep working copies in a
+private temporary directory that you delete afterwards.
 
 ## Order of work
 
@@ -22,8 +28,12 @@ copies in a private temporary directory that you delete afterwards.
 2. **Rehearse on a copy.** The import script refuses to run while the server
    uses the data directory, and the first run should not touch live data anyway.
    Copy the database with `node:sqlite` `backup()` into a private directory and
-   run the import there with `--dry-run`. The output lists new texts, texts
-   already present, empty pages, and one line per target collection.
+   run the import there with `--dry-run`. Every import says how many texts are
+   new and how many new events a real run would write. Git adds how many texts
+   the library already holds and warns when a new text has the collection and
+   title of an existing one. Apple Journal adds new versions of existing texts,
+   unchanged and empty entries. OneNote adds pages already present, empty pages
+   and one line per target collection.
 3. **Propose the mapping** of sections to collections (book, journal or loose
    collection) with those numbers, and wait for the author's choice.
 4. **Real import**, only with approval: take a backup, stop the server, run the
@@ -31,7 +41,9 @@ copies in a private temporary directory that you delete afterwards.
    numbers with the rehearsal, run it for real, restore file ownership to the
    service user (the script runs as the invoking user and leaves new files owned
    by it), start the server and check `/healthz`. Use a shell `trap` so that
-   ownership and the service are restored even when a step fails.
+   ownership and the service are restored even when a step fails. An import
+   that prints `odrzucono` lines exits with status 1 after writing everything
+   else; fix the cause and run the same command again to complete it.
 5. **Clean up** every copy of the source and of the database.
 
 "Already present" means an earlier run of the same import, or a text with the
@@ -44,12 +56,17 @@ are found.
 
 **Git repository.** History of commits becomes history of versions. `--split`
 turns `##` headings of a file into separate texts; `--book` makes a collection a
-book with chapters in file order.
+book with chapters in file-name order. Names compare character by character, so
+"10." comes before "2."; the outline can be reordered in the app afterwards.
+A current file that is not UTF-8 stops the import and is named; older versions
+in another encoding are imported with replacement characters and listed.
 
 **Apple Journal.** The export of the whole app does not record which journal an
 entry belonged to. Export each journal separately and import it with
 `--shelf <name> --assign`: entries already in the library are moved, not
 duplicated. Entry times are not exported, so imported entries carry only a date.
+An export text that was imported before never comes back as a new version, so a
+repeat does not put it over corrections made in the app since.
 
 **OneNote.** Section files downloaded from OneDrive are in the packaged
 FSSHTTPB format, which the desktop-format parsers cannot read. Convert the

@@ -2,8 +2,12 @@ import { fold } from "../text.ts";
 import { IRREGULAR_PL } from "./irregular-pl.ts";
 import { stemPl } from "./stem-pl.ts";
 
-/** Słowo: litery i cyfry dowolnego alfabetu; łącznik, apostrof i interpunkcja rozdzielają słowa. */
-const WORD = /[\p{L}\p{N}\p{M}]+/gu;
+/**
+ * Słowo: litery i cyfry dowolnego alfabetu; łącznik, apostrof i interpunkcja rozdzielają słowa.
+ * Zaczyna się literą albo cyfrą: sam znak akcentu słowem nie jest, bo po zdjęciu znaków
+ * nie zostałoby z niego nic, a puste słowa pasowałyby do siebie nawzajem.
+ */
+const WORD = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu;
 const COMBINING = /[\u0300-\u036f]/;
 
 /** Dłuższe ciągi (adresy, skróty kryptograficzne) nie są słowami do szukania; liczy się ich początek. */
@@ -36,8 +40,10 @@ export function formOf(word: string): string {
   return fold(word);
 }
 
-const PLAIN_VOWELS = new Set("aeiouy");
-const isVowel = (letter: string | undefined) => letter !== undefined && PLAIN_VOWELS.has(letter);
+const VOWELS = new Set("aąeęioóuy");
+const isVowel = (letter: string | undefined) => letter !== undefined && VOWELS.has(letter);
+/** Słowo zaczyna się samogłoską i spółgłoską („ufać”, „osa”): tam dwie litery są zwykłym rdzeniem. */
+const opensWithSyllable = (word: string) => isVowel(word[0]) && !isVowel(word[1]);
 
 /**
  * Rdzeń po ujednoliceniu: bez polskich znaków i bez różnic, które w polszczyźnie niosą tylko
@@ -45,8 +51,19 @@ const isVowel = (letter: string | undefined) => letter !== undefined && PLAIN_VO
  * lądują razem także wtedy, gdy dla danego słowa poprawka „nie była potrzebna”.
  */
 function unify(raw: string): string {
-  // czas przeszły czasowników na „-ąć”: zaczął, zaczęła, zaczęli → jak zacząć
-  let stem = fold(raw.replace(/(?:ął|ęł|ęl)$/, ""));
+  // czas przeszły czasowników na „-ąć”: zaczął, zaczęła, zaczęli → jak zacząć. Z krótkiego słowa
+  // zostaje temat („ciął”, „cięła” → jak „ciąć”), a z najkrótszego całość w jednym zapisie
+  // („jął”, „jęła”): jedna czy dwie litery to nie rdzeń, tylko początek wielu innych słów.
+  // Sama końcówka („ął”) zostaje, jaka jest: z niczego przed nią nie byłoby rdzenia wcale.
+  const nasal = /(?:ął|ęł|ęl)$/.exec(raw);
+  let stem = raw;
+  if (nasal) {
+    const rest = raw.slice(0, nasal.index);
+    if (rest.length >= 3 || (rest.length === 2 && opensWithSyllable(rest))) stem = rest;
+    else if (rest.length === 2) stem = `${rest}ą`;
+    else if (rest.length === 1) stem = `${rest}ął`;
+  }
+  stem = fold(stem);
   // samogłoska, której stemmer nie zdjął z krótkiego słowa: mgła, mgłą, mgle → jak mgły
   if (stem.length >= 4 && isVowel(stem[stem.length - 1]) && !isVowel(stem[stem.length - 2])) stem = stem.slice(0, -1);
   // zmiękczenia przed końcówką: górze → góra, ogrodzie → ogród
@@ -62,6 +79,9 @@ function unify(raw: string): string {
   return stem;
 }
 
+/** Końcówka przymiotnika, także po przyrostku stopnia wyższego: złego, swej, mniejszy. */
+const ADJECTIVE_TAIL = /^(?:iejsz[aąe]|(?:iejsz)?(?:y|ego|iego|emu|iemu|ym|im|ej|iej|ych|ich|ymi|imi))$/;
+
 /** Rdzenie wyliczone regułami: główny i te, które wynikają z cofnięcia wymiany spółgłosek. */
 function ruleStems(word: string): string[] {
   const raw = stemPl(word);
@@ -75,50 +95,86 @@ function ruleStems(word: string): string[] {
     add(word.slice(0, -2));
     if (word.endsWith("ście")) add(`${word.slice(0, -4)}st`);
     else add(`${raw}t`);
-    add(raw);
+    // Dwie litery to początek słowa, nie rdzeń: „by” z „bycie”, „my” z „mycie”.
+    if (raw.length >= 3) add(raw);
     return out;
   }
-  // bezokolicznik na „-eć”: myśleć → jak myśli
-  add(word.endsWith("eć") && raw.endsWith("ec") ? raw.slice(0, -2) : raw);
-  if (raw.length >= 3) {
-    // celownik i miejscownik: ręce → ręka, drodze → droga
-    if (word.endsWith("ce") && raw.endsWith("c")) add(`${raw.slice(0, -1)}k`);
-    if (word.endsWith("dze") && raw.endsWith("dz")) add(`${raw.slice(0, -2)}g`);
-  }
+  const tail = raw.length < word.length && word.startsWith(raw) ? word.slice(raw.length) : "";
+  // Końcówki czasownika stemmer zdejmuje bez względu na to, ile zostaje, więc ze słowa na spółgłoskę
+  // potrafi zostawić dwie litery: „ci” z „ciało”, „mi” z „miał”, „si” z „siać” — tyle samo, co
+  // z „ci”, „mi” i „się”. To początek słowa, nie rdzeń. Krótki rdzeń zostaje tylko zaimkom
+  // i przymiotnikom, którym zeszła końcówka przymiotnika (złego, swej, czym → jak zły, swój, czy).
+  const short = raw.length < 3 && word.length > 3 && tail !== "" && !opensWithSyllable(word) && !ADJECTIVE_TAIL.test(tail);
   // Stemmer zdejmuje końcówki czasowników także z rzeczowników i przymiotników, które tylko
   // tak wyglądają. Wtedy drugi rdzeń zostawia słowu to, co zabrano.
-  if (raw.length < word.length && word.startsWith(raw)) {
-    const tail = word.slice(raw.length);
-    // czas przeszły: rozdział, biała, skały
-    const past = /^i?[aeiy]ł/.exec(tail);
-    if (past) add(word.slice(0, raw.length + past[0].length));
-    // imiesłów: miesiąc, tysiąc
-    if (tail.startsWith("ąc")) add(`${raw}ąc`);
-    // bezokolicznik: powieść, treść
-    if (tail === "eść") add(`${raw}eśc`);
-    // stopień wyższy: pisze
-    if (tail === "sze") add(`${raw}s`);
+  const restored: string[] = [];
+  // czas przeszły: rozdział, biała, skały, chwili
+  const past = /^i?[aeiy]ł|^i?[aei]l(?=i)/.exec(tail);
+  if (past) restored.push(word.slice(0, raw.length + past[0].length));
+  // imiesłów: miesiąc, tysiąc
+  if (tail.startsWith("ąc")) restored.push(`${raw}ąc`);
+  // bezokolicznik: powieść, treść
+  if (tail === "eść") restored.push(`${raw}eśc`);
+  // stopień wyższy: wiersza, kosze, myszy, a w czasowniku „sz” wymienione z „s”: pisze
+  if (short ? tail.startsWith("sz") : /^sz[aey]$/.test(tail)) restored.push(`${raw}sz`);
+  if (short ? tail.startsWith("sz") : tail === "sze") restored.push(`${raw}s`);
+
+  if (short) {
+    // Słowo dostaje to, co mu zabrano („ciał”, „cisz”), a gdy nie ma czego oddać, rdzeń z samogłoską
+    // tematu: „gra” dla „grać” i „grasz”, „śni” dla „śnić”. Tam, gdzie pasuje jedno i drugie
+    // („grał” to forma „grać”, ale „ciał” to nie czasownik), temat jest rdzeniem dodatkowym.
+    for (const stem of restored) add(stem);
+    if (/^[aąi]/.test(tail)) add(word.slice(0, 3));
+    else if (restored.length === 0) add(word);
+  } else {
+    // bezokolicznik na „-eć”: myśleć → jak myśli
+    add(word.endsWith("eć") && raw.endsWith("ec") && raw.length >= 5 ? raw.slice(0, -2) : raw);
+    if (raw.length >= 3) {
+      // celownik i miejscownik: ręce → ręka, drodze → droga
+      if (word.endsWith("ce") && raw.endsWith("c")) add(`${raw.slice(0, -1)}k`);
+      if (word.endsWith("dze") && raw.endsWith("dz")) add(`${raw.slice(0, -2)}g`);
+    }
+    for (const stem of restored) add(stem);
   }
+  // miejscownik: temacie, kobiecie, świcie → temat, kobieta, świt
+  const locative = /^([aei])cie$/.exec(tail);
+  if (locative) add(`${raw}${locative[1]}t`);
   return out;
 }
 
-let irregular: { exact: Map<string, string>; plain: Map<string, string> } | null = null;
+let irregular: { exact: Map<string, string>; plain: Map<string, string>; markedOnly: Set<string> } | null = null;
 
-function irregularStem(word: string): string | undefined {
+function irregularForms(): NonNullable<typeof irregular> {
   if (!irregular) {
-    irregular = { exact: new Map(), plain: new Map() };
+    irregular = { exact: new Map(), plain: new Map(), markedOnly: new Set() };
     for (const line of IRREGULAR_PL.trim().split("\n")) {
       const [lemma = "", forms = ""] = line.split(":");
       const stem = ruleStems(lemma.trim())[0] as string;
-      for (const form of forms.trim().split(/\s+/)) {
+      // Po kresce stoją formy, których zapis bez polskich znaków jest innym słowem (rąk – rak).
+      const [plainToo = "", markedOnly = ""] = forms.split("|");
+      for (const form of plainToo.trim().split(/\s+/).filter(Boolean)) {
         irregular.exact.set(form, stem);
         irregular.plain.set(fold(form), stem);
       }
+      for (const form of markedOnly.trim().split(/\s+/).filter(Boolean)) {
+        irregular.exact.set(form, stem);
+        irregular.markedOnly.add(form);
+      }
     }
   }
+  return irregular;
+}
+
+function irregularStem(word: string): string | undefined {
+  const known = irregularForms();
   // Bez polskich znaków pisze się też z rozpędu: „snie” to „śnie”. Słowo z własnymi znakami
   // („wierzę”) nie jest formą z listy („wierze”).
-  return irregular.exact.get(word) ?? (fold(word) === word ? irregular.plain.get(word) : undefined);
+  return known.exact.get(word) ?? (fold(word) === word ? known.plain.get(word) : undefined);
+}
+
+/** Forma z listy odmiany nieregularnej, która liczy się tylko z własnymi znakami: „rąk”, bo „rak” to inne słowo. */
+export function needsOwnMarks(word: string): boolean {
+  return irregularForms().markedOnly.has(word);
 }
 
 const stemCache = new Map<string, readonly string[]>();

@@ -63,7 +63,7 @@ test("walidacja odrzuca zdarzenia bez sensu", () => {
   assert.match(validate(lib, created(), true) ?? "", /już istnieje/);
   assert.match(
     validate(lib, ev("work.revised", { workId: "brak", revisionId: "r", baseRevisionId: null, text: "", origin: "editor" }), true) ?? "",
-    /Nie ma takiego utworu/,
+    /Nie ma takiego tekstu/,
   );
   assert.match(validate(lib, ev("work.updated", { workId: "w1", date: "wczoraj" }), true) ?? "", /data/);
   assert.equal(validate(lib, ev("work.updated", { workId: "w1", date: null }), true), null);

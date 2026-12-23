@@ -5,7 +5,7 @@ export type Route =
   | { name: "writing" }
   | { name: "journal" }
   | { name: "shelf"; shelf: string }
-  | { name: "work"; workId: string; /** Zapytanie, którego trafienia mają być wyróżnione w tekście. */ find?: string; /** Położenie trafienia, od którego zacząć. */ at?: number }
+  | { name: "work"; workId: string; /** Zapytanie, którego trafienia mają być wyróżnione w tekście. */ find?: string; /** Położenie w treści, od którego zacząć: trafienie albo samo miejsce, bez zapytania. */ at?: number }
   | { name: "inbox" }
   | { name: "settings"; section?: SettingsSection }
   | { name: "stats" }
@@ -34,8 +34,10 @@ function parse(hash: string): Route {
   if (parts[0] === "w" && arg) {
     const params = new URLSearchParams(extra);
     const find = params.get("szukaj")?.trim();
-    const at = Number(params.get("m"));
-    return { name: "work", workId: arg, ...(find ? { find, ...(Number.isInteger(at) && at >= 0 ? { at } : {}) } : {}) };
+    // Położenie liczy się także bez zapytania: źródło odpowiedzi bez dosłownego cytatu wskazuje samo miejsce.
+    const mark = params.get("m");
+    const at = mark ? Number(mark) : Number.NaN;
+    return { name: "work", workId: arg, ...(find ? { find } : {}), ...(Number.isInteger(at) && at >= 0 ? { at } : {}) };
   }
   if (parts[0] === "szukaj") return arg ? { name: "search", query: arg } : { name: "search" };
   if (parts[0] === "z" && arg) return { name: "shelf", shelf: arg };
@@ -54,8 +56,8 @@ export function href(route: Route): string {
   switch (route.name) {
     case "work": {
       const base = `#/w/${encodeURIComponent(route.workId)}`;
-      if (!route.find) return base;
-      return `${base}?szukaj=${encodeURIComponent(route.find)}${route.at !== undefined ? `&m=${route.at}` : ""}`;
+      const extra = [route.find ? `szukaj=${encodeURIComponent(route.find)}` : "", route.at !== undefined ? `m=${route.at}` : ""].filter(Boolean).join("&");
+      return extra ? `${base}?${extra}` : base;
     }
     case "search":
       return route.query ? `#/szukaj/${encodeURIComponent(route.query)}` : "#/szukaj";
@@ -83,13 +85,16 @@ export function routeOf(hash: string): Route {
 
 export function go(route: Route): void {
   location.hash = href(route);
+  // Znacznik od razu, nie dopiero przy zdarzeniu: następna zmiana adresu może przyjść przed nim.
+  track();
 }
 
 /** Zmienia adres bez dokładania kroku do historii przeglądarki: „wstecz” wraca tam, skąd autor przyszedł. */
 export function replaceRoute(route: Route): void {
   const target = href(route);
   if (location.hash === target) return;
-  history.replaceState(history.state, "", target);
+  // Wpis, który przestaje być oknem, nie ma już drogi powrotnej do pilnowania.
+  history.replaceState(isOverlay(route) ? history.state : { skryba: {} }, "", target);
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
 
@@ -103,6 +108,82 @@ export function currentRoute(): Route {
 function current(): Route {
   if (cached.hash !== location.hash) cached = { hash: location.hash, route: parse(location.hash) };
   return cached.route;
+}
+
+/**
+ * Znacznik wpisu w historii przeglądarki (`history.state`). Okno otwarte z aplikacji pamięta w nim,
+ * ile kroków wstecz leży widok, z którego wyszło, i jaki to był widok. Dzięki temu zamknięcie okna
+ * cofa historię, zamiast dokładać do niej krok, który „wstecz” zamieniałby z powrotem w okno.
+ */
+interface Step {
+  /** Tyle kroków wstecz leży widok spod okna. */
+  under?: number;
+  /** Adres tego widoku. */
+  base?: string;
+}
+
+function stepOf(state: unknown): Step | null {
+  const step = state && typeof state === "object" ? (state as { skryba?: unknown }).skryba : null;
+  return step && typeof step === "object" ? (step as Step) : null;
+}
+
+/** Wpis, na którym aplikacja stała przed chwilą: od niego liczy się droga powrotna nowego okna. */
+let last: { route: Route; step: Step } = { route: current(), step: {} };
+
+/**
+ * Każdy wpis historii dostaje znacznik, gdy aplikacja staje na nim pierwszy raz. Wpis bez znacznika
+ * jest więc nowym krokiem (kliknięty odnośnik, `go`), a powrót do znanego wpisu niczego nie zmienia.
+ */
+function track(): void {
+  const route = current();
+  let step = stepOf(history.state);
+  if (!step) {
+    step = !isOverlay(route) ? {} : !isOverlay(last.route) ? { under: 1, base: href(last.route) } : last.step.under ? { under: last.step.under + 1, base: last.step.base } : {};
+    history.replaceState({ skryba: step }, "");
+  }
+  last = { route, step };
+}
+
+/**
+ * Aplikacja właśnie wystartowała pod bieżącym adresem (świeże otwarcie, przeładowanie strony):
+ * wpis, na którym stoi, nie jest krokiem zrobionym w aplikacji. Wołane przed pierwszym rysowaniem.
+ */
+export function startHere(): void {
+  last = { route: current(), step: {} };
+  track();
+}
+
+startHere();
+window.addEventListener("hashchange", track);
+
+let closing: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Zamyka okno nad widokiem (ustawienia, statystyki, wyszukiwanie) bez nowego kroku w historii.
+ * Okno otwarte z aplikacji cofa historię do widoku, z którego wyszło, więc „wstecz” po zamknięciu
+ * nie otwiera go z powrotem. Okno otwarte z adresu (zakładka, przeładowanie strony) albo takie, pod
+ * którym jest już inny widok, zastępuje swój wpis widokiem spod spodu.
+ */
+export function closeOverlay(under: Route): void {
+  // Drugie „zamknij”, zanim przeglądarka zdążyła cofnąć historię, cofnęłoby ją o krok za daleko.
+  if (closing !== undefined) return;
+  // Adres mógł zmienić się przed chwilą, a zdarzenie o tym jeszcze nie przyszło: znacznik ma być aktualny.
+  track();
+  const step = stepOf(history.state);
+  if (!step?.under || !Number.isInteger(step.under) || step.under < 1 || step.base !== href(under)) {
+    replaceRoute(under);
+    return;
+  }
+  const settle = () => {
+    clearTimeout(closing);
+    closing = undefined;
+    window.removeEventListener("hashchange", settle);
+    // Historia nie cofnęła się do zwykłego widoku (albo wcale): okno i tak ma się zamknąć.
+    if (isOverlay(current())) replaceRoute(under);
+  };
+  window.addEventListener("hashchange", settle);
+  closing = setTimeout(settle, 500);
+  history.go(-step.under);
 }
 
 function subscribe(listener: () => void): () => void {

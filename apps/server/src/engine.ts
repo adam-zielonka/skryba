@@ -29,15 +29,24 @@ export class Engine {
   constructor(store: Store) {
     this.store = store;
     for (const event of store.after(0)) {
-      this.library = apply(this.library, event);
+      try {
+        this.library = apply(this.library, event);
+      } catch (error) {
+        // Jedno zdarzenie, którego nie da się złożyć, nie może odciąć autora od całej biblioteki:
+        // serwer startuje bez niego i mówi o tym w dzienniku usługi.
+        console.error(`Pominięto zdarzenie nr ${event.seq} (${event.type}), którego nie da się złożyć:`, error);
+      }
       this.seq = event.seq;
     }
+    // Po wymianie bazy dziennik liczy się od numeru zapisanego przy wymianie, także zanim przybędzie
+    // pierwsze nowe zdarzenie: migawka dostaje ten numer i urządzenia od razu rozpoznają nową kopię.
+    this.seq = Math.max(this.seq, store.replacedAt());
   }
 
   /**
    * Czy urządzenie, które zna dziennik do numeru `after`, trzyma kopię innej biblioteki:
-   * zna numer, którego tu nie ma (baza odtworzona z kopii), albo pamięta tylko część
-   * dziennika, który potem wymieniono w całości. Takie urządzenie musi zacząć od migawki.
+   * zna numer, którego tu nie ma, albo numer sprzed wymiany bazy (`Store.markReplaced`).
+   * Takie urządzenie musi zacząć od migawki.
    */
   isForeign(after: number): boolean {
     return after > this.seq || (after > 0 && after < this.store.replacedAt());
@@ -59,6 +68,10 @@ export class Engine {
   /**
    * Przyjmuje zdarzenia po kolei. Zdarzenie już zapisane (to samo id) liczy się
    * jako przyjęte, więc urządzenie może bezpiecznie ponowić wysyłkę.
+   *
+   * Odmowa jest ostateczna (urządzenie zdejmuje taką zmianę z kolejki), więc dostaje ją tylko
+   * zdarzenie, które samo jest złe. Kłopot z zapisem na dysk zostaje wyjątkiem: urządzenie
+   * zatrzyma zmianę u siebie i spróbuje ponownie.
    */
   dispatch(events: AnyDraftEvent[], fromClient: boolean): PostEventsResponse {
     const accepted: string[] = [];
@@ -68,33 +81,56 @@ export class Engine {
         accepted.push(event.id);
         continue;
       }
-      const reason = validate(this.library, event, fromClient);
-      if (reason) {
+      const batch: AnyDraftEvent[] = [event];
+      let next = this.library;
+      let reason: string | null;
+      try {
+        reason = validate(this.library, event, fromClient) ?? this.revisionTaken(event);
+        if (reason === null) {
+          if (event.type === "work.revised") {
+            const head = this.library.works[event.payload.workId]?.headRevisionId;
+            const base = event.payload.baseRevisionId;
+            if (head && base && base !== head) {
+              batch.push({
+                id: newId(),
+                at: new Date().toISOString(),
+                device: SERVER_DEVICE,
+                type: "work.diverged",
+                payload: { workId: event.payload.workId, revisionId: event.payload.revisionId, otherRevisionId: head },
+              });
+            }
+          }
+          // Złożenie na próbę, zanim cokolwiek trafi do dziennika: zdarzenie zapisane, a nie do złożenia,
+          // zatrzymałoby serwer przy następnym starcie i każdą przeglądarkę przy odbiorze.
+          for (const item of batch) next = apply(next, item);
+        }
+      } catch (error) {
+        console.error(`Zdarzenia ${event.type} (${event.id}) nie da się złożyć:`, error);
+        reason = "Zdarzenie ma zły kształt.";
+      }
+      if (reason !== null) {
         rejected.push({ id: event.id, reason });
         continue;
       }
-      const batch: AnyDraftEvent[] = [event];
-      if (event.type === "work.revised") {
-        const head = this.library.works[event.payload.workId]?.headRevisionId;
-        const base = event.payload.baseRevisionId;
-        if (head && base && base !== head) {
-          batch.push({
-            id: newId(),
-            at: new Date().toISOString(),
-            device: SERVER_DEVICE,
-            type: "work.diverged",
-            payload: { workId: event.payload.workId, revisionId: event.payload.revisionId, otherRevisionId: head },
-          });
-        }
-      }
-      for (const stored of this.store.append(batch)) {
-        this.library = apply(this.library, stored);
-        this.seq = stored.seq;
-        this.deliver(stored);
-      }
+      const stored = this.store.append(batch);
+      this.library = next;
+      // Numer i kolejka rozsyłania dostają całą partię naraz: zdarzenie, które słuchacz dopisze
+      // w odpowiedzi na pierwsze z nich, ma trafić za ostatnie i nie cofnąć numeru.
+      this.seq = stored[stored.length - 1]?.seq ?? this.seq;
+      this.deliver(stored);
       accepted.push(event.id);
     }
     return { accepted, rejected, seq: this.seq };
+  }
+
+  /**
+   * Nowa wersja o identyfikatorze, który w historii już jest, zajęłaby miejsce tamtej w indeksie wersji:
+   * starsza treść zostałaby w dzienniku, ale zniknęła z historii tekstu. Ponowna wysyłka tego samego
+   * zdarzenia tu nie dochodzi, bo rozpoznaje ją wcześniej identyfikator zdarzenia.
+   */
+  private revisionTaken(event: AnyDraftEvent): string | null {
+    if (event.type !== "work.created" && event.type !== "work.revised") return null;
+    return this.store.hasRevision(event.payload.revisionId) ? "Wersja o tym identyfikatorze już istnieje." : null;
   }
 
   /**
@@ -102,8 +138,8 @@ export class Engine {
    * dopisać (zapisek ze zdjęciem od razu dostaje „przepisuję”): takie zdarzenie czeka, aż
    * wszyscy dostaną poprzednie. Urządzenie, które zobaczy numery nie po kolei, gubi zmianę.
    */
-  private deliver(event: StoredEvent): void {
-    this.outbox.push(event);
+  private deliver(events: StoredEvent[]): void {
+    this.outbox.push(...events);
     if (this.delivering) return;
     this.delivering = true;
     try {

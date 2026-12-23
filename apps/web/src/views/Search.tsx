@@ -1,6 +1,6 @@
 import { ArrowUpRight, ChevronDown, ChevronUp, CircleQuestionMark, CornerDownLeft, FileText, Inbox as InboxIcon, Search, Sparkles, X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { type Highlighter, type Library, type LibraryAnswer, type Range, type SearchHit, type SearchSort, type ShelfKind, type ShelfView, excerpt, matchRanges } from "@skryba/core";
+import { type Highlighter, type Library, type LibraryAnswer, type Range, type SearchHit, type SearchSort, type ShelfKind, type ShelfView, excerpt, matchRanges, replaceWord } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Kbd } from "@/components/ui/kbd";
@@ -12,6 +12,7 @@ import { useAiBlocked } from "../components/AiPanels.tsx";
 import { Overlay } from "../components/Overlay.tsx";
 import { ErrorNote, Spinner, errorMessage } from "../components/ui.tsx";
 import { plural } from "../lib/history.ts";
+import { localStamp } from "../lib/media.ts";
 import { KIND_META, formatFullDate, titleOf } from "../lib/meta.ts";
 import { type Route, go, replaceRoute } from "../lib/router.ts";
 import { forgetSearches, recentSearches, rememberSearch, searchLibrary } from "../lib/search.ts";
@@ -151,7 +152,11 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
       const options = { shelves: names, trashed, sort, limit, captures: kind === "all" && !shelf };
       const strict = settled ? searchLibrary(deferred, options) : null;
       // Dopóki autor pisze albo gdy pełne słowo nic nie daje, ostatnie słowo jest początkiem słowa.
-      return strict && strict.total > 0 ? strict : searchLibrary(deferred, { ...options, typing: true });
+      // „Nic nie daje” także wtedy, gdy zostają same teksty z częścią słów: w „latarnia mg” ostatnie
+      // słowo jest niedokończone, a nie zbędne.
+      if (strict && (strict.hits[0]?.tier ?? 2) < 2) return strict;
+      const typed = searchLibrary(deferred, { ...options, typing: true });
+      return strict && typed.total === 0 ? strict : typed;
     };
     const whole = run(scope);
     return { base: whole, out: shelf ? run([shelf]) : whole };
@@ -169,7 +174,7 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
       out.hits.flatMap((hit): Entry[] => {
         if (hit.kind === "capture") {
           const capture = library.captures[hit.id];
-          return capture ? [{ hit, title: "Zapisek w Zebranych", titleMarks: [], meta: formatFullDate(capture.at.slice(0, 10)), text: capture.text, trashed: false, fields: [] }] : [];
+          return capture ? [{ hit, title: "Zapisek w Zebranych", titleMarks: [], meta: formatFullDate(localStamp(new Date(capture.at)).date), text: capture.text, trashed: false, fields: [] }] : [];
         }
         const work = library.works[hit.id];
         if (!work) return [];
@@ -455,7 +460,7 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
                       {out.corrections.map((fix) => (
                         <span key={fix.from} className="mr-2">
                           Nie ma słowa „{fix.from}”. Pokazuję podobne:{" "}
-                          <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" onClick={() => fill(query.replace(new RegExp(fix.from, "i"), fix.to))}>
+                          <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" onClick={() => fill(replaceWord(query, fix.from, fix.to))}>
                             {fix.to}
                           </button>
                           .
@@ -588,7 +593,12 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
 /** Podgląd całego tekstu obok listy: wszystkie trafienia naraz, bez opuszczania wyników. */
 function Preview({ entry, highlighter, focusAt, onOpen }: { entry: Entry; highlighter: Highlighter; focusAt: number | null; onOpen(at?: number): void }) {
   const text = entry.text;
-  const ranges = useMemo(() => matchRanges(text, highlighter), [text, highlighter]);
+  const found = useMemo(() => matchRanges(text, highlighter), [text, highlighter]);
+  // Wyniki liczą się jeszcze raz, gdy autor przestaje pisać i gdy w bibliotece cokolwiek się zmieni. Te same
+  // trafienia to dla podglądu dalej te same: nie cofają do pierwszego i nie przewijają tekstu pod ręką.
+  const same = found.map(([from, to]) => `${from}-${to}`).join(" ");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: tablica jest nowa przy każdym liczeniu, a liczy się jej treść
+  const ranges = useMemo(() => found, [same]);
   const [active, setActive] = useState(0);
   const body = useRef<HTMLDivElement>(null);
 

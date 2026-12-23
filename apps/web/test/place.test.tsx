@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { type AnyDraftEvent, type Library, type ServerMessage, type StoredEvent, apply, emptyLibrary } from "@skryba/core";
 import { App } from "../src/App.tsx";
 import type { Backend, LinkStatus } from "../src/backend/types.ts";
-import { lastPlace, rememberPlace, rememberSpot, resumePlace, spotOf } from "../src/lib/place.ts";
+import { forgetPlace, lastPlace, rememberPlace, rememberSpot, resumePlace, spotOf } from "../src/lib/place.ts";
 import { type Sync, initSync } from "../src/sync.ts";
 
 // Pamięć urządzenia na niby: test sam wkłada do niej kopię biblioteki z poprzedniej wizyty.
@@ -14,6 +14,7 @@ vi.mock("idb-keyval", () => ({
   get: async (key: string) => disk.get(key),
   set: async (key: string, value: unknown) => void disk.set(key, value),
   del: async (key: string) => void disk.delete(key),
+  keys: async () => [...disk.keys()],
 }));
 
 const TEXT = ["Latarnik liczył fale.", "Zapisywał je w zeszycie.", "Nikt go o to nie prosił."].join("\n\n");
@@ -159,6 +160,20 @@ test("miejsce w tekście: pamięć trzyma ostatnio otwierane teksty i zapomina n
   expect(spotOf("t89")).toBeNull();
 });
 
+test("po błędzie widoku pamięć nie prowadzi z powrotem do niego ani do miejsca w zepsutym tekście", () => {
+  rememberPlace({ name: "work", workId: "a" });
+  rememberSpot("a", { head: 40, top: 22 });
+  rememberSpot("b", { head: 7, top: 0 });
+
+  forgetPlace({ name: "work", workId: "a" });
+  expect(lastPlace()).toBeNull();
+  expect(spotOf("a")).toBeNull();
+  // Miejsca w pozostałych tekstach zostają.
+  expect(spotOf("b")).toEqual({ head: 7, top: 0 });
+  resumePlace();
+  expect(location.hash).toBe("");
+});
+
 test("otwarcie od zera wraca do ostatniego tekstu i do miejsca w nim, a nowe miejsce zostaje zapamiętane", async () => {
   const server = fakeServer();
   server.store(created("a", "Latarnia we mgle"));
@@ -205,10 +220,13 @@ test("okno ustawień po przeładowaniu strony ma pod spodem ostatnie miejsce i d
   await launch(server, "#/ustawienia/o-projekcie");
   await until(() => document.querySelector('[role="dialog"]') !== null, "okno ustawień");
   expect(shown()).toBe(TEXT);
+  const steps = history.length;
   const closing = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Zamknij");
   if (!closing) throw new Error("Brak przycisku zamknięcia okna");
   await act(async () => closing.dispatchEvent(new MouseEvent("click", { bubbles: true })));
   await until(() => location.hash === "#/w/a", "powrót do tekstu");
+  // Okno otwarte z adresu zastępuje swój wpis w historii: „wstecz” nie otwiera go z powrotem.
+  expect(history.length).toBe(steps);
 });
 
 test("adres tekstu, którego kopia na urządzeniu jeszcze nie zna, czeka na serwer zamiast wracać na stronę główną", async () => {

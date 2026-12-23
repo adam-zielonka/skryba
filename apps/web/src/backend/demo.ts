@@ -9,7 +9,9 @@ import {
   apply,
   countWords,
   emptyLibrary,
+  entryOf,
   findPassages,
+  joinTranscript,
   newId,
   validate,
 } from "@skryba/core";
@@ -390,9 +392,10 @@ export function createDemoBackend(): Backend {
     append({ id: newId(), at: new Date().toISOString(), device: "serwer", type, payload } as AnyDraftEvent);
   /** Udaje serwer: przepisany zapisek i propozycja, dokąd go odłożyć (ze zdjęcia także data i godzina z kartki). */
   const transcribed = (captureId: string, photo: boolean, text = PRZEPISANE, daysAgo = 2) => {
-    emit("capture.transcribed", { captureId, text, engine: "przykład" });
+    // Jak prawdziwy serwer: dopisek autora zostaje nad przepisaną treścią.
+    emit("capture.transcribed", { captureId, text: joinTranscript(entryOf(library.captures, captureId)?.text ?? "", text), engine: "przykład" });
     const written = new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000);
-    const recorded = library.captures[captureId]?.recorded;
+    const recorded = entryOf(library.captures, captureId)?.recorded;
     emit("capture.suggested", {
       captureId,
       shelf: "Pomysły",
@@ -498,7 +501,7 @@ export function createDemoBackend(): Backend {
     blobUrl: (sha) => blobs.get(sha) ?? "",
     async processCapture(captureId) {
       emit("capture.processing", { captureId });
-      setTimeout(() => transcribed(captureId, library.captures[captureId]?.kind === "photo"), 2000);
+      setTimeout(() => transcribed(captureId, entryOf(library.captures, captureId)?.kind === "photo"), 2000);
     },
 
     async proofread(_workId, text) {

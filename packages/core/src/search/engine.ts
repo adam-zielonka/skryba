@@ -1,8 +1,9 @@
-import type { Library } from "../state.ts";
+import type { Capture, Library, Work } from "../state.ts";
+import { dayKey } from "../stats.ts";
 import { fold } from "../text.ts";
 import { type Clause, type ParsedQuery, parseQuery } from "./query.ts";
-import { STOPWORDS_PL } from "./stopwords-pl.ts";
-import { eachWord, editDistance, formOf, hasDiacritics, stemOf, stemsOf, typoBudget } from "./tokens.ts";
+import { isStopword } from "./stopwords-pl.ts";
+import { eachWord, editDistance, formOf, hasDiacritics, needsOwnMarks, stemOf, stemsOf, typoBudget } from "./tokens.ts";
 
 /**
  * Wyszukiwarka pełnotekstowa biblioteki. Działa w całości w pamięci, tak samo w przeglądarce
@@ -124,6 +125,18 @@ interface Matcher {
   sequence: Set<number>[] | null;
 }
 
+/** Przejście po bibliotece, które może zostać przerwane i podjęte w tym samym miejscu. */
+interface Pass {
+  /** Obiekty biblioteki, od których przejście się zaczęło: te same oznaczają tę samą bibliotekę. */
+  works: Library["works"];
+  captures: Library["captures"];
+  workList: Work[];
+  captureList: Capture[];
+  /** Ile tekstów i zapisków już za nami. */
+  next: number;
+  generation: number;
+}
+
 interface Plan {
   matchers: Matcher[];
   groups: number;
@@ -166,6 +179,12 @@ const FIELD_TEXT = 2;
 const now = (): number => globalThis.performance?.now() ?? Date.now();
 const EMPTY = new Int32Array(0);
 
+/** Dzień chwili w czasie urządzenia: tekst założony pół godziny po północy należy do nowego dnia. */
+function localDay(instant: string): string {
+  const date = new Date(instant);
+  return Number.isNaN(date.getTime()) ? instant.slice(0, 10) : dayKey(date);
+}
+
 function emptyHighlighter(): Highlighter {
   return { forms: new Set(), stems: new Set(), loose: new Set(), prefixes: [], phrases: [] };
 }
@@ -190,6 +209,7 @@ export class SearchIndex {
   private tokenTotal = 0;
   private lastLibrary: Library | null = null;
   private complete = false;
+  private pass: Pass | null = null;
 
   /** Liczba tekstów w indeksie. */
   get size(): number {
@@ -209,10 +229,26 @@ export class SearchIndex {
   sync(library: Library, budgetMs = Number.POSITIVE_INFINITY): boolean {
     if (this.complete && this.lastLibrary?.works === library.works && this.lastLibrary.captures === library.captures) return true;
     const started = now();
-    const generation = ++this.generation;
     const overBudget = () => now() - started > budgetMs;
+    // Przerwane przejście po tej samej bibliotece idzie dalej od miejsca, w którym stanęło. Zaczynane
+    // za każdym razem od pierwszego tekstu zużywałoby w dużej bibliotece cały czas kroku na mijanie
+    // tekstów już zindeksowanych i dokładało po jednym na krok.
+    let pass = this.pass;
+    if (!pass || pass.works !== library.works || pass.captures !== library.captures) {
+      pass = {
+        works: library.works,
+        captures: library.captures,
+        workList: Object.values(library.works),
+        captureList: Object.values(library.captures),
+        next: 0,
+        generation: ++this.generation,
+      };
+      this.pass = pass;
+    }
+    const { workList, captureList, generation } = pass;
 
-    for (const work of Object.values(library.works)) {
+    while (pass.next < workList.length) {
+      const work = workList[pass.next++] as Work;
       const key = `w:${work.id}`;
       const known = this.byKey.get(key);
       if (known?.ref === work) {
@@ -225,13 +261,14 @@ export class SearchIndex {
       doc.shelfForm = fold(work.shelf);
       doc.tags = work.tags.map(fold);
       doc.place = fold(work.place ?? "");
-      doc.day = work.date ?? work.createdAt.slice(0, 10);
+      doc.day = work.date ?? localDay(work.createdAt);
       doc.stamp = work.updatedAt;
       doc.trashed = work.trashed;
       doc.seen = generation;
       if (overBudget()) return this.unfinished();
     }
-    for (const capture of Object.values(library.captures)) {
+    while (pass.next < workList.length + captureList.length) {
+      const capture = captureList[pass.next++ - workList.length] as Capture;
       if (capture.status === "filed" || capture.status === "discarded" || !capture.text.trim()) continue;
       const key = `c:${capture.id}`;
       const known = this.byKey.get(key);
@@ -240,12 +277,13 @@ export class SearchIndex {
         continue;
       }
       const doc = this.put(key, capture.id, "capture", capture, "", "", capture.text);
-      doc.day = capture.at.slice(0, 10);
+      doc.day = localDay(capture.at);
       doc.stamp = capture.at;
       doc.seen = generation;
       if (overBudget()) return this.unfinished();
     }
     for (const doc of [...this.byKey.values()]) if (doc.seen !== generation) this.remove(doc);
+    this.pass = null;
     this.lastLibrary = library;
     this.complete = true;
     return true;
@@ -261,7 +299,9 @@ export class SearchIndex {
     if (id !== undefined) return id;
     id = this.words.length;
     const form = formOf(word);
-    const [stem = "", ...alts] = stemsOf(word);
+    // Słowo, któremu reguły nie zostawiły rdzenia, dostaje własną postać: pusty rdzeń łączyłby
+    // ze sobą wszystkie takie słowa.
+    const [stem = form, ...alts] = stemsOf(word);
     this.words.push(word);
     this.forms.push(form);
     this.stems.push(stem);
@@ -365,7 +405,7 @@ export class SearchIndex {
     return ids ? ids.filter((id) => (this.usage[id] as number) > 0) : [];
   }
 
-  private expand(clause: Clause, fuzzy: boolean, plan: Plan): Map<number, number> {
+  private expand(clause: Clause, fuzzy: boolean, plan: Plan, guesses = true): Map<number, number> {
     const word = clause.words[0] as string;
     const form = formOf(word);
     const weights = new Map<number, number>();
@@ -379,21 +419,26 @@ export class SearchIndex {
     if (clause.exact) return weights;
 
     // Rdzeń wpisanego słowa oraz rdzenie słów, które po zdjęciu polskich znaków wyglądają tak samo:
-    // „czytajac” prowadzi przez „czytając” do wszystkich form „czytać”.
+    // „czytajac” prowadzi przez „czytając” do wszystkich form „czytać”. Tylko tam, gdzie autor mógł
+    // mieć to słowo na myśli: wpisane ze znakami („świat”) nie jest słowem o innych znakach („świąt”),
+    // a formy, której lista odmiany każe mieć własne znaki („rąk”), nie zastąpi zapis bez nich
+    // („rak”). Takie słowo dalej pasuje samą postacią, ale nie ciągnie za sobą całej swojej odmiany.
     const own = stemsOf(word);
-    const stems = new Set<string>([own[0] ?? ""]);
+    const stems = new Set<string>(own.slice(0, 1));
     const loose = new Set<string>(own.slice(1));
-    for (const id of exact) {
+    for (const id of marked ? [] : exact) {
+      if (needsOwnMarks(this.words[id] as string)) continue;
       stems.add(this.stems[id] as string);
       for (const alt of this.alts[id] ?? []) loose.add(alt);
     }
     for (const stem of stems) {
       plan.highlighter.stems.add(stem);
       for (const id of this.alive(this.byStem.get(stem))) offer(id, WEIGHT_STEM);
-      for (const id of this.alive(this.byAlt.get(stem))) offer(id, WEIGHT_ALT);
+      if (guesses) for (const id of this.alive(this.byAlt.get(stem))) offer(id, WEIGHT_ALT);
     }
-    // Rdzeń dodatkowy to domysł („ręce” od „ręka”), więc liczy się słabiej niż pewny.
-    for (const stem of loose) {
+    // Rdzeń dodatkowy to domysł („ręce” od „ręka”), więc liczy się słabiej niż pewny, a słowu
+    // wykluczonemu nie służy wcale: „-serek” nie może zabrać tekstu o sercu.
+    for (const stem of guesses ? loose : []) {
       if (stems.has(stem)) continue;
       plan.highlighter.loose.add(stem);
       for (const id of this.alive(this.byStem.get(stem))) offer(id, WEIGHT_ALT);
@@ -456,7 +501,8 @@ export class SearchIndex {
         }
       }
     }
-    if (best) plan.corrections.push({ from: word, to: this.words[best.id] as string });
+    // Słowo wpisane dwa razy to wciąż jedna podpowiedź.
+    if (best && !plan.corrections.some((fix) => fix.from === word)) plan.corrections.push({ from: word, to: this.words[best.id] as string });
     return weights;
   }
 
@@ -468,21 +514,24 @@ export class SearchIndex {
     }
     // Słowa wykluczone nie trafiają do wyróżnień ani podpowiedzi.
     const scratch: Plan = group >= 0 ? plan : { ...plan, highlighter: emptyHighlighter(), corrections: [], fuzzyUseful: false };
-    const weights = this.expand(clause, fuzzy && group >= 0, scratch);
+    const weights = this.expand(clause, fuzzy && group >= 0, scratch, group >= 0);
     if (group >= 0) plan.fuzzyUseful = scratch.fuzzyUseful;
     return { group, titleOnly: clause.title, weights, sequence: null };
   }
 
   private plan(query: ParsedQuery, fuzzy: boolean): Plan {
     const plan: Plan = { matchers: [], groups: 0, highlighter: emptyHighlighter(), corrections: [], fuzzyUseful: false };
-    for (const group of query.groups) {
-      if (plan.matchers.length + group.length > MAX_MATCHERS) break;
-      for (const clause of group) plan.matchers.push(this.matcher(clause, plan.groups, fuzzy, plan));
-      plan.groups += 1;
-    }
+    // Miejsc jest tyle, ile bitów w masce słowa. Najpierw wykluczenia: pominięte słowo najwyżej
+    // poszerza wyniki, a pominięte wykluczenie pokazałoby to, czego autor wprost nie chciał.
     for (const clause of query.excluded) {
       if (plan.matchers.length >= MAX_MATCHERS) break;
       plan.matchers.push(this.matcher(clause, -1, false, plan));
+    }
+    for (const group of query.groups) {
+      // Grupa, która się nie mieści, nie zatrzymuje następnych.
+      if (plan.matchers.length + group.length > MAX_MATCHERS) continue;
+      for (const clause of group) plan.matchers.push(this.matcher(clause, plan.groups, fuzzy, plan));
+      plan.groups += 1;
     }
     return plan;
   }
@@ -493,7 +542,7 @@ export class SearchIndex {
    * do tekstów o tym, o co pyta, a nie do wszystkich, w których jest „się”.
    */
   private content(query: ParsedQuery): ParsedQuery | null {
-    const helper = (clause: Clause) => !clause.exact && !clause.title && clause.words.length === 1 && STOPWORDS_PL.has(formOf(clause.words[0] as string));
+    const helper = (clause: Clause) => !clause.exact && !clause.title && clause.words.length === 1 && isStopword(clause.words[0] as string);
     const groups = query.groups.filter((group) => !group.every(helper));
     return groups.length > 0 && groups.length < query.groups.length ? { ...query, groups } : null;
   }
@@ -674,18 +723,21 @@ export class SearchIndex {
     const chosen = [...clusters].sort((a, b) => b.score - a.score || a.first - b.first).slice(0, max).sort((a, b) => a.first - b.first);
     return chosen.map((cluster) => {
       const firstHit = hits[cluster.first] as { from: number; to: number };
-      const lastHit = hits[cluster.last] as { from: number; to: number };
+      // Wyrażenie potrafi kończyć się dalej niż słowo, które zaczyna się w jego środku, więc liczy
+      // się najdalszy koniec, nie koniec ostatniego trafienia.
+      let end = 0;
+      for (let i = cluster.first; i <= cluster.last; i++) end = Math.max(end, (hits[i] as { to: number }).to);
       let from = Math.max(0, firstHit.from - SNIPPET_BEFORE);
-      let to = Math.min(text.length, lastHit.to + SNIPPET_AFTER);
+      let to = Math.min(text.length, end + SNIPPET_AFTER);
       // Fragment zaczyna się i kończy na granicy słowa.
       if (from > 0) {
         const space = text.slice(from, firstHit.from).search(/\s/);
         from = space < 0 ? firstHit.from : from + space + 1;
       }
       if (to < text.length) {
-        const tail = text.slice(lastHit.to, to);
+        const tail = text.slice(end, to);
         const space = tail.search(/\s\S*$/);
-        to = space < 0 ? lastHit.to : lastHit.to + space;
+        to = space < 0 ? end : end + space;
       }
       const marks: Range[] = [];
       for (let i = cluster.first; i <= cluster.last; i++) {
@@ -701,12 +753,16 @@ export class SearchIndex {
   /** Szuka w zindeksowanych tekstach. Przed wołaniem indeks powinien być dogoniony przez `sync`. */
   search(input: string | ParsedQuery, options: SearchOptions = {}): SearchOutput {
     const query = typeof input === "string" ? parseQuery(input, options.typing ?? false) : input;
-    if (query.empty) return { hits: [], total: 0, occurrences: 0, shelves: [], corrections: [], highlighter: emptyHighlighter(), empty: true };
+    const nothing = (empty: boolean): SearchOutput => ({ hits: [], total: 0, occurrences: 0, shelves: [], corrections: [], highlighter: emptyHighlighter(), empty });
+    if (query.empty) return nothing(true);
     const shelves = options.shelves ? new Set(options.shelves) : null;
     const any = options.match === "any";
     const lean = this.content(query);
     const strict = this.plan(any && lean ? lean : query, false);
     const groups = strict.groups;
+    // Zapytanie ma słowa, ale żadna grupa nie zmieściła się w planie: bez słów do sprawdzenia
+    // pasowałaby cała biblioteka.
+    if (groups === 0 && query.groups.length > 0) return nothing(false);
     let plan = strict;
     let records: Found[];
     let results: Found[];
@@ -783,17 +839,67 @@ export class SearchIndex {
       total: results.length,
       occurrences,
       shelves: [...perShelf.entries()].map(([shelf, count]) => ({ shelf, count })).sort((a, b) => b.count - a.count || a.shelf.localeCompare(b.shelf, "pl")),
-      corrections: plan === strict ? [] : plan.corrections,
+      // Podpowiedź bez wyników obiecywałaby „podobne słowa”, których nie ma na liście.
+      corrections: plan === strict || results.length === 0 ? [] : plan.corrections,
       highlighter: plan.highlighter,
       empty: false,
     };
   }
 
-  /** Opis trafień dla zapytania: do wyróżnienia ich w tekście otwartym w edytorze. */
-  highlighter(input: string): Highlighter {
-    const query = parseQuery(input, false);
+  /** Plan, według którego wyróżnia się trafienia: z wybaczaniem literówek, gdy któregoś słowa w bibliotece nie ma. */
+  private marking(query: ParsedQuery): Plan {
     const strict = this.plan(query, false);
-    return strict.fuzzyUseful ? this.plan(query, true).highlighter : strict.highlighter;
+    return strict.fuzzyUseful ? this.plan(query, true) : strict;
+  }
+
+  /** Ile grup zapytania ma trafienie w tym tekście (w tytule, opisie albo treści) i czy któreś zaczyna się w treści w miejscu `at`. */
+  private standing(doc: Doc, plan: Plan, at: number | undefined): { matched: number; here: boolean } {
+    const seen = new Set<number>();
+    let here = false;
+    const note = (_index: number, _span: number, group: number) => void seen.add(group);
+    const touched = this.arm(plan);
+    try {
+      this.walk(doc.title, FIELD_TITLE, plan, note);
+      this.walk(doc.extra, FIELD_EXTRA, plan, note);
+      this.walk(doc.text, FIELD_TEXT, plan, (index, _span, group) => {
+        seen.add(group);
+        if (doc.starts[index] === at) here = true;
+      });
+    } finally {
+      this.disarm(touched);
+    }
+    return { matched: seen.size, here };
+  }
+
+  /**
+   * Opis trafień dla zapytania: do wyróżnienia ich w tekście otwartym w edytorze. Z `typing`
+   * ostatnie słowo jest początkiem słowa, tak jak na liście wyników, gdy autor jeszcze pisał.
+   */
+  highlighter(input: string, typing = false): Highlighter {
+    return this.marking(parseQuery(input, typing)).highlighter;
+  }
+
+  /**
+   * Opis trafień dla tekstu otwartego z listy wyników: te same słowa, które wyróżniła lista.
+   * Lista czyta ostatnie słowo jako początek słowa, dopóki autor pisze albo gdy całe słowo nic nie
+   * daje, a tekst otwiera się już bez tej wiedzy. Widać ją po nim samym: jeśli dopiero z początkiem
+   * słowa ma więcej słów zapytania („lat” w tekście, w którym jest tylko „latarnia”) albo trafienie
+   * w miejscu `at`, które autor wybrał na liście, to tak się na niej znalazł. A jeśli ma tylko część
+   * słów, lista pominęła przy nim słowa pomocnicze.
+   */
+  highlighterIn(input: string, id: string, at?: number): Highlighter {
+    const doc = this.byKey.get(`w:${id}`);
+    const read = (typing: boolean) => {
+      const query = parseQuery(input, typing);
+      const plan = this.marking(query);
+      return { query, plan, ...(doc ? this.standing(doc, plan, at) : { matched: 0, here: false }) };
+    };
+    const whole = read(false);
+    if (!doc) return whole.plan.highlighter;
+    const typed = read(true);
+    const best = typed.matched > whole.matched || (typed.matched === whole.matched && typed.here && !whole.here) ? typed : whole;
+    const lean = best.matched < best.plan.groups ? this.content(best.query) : null;
+    return lean ? this.marking(lean).highlighter : best.plan.highlighter;
   }
 }
 

@@ -16,6 +16,10 @@ Environment=SKRYBA_WEB_DIR=/opt/skryba/current/apps/web/dist
 ExecStart=/opt/skryba/runtime/node apps/server/dist/server.mjs
 Restart=on-failure
 RestartSec=5
+# Gdy systemowi zabraknie pamięci i zabije proces przepisujący nagranie, serwer ma działać dalej
+# (zgłosi nieudane przepisanie). Domyślnie systemd zatrzymałby całą usługę, a po restarcie
+# to samo nagranie trafiłoby do kolejki jeszcze raz.
+OOMPolicy=continue
 TimeoutStopSec=30
 UMask=0077
 NoNewPrivileges=true
