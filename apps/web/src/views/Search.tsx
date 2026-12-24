@@ -15,7 +15,7 @@ import { ErrorNote, Spinner, errorMessage } from "../components/ui.tsx";
 import { plural } from "../lib/history.ts";
 import { localStamp } from "../lib/media.ts";
 import { KIND_META, formatFullDate, titleOf } from "../lib/meta.ts";
-import { type Route, go, replaceRoute } from "../lib/router.ts";
+import { type Route, currentRoute, go, replaceRoute } from "../lib/router.ts";
 import { forgetSearches, recentSearches, rememberSearch, searchLibrary } from "../lib/search.ts";
 import { sync } from "../sync.ts";
 
@@ -140,6 +140,9 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
     setSettled(false);
     const settle = setTimeout(() => setSettled(true), SETTLE_MS);
     const address = setTimeout(() => {
+      // Autor mógł już otworzyć tekst z wyników, a zdarzenie o zmianie adresu jeszcze nie przyszło, więc okno
+      // dalej stoi: spóźniony zapis zapytania cofnąłby adres do wyszukiwania i tekst by się nie otworzył.
+      if (currentRoute().name !== "search") return;
       const clean = query.trim();
       written.current = clean;
       replaceRoute(clean ? { name: "search", query: clean } : { name: "search" });

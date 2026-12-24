@@ -5,7 +5,14 @@
  */
 const DRAFT_KEY = "skryba.capture.draft";
 
+/**
+ * Szkic, którego pamięć przeglądarki nie przyjęła (pełna albo wyłączona): żyje do zamknięcia strony. Bez tego
+ * treść udostępniona z innej aplikacji przepadałaby między startem a otwarciem okna zapisku.
+ */
+let unsaved: string | null = null;
+
 export function loadCaptureDraft(): string {
+  if (unsaved !== null) return unsaved;
   try {
     return localStorage.getItem(DRAFT_KEY) ?? "";
   } catch {
@@ -18,8 +25,10 @@ export function saveCaptureDraft(text: string): void {
   try {
     if (text.trim()) localStorage.setItem(DRAFT_KEY, text);
     else localStorage.removeItem(DRAFT_KEY);
+    unsaved = null;
   } catch {
-    /* pamięć przeglądarki jest pełna albo wyłączona: szkic zostaje tylko w otwartym oknie */
+    // Przeładowania strony taki szkic nie przeżyje, ale zamknięcie i otwarcie okna zapisku już tak.
+    unsaved = text.trim() ? text : null;
   }
 }
 

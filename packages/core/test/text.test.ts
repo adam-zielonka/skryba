@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PAGE_CHARS, appendText, countChars, excerpt, headingsOf, pieceAt } from "../src/index.ts";
+import { cpuMs } from "./cpu.ts";
 
 test("początek tekstu na listę: nagłówek znika razem ze swoją linią, a pusty nie zabiera następnej", () => {
   assert.equal(excerpt("# Tytuł\n\nPierwszy akapit tekstu."), "Pierwszy akapit tekstu.");
@@ -71,17 +72,18 @@ test("dopisek do tekstu: na końcu, na początku i pod nagłówkiem, zawsze jako
 
 test("dopisek do tekstu nie zawiesza się na długich ciągach odstępów", () => {
   const spaces = " ".repeat(300_000);
-  const started = Date.now();
-  appendText(`${spaces}a${spaces}`, "Dopisek.", "end");
-  appendText(`${spaces}a${spaces}`, "Dopisek.", "start");
-  appendText(`# A\n${spaces}a${"\n".repeat(200_000)}# B\n`, "Dopisek.", { under: 0 });
-  headingsOf(`${"#".repeat(200_000)} ${spaces}\n`.repeat(2));
-  // Tytuł z długim ciągiem odstępów w środku i krzyżykami na końcu: zamknięcie nagłówka szuka się od końca.
-  assert.equal(headingsOf(`# a${spaces}b ${"#".repeat(100_000)}\n# c${spaces}#`).length, 2);
-  // Sto tysięcy nagłówków, także schodzących coraz głębiej: zakresy liczą się jednym przejściem.
-  assert.equal(headingsOf("# a\n".repeat(100_000)).length, 100_000);
-  assert.equal(headingsOf(Array.from({ length: 60_000 }, (_, index) => `${"#".repeat((index % 6) + 1)} a`).join("\n")).length, 60_000);
-  assert.ok(Date.now() - started < 2000, `trwało ${Date.now() - started} ms`);
+  const spent = cpuMs(() => {
+    appendText(`${spaces}a${spaces}`, "Dopisek.", "end");
+    appendText(`${spaces}a${spaces}`, "Dopisek.", "start");
+    appendText(`# A\n${spaces}a${"\n".repeat(200_000)}# B\n`, "Dopisek.", { under: 0 });
+    headingsOf(`${"#".repeat(200_000)} ${spaces}\n`.repeat(2));
+    // Tytuł z długim ciągiem odstępów w środku i krzyżykami na końcu: zamknięcie nagłówka szuka się od końca.
+    assert.equal(headingsOf(`# a${spaces}b ${"#".repeat(100_000)}\n# c${spaces}#`).length, 2);
+    // Sto tysięcy nagłówków, także schodzących coraz głębiej: zakresy liczą się jednym przejściem.
+    assert.equal(headingsOf("# a\n".repeat(100_000)).length, 100_000);
+    assert.equal(headingsOf(Array.from({ length: 60_000 }, (_, index) => `${"#".repeat((index % 6) + 1)} a`).join("\n")).length, 60_000);
+  });
+  assert.ok(spent < 2000, `zajęło ${Math.round(spent)} ms procesora`);
 });
 
 test("wstawka w miejscu kursora: w zdaniu zostaje w zdaniu, poza nim staje osobnym akapitem", () => {
@@ -109,12 +111,29 @@ test("wstawka w miejscu kursora: w zdaniu zostaje w zdaniu, poza nim staje osobn
   assert.equal(put("Powiedziała: „|”, i wyszła.", "|", "na pewno tak"), "Powiedziała: „na pewno tak”, i wyszła.");
   assert.equal(put("Latarnik (|) schodził.", "|", "stary"), "Latarnik (stary) schodził.");
   assert.equal(put("Powiedziała: „|", "|", "na pewno tak"), "Powiedziała: „na pewno tak");
+  // Tak samo w pustej parze znaków, które same nie mówią, czy otwierają, czy zamykają.
+  assert.equal(put("Powiedziała: »|«, i wyszła.", "|", "na pewno tak"), "Powiedziała: »na pewno tak«, i wyszła.");
+  assert.equal(put('Powiedziała: "|", i wyszła.', "|", "na pewno tak"), 'Powiedziała: "na pewno tak", i wyszła.');
+  assert.equal(put("Powiedziała: '|', i wyszła.", "|", "na pewno tak"), "Powiedziała: 'na pewno tak', i wyszła.");
+  assert.equal(put("Powiedziała: ‚|’, i wyszła.", "|", "na pewno tak"), "Powiedziała: ‚na pewno tak’, i wyszła.");
+  // Między dwoma osobnymi cytatami odstępy zostają: to nie jest pusta para.
+  assert.equal(put("«Tak»|«Nie»", "|", "albo"), "«Tak» albo «Nie»");
+  assert.equal(put('"Tak"|i wyszła.', "|", "powiedziała"), '"Tak" powiedziała i wyszła.');
   // Wiersz zaczęty znacznikiem listy, cytatu albo nagłówka: podyktowane staje się jego treścią, a lista zostaje listą.
   assert.equal(put("- chleb\n- |\n- sól", "|", "mleko"), "- chleb\n- mleko\n- sól");
   assert.equal(put("- chleb\n-|", "|", "mleko"), "- chleb\n- mleko");
   assert.equal(put("1. chleb\n2. |", "|", "mleko"), "1. chleb\n2. mleko");
   assert.equal(put("> |\n\nDalej.", "|", "Cytat z nagrania."), "> Cytat z nagrania.\n\nDalej.");
   assert.equal(put("## |", "|", "Tytuł z nagrania"), "## Tytuł z nagrania");
+  // Lista zagnieżdżona, pole wyboru, lista w cytacie i myślnik, którym zaczyna się kwestia dialogu.
+  assert.equal(put("- zakupy\n    - |", "|", "mleko"), "- zakupy\n    - mleko");
+  assert.equal(put("- [ ] |\n- [x] chleb", "|", "mleko"), "- [ ] mleko\n- [x] chleb");
+  assert.equal(put("> - |", "|", "mleko"), "> - mleko");
+  assert.equal(put("> > |", "|", "Cytat w cytacie."), "> > Cytat w cytacie.");
+  assert.equal(put("— |\n— Dobry wieczór.", "|", "Dzień dobry."), "— Dzień dobry.\n— Dobry wieczór.");
+  assert.equal(put("–|", "|", "Dzień dobry."), "– Dzień dobry.");
+  // Myślnik po słowach nie jest początkiem kwestii: koniec takiego wiersza to dalej koniec akapitu.
+  assert.equal(put("Tak —|", "|", "Nowy akapit."), "Tak —\n\nNowy akapit.");
   // Znacznik, po którym w wierszu jest już treść, niczego nie zmienia: koniec takiego wiersza to koniec akapitu.
   assert.equal(put("- chleb|\n- sól", "|", "Nowy akapit."), "- chleb\n\nNowy akapit.\n\n- sól");
   // Koniec i początek tekstu, pusty tekst.
@@ -126,10 +145,16 @@ test("wstawka w miejscu kursora: w zdaniu zostaje w zdaniu, poza nim staje osobn
   assert.deepEqual(pieceAt("Akapit.", 99, "Dalej."), { insert: "\n\nDalej.", from: 9, to: 15 });
   assert.deepEqual(pieceAt("Akapit.", 3, "  \n"), { insert: "", from: 3, to: 3 });
   // Długi ciąg odstępów przy kursorze nie zawiesza liczenia.
-  const started = Date.now();
-  pieceAt(`a${" ".repeat(400_000)}b`, 200_000, "x");
-  pieceAt(`${">".repeat(400_000)}`, 400_000, "x");
-  pieceAt(`- ${"a".repeat(400_000)}`, 400_002, "x");
-  pieceAt(`${"\n".repeat(400_000)}`, 200_000, "x");
-  assert.ok(Date.now() - started < 1000);
+  const spent = cpuMs(() => {
+    pieceAt(`a${" ".repeat(400_000)}b`, 200_000, "x");
+    pieceAt(`${">".repeat(400_000)}`, 400_000, "x");
+    pieceAt(`- ${"a".repeat(400_000)}`, 400_002, "x");
+    pieceAt(`${"\n".repeat(400_000)}`, 200_000, "x");
+    // Znaczniki, które prawie pasują: długie wcięcie, ciąg znaków cytatu i cyfr bez końca znacznika.
+    pieceAt(`${" ".repeat(400_000)}a`, 400_001, "x");
+    pieceAt(`${"> ".repeat(200_000)}a`, 400_001, "x");
+    pieceAt(`${">".repeat(400_000)}1`, 400_001, "x");
+    pieceAt(`${" ".repeat(200_000)}${"9".repeat(200_000)}`, 400_000, "x");
+  });
+  assert.ok(spent < 1000, `zajęło ${Math.round(spent)} ms procesora`);
 });

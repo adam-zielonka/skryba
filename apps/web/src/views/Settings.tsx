@@ -505,6 +505,10 @@ function Device() {
       <Row title="Niewysłane zmiany" hint={pendingCount > 0 ? "Nie czyść danych przeglądarki, dopóki się nie wyślą." : "Wszystkie zmiany są na serwerze."}>
         <span className="text-sm font-medium tabular-nums">{pendingCount}</span>
       </Row>
+      <Row
+        title="Wejście z innych aplikacji"
+        hint="Skryba zainstalowana na Androidzie, a na komputerze z Chrome albo Edge, staje w systemowym „Udostępnij”, jeśli system na to pozwala: zaznaczony tekst albo adres strony otwiera okno nowego zapisku, a zapisek powstaje dopiero po „Zapisz w Zebranych”. Pod ikoną są też skróty do nowego zapisku, Zebranych i wyszukiwania. iPhone nie daje stronom takiej możliwości."
+      />
     </Group>
   );
 }

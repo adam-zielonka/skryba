@@ -14,6 +14,72 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.19.0 — 2026-12-24
+
+Skryba w systemowym „Udostępnij” i skróty pod jej ikoną.
+
+### Nowe
+
+- **Wejście z innych aplikacji.** Skryba zainstalowana na Androidzie, a na komputerze z Chrome
+  albo Edge (o ile system na to pozwala), staje w systemowym „Udostępnij”: zaznaczony tekst albo
+  adres strony otwiera okno nowego zapisku z tą treścią (tytuł, tekst i adres w osobnych
+  akapitach, bez powtórzeń). Zapisek powstaje dopiero po „Zapisz w Zebranych”, więc sam
+  odnośnik, nawet podsunięty przez cudzą stronę, niczego w bibliotece nie zapisuje. Treść trafia
+  do szkicu zapisku na urządzeniu: staje pod tym, co już w nim czekało, i przeżywa zamknięcie
+  aplikacji. Wchodzi tyle, ile mieści zapisek (dwa miliony znaków); z dłuższej zostaje początek
+  razem z tytułem i adresem strony, a aplikacja mówi o tym komunikatem.
+- **Skróty pod ikoną** zainstalowanej aplikacji (przytrzymanie ikony na Androidzie, prawy
+  przycisk na komputerze): „Nowy zapisek”, „Zebrane” i „Szukaj”.
+- iPhone nie daje stronom ani jednego, ani drugiego: tam zostaje ikona na ekranie i przycisk
+  nowego zapisku w aplikacji. Mówi o tym wiersz „Wejście z innych aplikacji” w Ustawieniach →
+  To urządzenie.
+
+### Poprawione
+
+- **Ustawienia urządzenia wracają po ponownym otwarciu aplikacji**: paleta, krój i rozmiar pisma,
+  szerokość i interlinia tekstu, sprawdzanie pisowni i polska typografia. Dotąd aplikacja przy
+  każdym starcie wracała do ustawień domyślnych, choć wybór leżał zapisany na urządzeniu,
+  a pierwsza zmiana któregoś ustawienia zapisywała wtedy pozostałe jako domyślne.
+- Szkic nowego zapisku, którego pamięć przeglądarki nie przyjęła (pełna albo wyłączona), zostaje
+  do zamknięcia strony: dotąd znikał już przy zamknięciu okna zapisku.
+- Nagranie podyktowane do tekstu, które zostało w Zebranych (autor wyszedł z tekstu, zanim
+  przyszła przepisana treść), mówi na karcie, do którego tekstu je dyktowano, a „Dopisz do
+  tekstu” podsuwa ten tekst pierwszy. Dotąd taki zapisek nie miał żadnej podpowiedzi, bo serwer
+  nie proponuje mu zbioru.
+- Tekst otwierany z wyników wyszukiwania albo ze źródła odpowiedzi tuż po wpisaniu pytania
+  czasem się nie otwierał: zapis pytania w adresie strony, spóźniony o ułamek sekundy, cofał
+  ją do okna wyszukiwania. Zdarzało się to rzadko, głównie na wolnym albo zajętym urządzeniu.
+- Nagranie podyktowane do tekstu staje w wierszu, w którym autor postawił kursor, także po
+  myślniku otwierającym kwestię dialogu, w zagnieżdżonej liście, w punkcie z polem wyboru
+  oraz w liście albo nagłówku wewnątrz cytatu: dotąd w tych miejscach szło do osobnego akapitu.
+  Między pustą parą cudzysłowów (prostych albo »«) nie dostaje już odstępów.
+- Wersja z nagraniem, której biblioteka nie przyjęła (na przykład tekst przekroczył dozwoloną
+  długość): wstawka schodzi z tekstu, a zapisek zostaje w Zebranych. Dotąd wstawka zostawała,
+  a następny zapis autora dostawał opis „z nagrania”.
+- Komunikat o nagraniach, które po wczytaniu innej wersji tekstu zostały w Zebranych, mówi
+  o jednym albo o kilku, zależnie od tego, ile ich było.
+- Okno działania na kilku zaznaczonych zapiskach zamyka się z komunikatem także wtedy, gdy
+  ostatni z nich odłożono albo odrzucono na innym urządzeniu i Zebrane zostają puste. Dotąd
+  znikało wtedy bez słowa.
+
+### Dla prowadzących serwer
+
+- Bez nowych zdarzeń i pól, a serwer się nie zmienia: powrót do 0.18.0 jest bezpieczny.
+- Zmienia się manifest aplikacji (`share_target`, `shortcuts`). Zainstalowana aplikacja odświeża
+  go sama, na Androidzie zwykle w ciągu kilku dni; do tego czasu „Udostępnij” jej nie pokazuje.
+- Udostępnienie otwiera aplikację pod adresem `/?tytul=…&tresc=…&adres=…`, a skrót nowego
+  zapisku pod `/?zapisek=nowy`. To zwykłe otwarcie strony: pośrednik z logowaniem przed
+  serwerem musi po zalogowaniu wrócić pod ten sam adres razem z zapytaniem, inaczej treść
+  przepadnie po drodze. Aplikacja zdejmuje te pola z adresu, gdy tylko je odbierze.
+- Dopóki stronę podaje service worker zainstalowanej aplikacji, adres z udostępnioną treścią
+  nie wychodzi z urządzenia. Gdy go nie ma (pierwsze otwarcie, wyczyszczone dane strony),
+  adres idzie do pośrednika i serwera jak każdy inny i może trafić do ich dzienników, a bardzo
+  długi zostanie odrzucony: serwer Node przyjmuje domyślnie 16 KiB nagłówków żądania razem
+  z adresem.
+- Na Androidzie udostępnienie do Skryby, która jest już otwarta, otwiera ją od nowa, tak jak
+  odświeżenie strony: tekst w edytorze i szkic zapisku są wtedy zapisane, ale trwające nagranie
+  albo niezapisana seria zdjęć przepada.
+
 ## 0.18.0 — 2026-12-24
 
 Zebrane: dopisek w wybranym miejscu tekstu, kilka zapisków naraz i dyktowanie wprost do otwartego

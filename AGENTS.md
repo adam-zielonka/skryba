@@ -89,14 +89,18 @@ Interfejs i komunikaty są po polsku.
 - „Dyktuj do tekstu” (`WorkView.tsx`, `CaptureSheet` z `dictate`) to zapisek z nagraniem, który niesie tekst,
   do którego go podyktowano (`into` w `capture.added`). Edytor trzyma tylko w pamięci, gdzie ma stanąć przepisana
   treść (`dictated`; miejsce przesuwa `mapPos`), a gdy zapisek jest gotowy, wstawia ją (`pieceAt` w `text.ts`:
-  w środku wiersza zostaje w zdaniu, w pustym wierszu jest akapitem, po samym znaku listy, nagłówka albo cytatu
-  jest treścią tego wiersza), zapisuje osobną wersją o pochodzeniu `capture` (`captureNote`) i odkłada zapisek
-  do tekstu. Wstawka jest osobnym krokiem „cofnij” (`isolateHistory` w `insert`). Wyjście z tekstu, przeładowanie
+  w środku wiersza zostaje w zdaniu, w pustym wierszu jest akapitem, po samym znaku listy, nagłówka, cytatu albo
+  myślniku dialogu jest treścią tego wiersza: `MARKER_ONLY`), zapisuje osobną wersją o pochodzeniu `capture`
+  (`captureNote`) i odkłada zapisek do tekstu. Wstawka jest osobnym krokiem „cofnij” (`isolateHistory` w `insert`).
+  Gdy biblioteka nie przyjmie tej wersji, wstawka schodzi z tekstu poza historią (`retract` w `Editor.tsx`, dokładnie
+  ten zakres; `setText` wybrałby inny i zepsuł późniejsze „cofnij”), a zapisek zostaje w Zebranych. Wyjście z tekstu, przeładowanie
   strony, nieudane albo puste przepisanie zostawiają zapisek w Zebranych; tak samo wczytana wersja (przywrócona,
   z innego urządzenia), która wymieniła fragment z miejscem czekającym na nagranie (`WatchedChange.gone`):
   przeliczona pozycja wskazywałaby przypadkowy punkt nowej treści. Serwer nie pyta Claude o zbiór dla zapisku
   z `into`, a jego odłożenie do tego tekstu nie jest przykładem decyzji autora (`filingContext`); datę i godzinę
-  z pliku nagrania proponuje dalej. W testach serwer, który przepisuje nagrania, to
+  z pliku nagrania proponuje dalej. Taki zapisek, gdy zostanie w Zebranych, nie ma więc propozycji zbioru: karta
+  mówi za to, do którego tekstu go dyktowano (o ile tekst nie jest w koszu), jej pierwszym działaniem jest
+  „Dopisz do tekstu”, a `AppendForm` stawia ten tekst na początku listy. W testach serwer, który przepisuje nagrania, to
   `fakeServer({ transcription: true })` z `test/harness.tsx`.
 - Statystyki powstają ze śladu pisania (`Library.activity`): `apply` dopisuje do niego
   zmianę liczby słów przy każdym zapisie, w podziale na godzinę (czas uniwersalny), tekst,
@@ -186,6 +190,11 @@ Interfejs i komunikaty są po polsku.
   z logowania) albo z oknem nad widokiem. Adres tekstu, którego kopia na urządzeniu nie zna,
   czeka na serwer (`caughtUp` w `apps/web/src/sync.ts`), zanim zostanie uznany za nieistniejący.
   Adres tekstu może nieść miejsce (`m`), także bez zapytania; wygrywa ono z zapamiętanym.
+- Adres zmienia się od razu, a zdarzenie o tym (`hashchange`) przychodzi chwilę później: przez ten czas
+  na ekranie stoi jeszcze stary widok z jego zegarami. Kod, który poprawia adres z opóźnieniem albo po
+  narysowaniu (`replaceRoute` w zegarze albo w efekcie), sprawdza więc najpierw w `currentRoute()`, czy adres
+  jest dalej jego: inaczej cofa przejście, które autor właśnie zrobił (zapis zapytania w `views/Search.tsx`,
+  zdejmowanie miejsca z adresu tekstu w `WorkView.tsx`).
 - Okno nad widokiem (ustawienia, statystyki, wyszukiwanie) zamyka `closeOverlay`
   z `apps/web/src/lib/router.ts`, nie `go`: inaczej „wstecz” otwierałoby je z powrotem. Stronę
   przeładowuje tylko `apps/web/src/lib/update.ts`, i tylko gdy nic nie jest w toku (`isBusy`),
@@ -202,6 +211,17 @@ Interfejs i komunikaty są po polsku.
   pasek boczny na wąskim ekranie (`components/ui/sidebar.tsx`) zostaje przy zachowaniu Radiksa.
   Szybkie przejście zamyka się bez animacji: fokus wraca dopiero, gdy okno zniknie, a litery wpisane
   przez ten czas przepadają.
+- Wejście z innych aplikacji (`apps/web/src/lib/shared.ts`): manifest ma `share_target` i `shortcuts`
+  (`vite.config.ts`; nazwy pól adresu w `lib/share-params.ts`, wspólne dla manifestu i aplikacji). System otwiera
+  aplikację zwykłym adresem z zapytaniem, a taki adres może też podsunąć cudza strona odnośnikiem, razem
+  z logowaniem autora. Dlatego udostępniona treść niczego sama nie zapisuje: `catchShared` wkłada ją do szkicu
+  nowego zapisku (`lib/draft.ts`), zdejmuje pola z adresu i każe otworzyć okno zapisku (`takeCaptureRequest`),
+  a zapisek powstaje dopiero po „Zapisz w Zebranych”. Nie dodawaj tu drogi, która zapisuje bez naciśnięcia autora.
+  Do szkicu wchodzi tyle, ile mieści zapisek (`MAX_TEXT`); z dłuższej treści zostaje początek z tytułem i adresem
+  strony, a aplikacja mówi o tym komunikatem (`CaptureRequest.cut`), bo przycięcie po cichu wygląda jak całość.
+  Adres z treścią nie wychodzi z urządzenia tylko wtedy, gdy stronę podaje service worker; bez niego idzie
+  do pośrednika i serwera, które długi adres odrzucą.
+  Wersja pokazowa nie ma manifestu (`disable: demo`), więc nie staje w „Udostępnij”. iPhone tego nie obsługuje.
 - Telefon. Strona ma `viewport-fit=cover`, więc sama odsuwa treść od wycięcia ekranu i paska u dołu
   iPhone'a: `safe-top`, `safe-bottom` i `safe-x` w `styles.css`, a menu, listy wyboru i dymki przez
   `EDGE_PADDING` z `apps/web/src/lib/edges.ts` (Radix przyjmuje odstęp w pikselach). Lista wyboru na ekranie

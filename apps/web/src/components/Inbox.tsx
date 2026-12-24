@@ -1,6 +1,6 @@
 import { Camera, FilePlus2, ImageOff, Inbox as InboxIcon, ListChecks, Mic, PenLine, RefreshCw, Sparkles, TextCursorInput, Trash2, Type, X } from "lucide-react";
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type AppendPlace, type BlobRef, type Capture, type ShelfKind, type ShelfView, appendText, excerpt, fold, headingsOf, newId, shelfViews } from "@skryba/core";
+import { type AppendPlace, type BlobRef, type Capture, type ShelfKind, type ShelfView, appendText, entryOf, excerpt, fold, headingsOf, newId, shelfViews } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -225,29 +225,29 @@ export function Inbox() {
           </>
         }
       />
-      {captures.length === 0 ? (
-        <Empty className="border">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <InboxIcon />
-            </EmptyMedia>
-            <EmptyTitle>Nic tu nie czeka</EmptyTitle>
-            <EmptyDescription>Zapisek to najszybsza droga z głowy na ekran: tekst, zdjęcia rękopisu albo nagranie. Skryba przepisze je na tekst, a ty zdecydujesz, dokąd trafi — do rozdziału, dziennika czy teczki.</EmptyDescription>
-          </EmptyHeader>
-          <EmptyContent>
-            <Button onClick={shell.capture}>
-              <PenLine data-icon="inline-start" /> Nowy zapisek
-            </Button>
-          </EmptyContent>
-        </Empty>
-      ) : (
-        <div className="flex flex-col gap-4">
-          {captures.map((capture) => (
-            <CaptureCard key={capture.id} capture={capture} lastDiscard={lastDiscard} selection={selection} cards={cards.current} onTextState={textStateChanged} />
-          ))}
-          <BulkBar selection={selection} captures={captures} cards={cards.current} lastDiscard={lastDiscard} />
-        </div>
-      )}
+      <div className="flex flex-col gap-4">
+        {captures.length === 0 ? (
+          <Empty className="border">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <InboxIcon />
+              </EmptyMedia>
+              <EmptyTitle>Nic tu nie czeka</EmptyTitle>
+              <EmptyDescription>Zapisek to najszybsza droga z głowy na ekran: tekst, zdjęcia rękopisu albo nagranie. Skryba przepisze je na tekst, a ty zdecydujesz, dokąd trafi — do rozdziału, dziennika czy teczki.</EmptyDescription>
+            </EmptyHeader>
+            <EmptyContent>
+              <Button onClick={shell.capture}>
+                <PenLine data-icon="inline-start" /> Nowy zapisek
+              </Button>
+            </EmptyContent>
+          </Empty>
+        ) : (
+          captures.map((capture) => <CaptureCard key={capture.id} capture={capture} lastDiscard={lastDiscard} selection={selection} cards={cards.current} onTextState={textStateChanged} />)
+        )}
+        {/* Pasek stoi w tym samym miejscu także przy pustej liście: gdy wszystkie zaznaczone zapiski odejdą naraz
+            (odłożone albo odrzucone na innym urządzeniu), ma jeszcze zamknąć swoje okno i powiedzieć dlaczego. */}
+        <BulkBar selection={selection} captures={captures} cards={cards.current} lastDiscard={lastDiscard} />
+      </div>
     </Page>
   );
 }
@@ -323,7 +323,7 @@ function BulkBar({ selection, captures, cards, lastDiscard }: { selection: Selec
   const held = kept.filter((capture) => unready(capture, capture.text));
   return (
     <>
-      {selection.active && (
+      {selection.active && captures.length > 0 && (
         <div className="sticky bottom-3 z-10 mx-auto flex w-full max-w-2xl flex-col gap-1.5 rounded-xl border bg-popover px-3 py-2 shadow-lg" role="toolbar" aria-label="Zaznaczone zapiski">
           {/* Na wąskim ekranie dwa wiersze: licznik z zamknięciem, pod nimi działania; na szerokim wszystko staje w jednym. */}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
@@ -430,6 +430,10 @@ function CaptureCard({
   const suggestion = capture.suggestion;
   const suggested = shelves.find((s) => s.name === suggestion?.shelf);
   const written = writtenLabel(capture);
+  // Nagranie podyktowane do tekstu, które zostało w Zebranych (autor wyszedł z tekstu, zanim przyszła treść,
+  // albo jej miejsce przepadło): serwer nie proponuje mu zbioru, bo ma już swoje miejsce. Karta mówi, które.
+  const dictated = entryOf(library.works, capture.into);
+  const dictatedInto = dictated && !dictated.trashed ? dictated : undefined;
   const [text, setText] = useState(capture.text);
   const [mode, setMode] = useState<"idle" | "new" | "append">("idle");
   const [again, setAgain] = useState(false);
@@ -638,11 +642,17 @@ function CaptureCard({
         aria-label="Treść zapisku"
       />
 
-      {(suggested || written) && (
+      {(suggested || written || dictatedInto) && (
         <div className="flex items-start gap-2 rounded-lg bg-primary-soft px-3 py-2 text-sm" data-testid="capture-suggestion">
           <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
           <div className="min-w-0">
             <p>
+              {dictatedInto && (
+                <>
+                  Podyktowane do tekstu: <strong className="font-semibold">{dictatedInto.title || "Bez tytułu"}</strong>
+                  {(suggested || written) && ". "}
+                </>
+              )}
               {suggested && (
                 <>
                   Pasuje do: <strong className="font-semibold">{suggested.name}</strong> ({KIND_META[suggested.kind].label.toLowerCase()})
@@ -673,10 +683,10 @@ function CaptureCard({
               <Sparkles className="size-4" aria-hidden /> Odłóż do: {suggested.name}
             </button>
           )}
-          <button type="button" className={suggested ? "btn" : "btn-primary"} disabled={!text.trim() || transcribing} onClick={() => { saveText(); setMode("new"); }}>
+          <button type="button" className={suggested || dictatedInto ? "btn" : "btn-primary"} disabled={!text.trim() || transcribing} onClick={() => { saveText(); setMode("new"); }}>
             <FilePlus2 className="size-4" aria-hidden /> Nowy tekst
           </button>
-          <button type="button" className="btn" disabled={!text.trim() || transcribing || Object.keys(library.works).length === 0} onClick={() => { saveText(); setMode("append"); }}>
+          <button type="button" className={dictatedInto && !suggested ? "btn-primary" : "btn"} disabled={!text.trim() || transcribing || Object.keys(library.works).length === 0} onClick={() => { saveText(); setMode("append"); }}>
             <TextCursorInput className="size-4" aria-hidden /> Dopisz do tekstu
           </button>
           <button type="button" className="btn-ghost ml-auto" onClick={discard}>
@@ -796,14 +806,16 @@ function AppendForm({ captures, text, onCancel }: { /** Jeden zapisek albo kilka
   const [where, setWhere] = useState<Where>(lastWhere);
   /** Tekst, którego nagłówki są rozwinięte do wyboru. */
   const [opened, setOpened] = useState<string | null>(null);
+  const lead = captures[0] as Capture;
+  /** Tekst, do którego podyktowano te nagrania: staje pierwszy na liście, choćby autor pisał potem gdzie indziej. */
+  const dictatedInto = captures.every((capture) => capture.into === lead.into) ? lead.into : undefined;
   const matches = useMemo(() => {
     const q = fold(query.trim());
-    return Object.values(library.works)
+    const found = Object.values(library.works)
       .filter((w) => !w.trashed && (!q || fold(w.title).includes(q) || fold(w.shelf).includes(q)))
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .slice(0, 8);
-  }, [library.works, query]);
-  const lead = captures[0] as Capture;
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return [...found.filter((w) => w.id === dictatedInto), ...found.filter((w) => w.id !== dictatedInto)].slice(0, 8);
+  }, [library.works, query, dictatedInto]);
 
   const appendTo = (workId: string, place: AppendPlace) => {
     const work = library.works[workId];
@@ -864,7 +876,7 @@ function AppendForm({ captures, text, onCancel }: { /** Jeden zapisek albo kilka
               >
                 <span className="truncate font-serif text-[16px]">{work.title || "Bez tytułu"}</span>
                 {/* Wpisy dziennika często nie mają tytułu: rozróżnia je data. */}
-                <span className="ml-auto shrink-0 text-xs text-ink-3">{[work.shelf, work.date ? formatShortDate(work.date) : ""].filter(Boolean).join(" · ")}</span>
+                <span className="ml-auto shrink-0 text-xs text-ink-3">{work.id === dictatedInto ? "tu dyktowano" : [work.shelf, work.date ? formatShortDate(work.date) : ""].filter(Boolean).join(" · ")}</span>
               </button>
               {headings && headings.length === 0 && <p className="px-3 pb-2 text-sm text-muted-foreground">Ten tekst nie ma nagłówków. Wybierz powyżej „na końcu tekstu” albo „na początku tekstu”.</p>}
               {headings && headings.length > 0 && (

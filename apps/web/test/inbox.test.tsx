@@ -433,6 +433,32 @@ test("okno działania na kilku zapiskach zamyka się, gdy wszystkie zaznaczone o
   expect(card("k3")).not.toBeNull();
 });
 
+test("okno działania na kilku zapiskach zamyka się z komunikatem także wtedy, gdy Zebrane zostają puste", async () => {
+  const server = fakeServer();
+  server.seed(
+    created("n1", "Notatki do książki", NOTES),
+    draft("capture.added", { captureId: "k1", kind: "text", text: "Pierwsza myśl.", blobs: [] }, "telefon", "2026-03-02T10:00:00.000Z"),
+    draft("capture.added", { captureId: "k2", kind: "text", text: "Druga myśl.", blobs: [] }, "telefon", "2026-03-02T11:00:00.000Z"),
+  );
+  await launch(server.backend, "#/zebrane");
+  await until(() => card("k1") !== null && card("k2") !== null, "karty zapisków");
+  await click(button("Zaznacz"));
+  await click(check("k1"));
+  await click(check("k2"));
+  await click(button("Nowy tekst", bar() as HTMLElement));
+  expect(dialog().textContent).toContain("Nowy tekst z 2 zapisków");
+  // Oba zapiski, czyli wszystko, co było w Zebranych, odchodzą na innym urządzeniu: lista robi się pusta.
+  await server.remote(draft("capture.discarded", { captureId: "k1" }, "telefon"));
+  await server.remote(draft("capture.filed", { captureId: "k2", workId: "n1" }, "telefon"));
+  await until(() => document.querySelector('[role="dialog"]') === null, "zamknięte okno");
+  expect(sync.getState().notice?.text).toBe("Zaznaczone zapiski zostały w tym czasie odłożone albo odrzucone na innym urządzeniu.");
+  expect(document.body.textContent).toContain("Nic tu nie czeka");
+  expect(bar()).toBeNull();
+  // Nic nowego nie powstało.
+  expect(Object.keys(server.library().works)).toEqual(["n1"]);
+  expect(server.posted.some((event) => event.type === "work.created")).toBe(false);
+});
+
 test("treść kilku zapisków łączy się akapitami, bez pustych", () => {
   expect(joinedText([{ text: "  Pierwszy.\n" }, { text: "   " }, { text: "Drugi.\n\nZ dwoma akapitami." }])).toBe("Pierwszy.\n\nDrugi.\n\nZ dwoma akapitami.");
   expect(joinedText([])).toBe("");

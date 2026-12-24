@@ -193,6 +193,33 @@ test("przepisana treść i wersja z innego urządzenia w tej samej chwili: nagra
   expect(server.library().captures[captureId]).toMatchObject({ status: "filed", workId: "a" });
 });
 
+test("wersja z nagraniem, której biblioteka nie przyjęła: wstawka schodzi z tekstu, zapisek zostaje, a następny zapis jest zapisem autora", async () => {
+  const server = fakeServer({ transcription: true });
+  server.seed(created("a", "Scena", "Latarnik schodził."));
+  await openWork(server.backend, "a");
+  await select(8);
+  const captureId = await dictate(server);
+  const real = sync.dispatch.bind(sync);
+  const refusal = vi.spyOn(sync, "dispatch").mockImplementation((type, payload) => (type === "work.revised" && (payload as { origin?: string }).origin === "capture" ? "Tej wersji biblioteka nie przyjęła." : real(type, payload)));
+  await server.transcribe(captureId, "tego wieczoru");
+  await until(() => notice() === "Tej wersji biblioteka nie przyjęła.", "powód odmowy");
+  await settled();
+  refusal.mockRestore();
+  // Tekst jest taki jak przed nagraniem, a zapisek czeka w Zebranych z przepisaną treścią.
+  expect(shown()).toBe("Latarnik schodził.");
+  expect(server.library().captures[captureId]).toMatchObject({ status: "ready", text: "tego wieczoru" });
+  expect(server.library().captures[captureId]?.workId).toBeUndefined();
+  // „Cofnij” nie przywraca wstawki, której nie ma w żadnej wersji.
+  await act(async () => void undo(view() as EditorView));
+  expect(shown()).toBe("Latarnik schodził.");
+  // To, co autor napisze potem, idzie do historii jako jego pisanie, bez opisu „Wstawiono nagranie”.
+  await key(" powoli");
+  await menu(more(), "Zapisz wersję");
+  await settled();
+  expect(server.library().works.a?.text).toBe("Latarnik powoli schodził.");
+  expect(server.history("a").at(-1)).toMatchObject({ origin: "editor", note: undefined });
+});
+
 test("nagranie, którego nie udało się przepisać albo które jest puste, zostaje w Zebranych i tekst się nie zmienia", async () => {
   const server = fakeServer({ transcription: true });
   server.seed(created("a", "Scena", TEXT));
@@ -228,6 +255,43 @@ test("wyjście z tekstu przed przepisaniem: nagranie czeka w Zebranych jak zwyk�
   expect(server.library().works.a?.text).toBe(TEXT);
   expect(server.library().captures[captureId]).toMatchObject({ status: "ready", text: "Podyktowane zdanie." });
   expect(server.library().captures[captureId]?.workId).toBeUndefined();
+});
+
+test("nagranie, które zostało w Zebranych, pamięta swój tekst: karta go nazywa, a „Dopisz do tekstu” podsuwa go pierwszego", async () => {
+  const server = fakeServer({ transcription: true });
+  // Drugi tekst jest nowszy: bez pamięci o dyktowaniu to on stałby pierwszy na liście.
+  server.seed(created("a", "Scena", TEXT), created("b", "Inny tekst", "Zupełnie inna treść.", {}, "2026-03-02T10:00:00.000Z"));
+  await openWork(server.backend, "a");
+  await select(16);
+  const captureId = await dictate(server);
+  await visit("#/w/b");
+  await until(() => shown() === "Zupełnie inna treść.", "drugi tekst");
+  await server.transcribe(captureId, "Podyktowane zdanie.");
+  await settled();
+
+  await visit("#/zebrane");
+  const hint = () => host.querySelector('[data-testid="capture-suggestion"]')?.textContent ?? "";
+  await until(() => hint() !== "", "karta mówi, dokąd dyktowano");
+  expect(hint()).toContain("Podyktowane do tekstu: Scena");
+  // Serwer nie proponuje zbioru takiemu nagraniu, więc pierwszym działaniem karty jest dopisanie do tekstu.
+  expect(button("Dopisz do tekstu").className).toContain("btn-primary");
+  expect(button("Nowy tekst").className).not.toContain("btn-primary");
+
+  // Tekst wyrzucony do kosza na innym urządzeniu przestaje być miejscem, które karta podsuwa; przywrócony wraca.
+  await server.remote(draft("work.trashed", { workId: "a" }, "telefon"));
+  await until(() => !hint().includes("Podyktowane do tekstu"), "karta bez tekstu z kosza");
+  expect(button("Nowy tekst").className).toContain("btn-primary");
+  await server.remote(draft("work.untrashed", { workId: "a" }, "telefon"));
+  await until(() => hint().includes("Podyktowane do tekstu: Scena"), "karta po przywróceniu tekstu");
+
+  await click(button("Dopisz do tekstu"));
+  const rows = () => [...(host.querySelector('input[aria-label="Szukaj tekstu"]')?.closest(".bg-muted")?.querySelectorAll(":scope > ul > li > button") ?? [])].map((row) => row.textContent);
+  expect(rows()).toEqual(["Scenatu dyktowano", "Inny tekstOpowiadania"]);
+  await click(button(/^Scena/));
+  await until(() => shown().includes("Podyktowane zdanie."), "tekst z dopiskiem");
+  await settled();
+  expect(server.library().works.a?.text).toBe(`${TEXT}\n\nPodyktowane zdanie.\n`);
+  expect(server.library().captures[captureId]).toMatchObject({ status: "filed", workId: "a" });
 });
 
 test("bez przepisywania na serwerze menu tekstu nie proponuje dyktowania", async () => {

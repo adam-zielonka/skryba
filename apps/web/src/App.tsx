@@ -14,6 +14,7 @@ import { forgetPlace, lastPlace, rememberPlace } from "./lib/place.ts";
 import { applePlatform } from "./lib/platform.ts";
 import { type Route, closeOverlay, currentRoute, go, href, isOverlay, replaceRoute, useRoute } from "./lib/router.ts";
 import { warmSearch } from "./lib/search.ts";
+import { takeCaptureRequest } from "./lib/shared.ts";
 import { AppSidebar } from "./shell/AppSidebar.tsx";
 import { CommandPalette } from "./shell/CommandPalette.tsx";
 import { MobileTabs } from "./shell/MobileTabs.tsx";
@@ -133,6 +134,14 @@ export function App() {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
+
+  // Start z systemowego „Udostępnij” albo ze skrótu ikony: treść czeka już w szkicu, okno zapisku ją pokaże.
+  useEffect(() => {
+    const asked = state.ready ? takeCaptureRequest() : null;
+    if (!asked) return;
+    setCapturing(true);
+    if (asked.cut) sync().notify({ text: "Udostępniona treść jest dłuższa, niż mieści jeden zapisek: w oknie jest jej początek.", sticky: true });
+  }, [state.ready]);
 
   // Indeks wyszukiwarki buduje się w tle, gdy tylko biblioteka jest na miejscu.
   useEffect(() => {

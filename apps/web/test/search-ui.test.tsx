@@ -205,6 +205,27 @@ test("pytanie do Claude: źródło bez dosłownego cytatu otwiera tekst w miejsc
   expect(host.querySelector('[data-testid="find-bar"]')).toBeNull();
 });
 
+test("wyszukiwanie: zapis zapytania w adresie, który przychodzi po otwarciu tekstu, nie cofa adresu", async () => {
+  await visit("#/szukaj");
+  await until(() => searchInput() !== null, "pole szukania");
+  // Autor wpisuje słowo i od razu otwiera tekst. Adres wskazuje już tekst, ale zdarzenie o jego zmianie jeszcze
+  // nie przyszło, więc okno wyszukiwania dalej stoi, a zapis wpisanego zapytania w adresie czeka na swoją kolej.
+  await act(async () => {
+    const input = searchInput();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "latarnik");
+    input?.dispatchEvent(new Event("input", { bubbles: true }));
+    history.pushState(null, "", "#/w/latarnik");
+  });
+  expect(searchInput()).not.toBeNull();
+  await wait(900);
+  expect(location.hash).toBe("#/w/latarnik");
+  await act(async () => {
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+  });
+  await until(() => cursor() >= 0, "otwarty tekst");
+  expect(searchInput()).toBeNull();
+});
+
 test("wyszukiwanie: po przerwie w pisaniu niedokończone słowo dalej jest początkiem słowa, jeśli całe daje tylko część słów", async () => {
   await visit("#/szukaj");
   await until(() => searchInput() !== null, "pole szukania");

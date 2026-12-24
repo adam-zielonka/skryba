@@ -6,12 +6,16 @@ import { AppFailed, ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import { remoteBackend } from "./backend/remote.ts";
 import { resumePlace } from "./lib/place.ts";
 import { watchPrefs } from "./lib/prefs.ts";
+import { catchShared } from "./lib/shared.ts";
 import { watchTheme } from "./lib/theme.ts";
 import { watchForUpdates } from "./lib/update.ts";
 import { initSync } from "./sync.ts";
 import "./styles.css";
 
 async function boot(): Promise<void> {
+  // Zanim cokolwiek się narysuje: udostępniona treść idzie z adresu do szkicu zapisku, a okno zapisku
+  // otworzy się nad widokiem, który zaraz przywróci `resumePlace` (adres z udostępnienia nie ma własnego).
+  catchShared();
   watchPrefs();
   watchTheme();
   resumePlace();

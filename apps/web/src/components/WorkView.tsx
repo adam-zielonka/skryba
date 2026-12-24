@@ -66,7 +66,7 @@ import { formatDay, formatRelative, plural, pluralForm } from "../lib/history.ts
 import { ROLE_LABEL, formatNumber } from "../lib/meta.ts";
 import { type Spot, rememberSpot, spotOf } from "../lib/place.ts";
 import { applePlatform, shortcut } from "../lib/platform.ts";
-import { type Route, go, href, replaceRoute } from "../lib/router.ts";
+import { type Route, currentRoute, go, href, replaceRoute } from "../lib/router.ts";
 import { highlighterFor } from "../lib/search.ts";
 import { useShell } from "../shell/context.ts";
 import { type Notice, sync, useSync } from "../sync.ts";
@@ -264,7 +264,9 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
       editor.current?.reveal(at, at);
       // Samo miejsce, bez zapytania (dopisek z Zebranych, źródło odpowiedzi): po pokazaniu znika z adresu.
       // Inaczej przeładowanie strony albo „wstecz” pokazałyby je jeszcze raz zamiast miejsca, w którym autor skończył.
-      if (!find) replaceRoute({ name: "work", workId });
+      // Adres mógł tymczasem pójść dalej, choć zdarzenie o tym jeszcze nie przyszło: wtedy zostaje, jaki jest.
+      const now = currentRoute();
+      if (!find && now.name === "work" && now.workId === workId && now.find === undefined && now.at === at) replaceRoute({ name: "work", workId });
     }
     return () => clearTimeout(hitsTimer.current);
   }, [paintHits, at, find, workId]);
@@ -395,10 +397,14 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
         // przypadkowy punkt nowej treści: nagranie zostaje wtedy zwykłym zapiskiem w Zebranych.
         const kept = change.loaded ? dictated.current.filter((item) => !change.gone(item.pos)) : dictated.current;
         if (kept.length < dictated.current.length) {
+          const lost = dictated.current.length - kept.length;
           dictated.current = kept;
           setAwaiting(kept.length);
           sync().notify({
-            text: "Wczytana wersja zmieniła miejsce, w którym miało stanąć nagranie. Przepisana treść będzie czekać w Zebranych.",
+            text:
+              lost === 1
+                ? "Wczytana wersja zmieniła miejsce, w którym miało stanąć nagranie. Przepisana treść będzie czekać w Zebranych."
+                : "Wczytana wersja zmieniła miejsca, w których miały stanąć nagrania. Przepisana treść każdego będzie czekać w Zebranych.",
             action: { label: "Zebrane", run: () => go({ name: "inbox" }) },
           });
         }
@@ -436,8 +442,16 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
       for (const other of later) other.pos = at + piece.insert.length;
       placed.current = [piece.from, piece.to];
       captureNote.current = "Wstawiono nagranie";
-      // Bez zapisanej wersji zapisek zostaje w Zebranych: powód odmowy pokazał już `commit`.
-      if (!commit() || !act("capture.filed", { captureId: item.captureId, workId })) return true;
+      // Bez zapisanej wersji zapisek zostaje w Zebranych (powód odmowy pokazał już `commit`), a wstawka schodzi
+      // z edytora, poza historią cofania: inaczej treść byłaby i tu, i w Zebranych, a następny zapis autora
+      // poszedłby do historii jako nagranie.
+      if (!commit()) {
+        captureNote.current = null;
+        handle.retract(at, piece.insert.length);
+        placed.current = null;
+        return true;
+      }
+      if (!act("capture.filed", { captureId: item.captureId, workId })) return true;
       const notice: Notice = {
         text: "Nagranie przepisane i wstawione w tekst.",
         action: {

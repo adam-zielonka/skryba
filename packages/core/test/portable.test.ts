@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type AnyDraftEvent, MANIFEST_NAME, apply, docxOmissions, docxToMarkdown, emptyLibrary, libraryFiles, parseManifest, parseTextFile, readDocx, safeName, sourcesOf, validate, workFile } from "../src/index.ts";
+import { cpuMs } from "./cpu.ts";
 
 let n = 0;
 function ev<T extends AnyDraftEvent["type"]>(type: T, payload: Extract<AnyDraftEvent, { type: T }>["payload"], at = "2026-12-20T10:00:00.000Z"): AnyDraftEvent {
@@ -313,13 +314,14 @@ test("daty i godziny zapisane po polsku", () => {
 });
 
 test("dziwny plik nie zatrzymuje czytania: długie ciągi odstępów i krzyżyków", () => {
-  const started = Date.now();
   const spaces = " ".repeat(200_000);
-  assert.equal(parseTextFile("a.md", `# Tytuł${spaces}\n\nTreść.${spaces}\n${spaces}`).text, "Treść.");
-  assert.equal(parseTextFile("b.md", `#${spaces}Tytuł ${"#".repeat(200_000)}${spaces}\n\nTreść.`).title, "Tytuł");
-  assert.equal(parseTextFile("d.md", `---\ntitle: T\n---\n${"\n".repeat(200_000)}#${spaces}\n${spaces}`).text, "#");
-  assert.equal(parseTextFile("c.md", `Treść${spaces}.${spaces}`).text, `Treść${spaces}.`);
-  assert.ok(Date.now() - started < 2000, `czytanie trwało ${Date.now() - started} ms`);
+  const spent = cpuMs(() => {
+    assert.equal(parseTextFile("a.md", `# Tytuł${spaces}\n\nTreść.${spaces}\n${spaces}`).text, "Treść.");
+    assert.equal(parseTextFile("b.md", `#${spaces}Tytuł ${"#".repeat(200_000)}${spaces}\n\nTreść.`).title, "Tytuł");
+    assert.equal(parseTextFile("d.md", `---\ntitle: T\n---\n${"\n".repeat(200_000)}#${spaces}\n${spaces}`).text, "#");
+    assert.equal(parseTextFile("c.md", `Treść${spaces}.${spaces}`).text, `Treść${spaces}.`);
+  });
+  assert.ok(spent < 2000, `czytanie zajęło ${Math.round(spent)} ms procesora`);
 });
 
 test("początek tekstu, który tylko wygląda jak nagłówek pliku, zostaje treścią", () => {

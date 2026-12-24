@@ -197,9 +197,25 @@ export function appendText(text: string, addition: string, place: AppendPlace): 
 
 const INLINE_SPACE = new Set([" ", "\t"]);
 /** Po tych znakach wstawka nie dostaje odstępu: otwierają cudzysłów albo nawias. */
-const OPENING = new Set(["„", "«", "(", "["]);
-/** Przed kursorem stoi w wierszu sam znacznik listy, nagłówka albo cytatu: to, co autor dyktuje, jest jego treścią. */
-const MARKER_ONLY = /^[ \t]{0,3}(?:[-*+]|\d{1,9}[.)]|#{1,6}|>(?:[ \t]?>){0,8})$/;
+const OPENING = new Set(["„", "‚", "«", "(", "["]);
+/** Przed tymi znakami wstawka nie dostaje odstępu: kończą zdanie, cudzysłów albo nawias. */
+const CLOSING = new Set([".", ",", ";", ":", "!", "?", "…", ")", "]", "”", "’", "»"]);
+/**
+ * Pusta para znaków, które same nie mówią, czy otwierają, czy zamykają: proste cudzysłowy i »«. Pierwszy z nich
+ * otwiera tylko wtedy, gdy nie stoi za słowem: w „«Tak»|«Nie»” kursor jest między dwoma cytatami, nie w pustym.
+ */
+function emptyPair(text: string, pos: number): boolean {
+  const before = text[pos - 1];
+  const after = text[pos];
+  if (!((before === '"' && after === '"') || (before === "'" && after === "'") || (before === "»" && after === "«"))) return false;
+  return pos < 2 || /[\s([{—–]/.test(text[pos - 2] as string);
+}
+/**
+ * Przed kursorem stoi w wierszu sam znacznik: cytatu, listy (także zagnieżdżonej, w cytacie i z polem wyboru),
+ * nagłówka albo myślnik otwierający kwestię dialogu. To, co autor dyktuje, jest wtedy treścią tego wiersza.
+ * Każdy człon zaczyna się innym znakiem niż odstęp, więc dopasowanie jest liniowe.
+ */
+const MARKER_ONLY = /^[ \t]*(?:(?:>[ \t]*)+(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]+\[[ xX]\])?|#{1,6})?|(?:[-*+]|\d{1,9}[.)])(?:[ \t]+\[[ xX]\])?|#{1,6}|[—–])$/;
 
 /**
  * Wstawka w miejscu kursora: treść podyktowana do otwartego tekstu. W środku wiersza zostaje w zdaniu,
@@ -217,14 +233,15 @@ export function pieceAt(text: string, at: number, addition: string): { insert: s
   while (right < text.length && INLINE_SPACE.has(text[right] as string)) right++;
   const textBefore = left > 0 && text[left - 1] !== "\n";
   const textAfter = right < text.length && text[right] !== "\n";
-  const opened = textBefore && left === pos && OPENING.has(text[pos - 1] as string);
+  const paired = left === pos && right === pos && pos > 0 && emptyPair(text, pos);
+  const opened = textBefore && left === pos && (paired || OPENING.has(text[pos - 1] as string));
   let prefix: string;
   let suffix: string;
   if (textBefore && textAfter) {
     prefix = left < pos || opened ? "" : " ";
-    suffix = right > pos || /^[.,;:!?…)\]”»]/.test(text.slice(pos, pos + 1)) ? "" : " ";
+    suffix = right > pos || paired || CLOSING.has(text[pos] as string) ? "" : " ";
   } else if (textBefore && (opened || MARKER_ONLY.test(text.slice(text.lastIndexOf("\n", left - 1) + 1, left)))) {
-    // Koniec wiersza zaczętego znacznikiem („- ”, „> ”, „## ”) albo otwartym cudzysłowem: wstawka zostaje w tym wierszu.
+    // Koniec wiersza zaczętego znacznikiem („- ”, „> ”, „## ”, „— ”) albo otwartym cudzysłowem: wstawka zostaje w tym wierszu.
     prefix = left < pos || opened ? "" : " ";
     suffix = "";
   } else {

@@ -408,6 +408,22 @@ await scene("tekst-dyktuj", "#/w/latarnik", async (s) => {
   await s.wait(3600);
   await s.check("przepisana treść w tekście", { end: true });
 }, { permissions: ["microphone"] });
+// Autor wyszedł z tekstu, zanim przyszła przepisana treść: nagranie zostaje w Zebranych i pamięta swój tekst.
+await scene("zebrane-podyktowane", "#/w/latarnik", async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", /Dyktuj do tekstu/);
+  await s.tap("button", "Nagraj");
+  await s.wait(1200);
+  await s.tap("button", /Zakończ nagranie/);
+  await s.wait(800);
+  await s.tap("button", "Przepisz i wstaw w tekst");
+  await s.go("#/zebrane");
+  await s.check("nagranie czeka w Zebranych");
+  await s.wait(3600);
+  await s.check("karta mówi, do którego tekstu dyktowano", { end: true });
+  await s.tap("button", "Dopisz do tekstu");
+  await s.check("tekst, do którego dyktowano, stoi pierwszy", { end: true });
+}, { permissions: ["microphone"] });
 await scene("tekst-pobierz", "#/w/pod1", async (s) => {
   await s.tap("button", "Więcej działań");
   await s.tap("menuitem", /Pobierz jako plik/);

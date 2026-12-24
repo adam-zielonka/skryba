@@ -36,6 +36,11 @@ export interface EditorHandle {
    */
   insert(at: number, text: string): void;
   /**
+   * Zdejmuje wstawkę zrobioną przez `insert`, gdy jej wersji nie dało się zapisać. Poza historią cofania:
+   * wstawka znika też z niej, więc „cofnij” nie przywróci treści, której nie ma w żadnej wersji.
+   */
+  retract(at: number, length: number): void;
+  /**
    * Woła `listener` po każdej zmianie treści albo zaznaczenia, także po treści wczytanej z biblioteki.
    * `docChanged` mówi, czy zmieniła się treść, a `mapPos` przelicza pozycję sprzed zmiany na pozycję
    * po niej (`assoc` jak w CodeMirror: po której stronie zostaje pozycja, gdy tekst wstawiono dokładnie
@@ -536,6 +541,11 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText, in
           annotations: isolateHistory.of("full"),
           ...(main.empty && main.head === at ? { selection: { anchor: at + text.length } } : {}),
         });
+      },
+      retract(at, length) {
+        const editor = view.current;
+        if (!editor || length <= 0 || at < 0 || at + length > editor.state.doc.length) return;
+        editor.dispatch({ changes: { from: at, to: at + length }, annotations: Transaction.addToHistory.of(false) });
       },
       watch(listener) {
         watchers.current.add(listener);

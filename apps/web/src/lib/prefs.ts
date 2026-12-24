@@ -43,10 +43,13 @@ export const LIMITS = { size: [15, 24], width: [32, 60], leading: [1.4, 2.1] } a
 
 const KEY = "skryba.prefs";
 const listeners = new Set<() => void>();
-let current: DevicePrefs = read();
 
 const clamp = (value: unknown, [min, max]: readonly [number, number], fallback: number) =>
   typeof value === "number" && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+
+// Odczyt stoi po wszystkim, czego używa: wywołany wcześniej trafiał na `clamp`, którego jeszcze nie było,
+// a własne `catch` zamieniało to po cichu na ustawienia domyślne przy każdym otwarciu aplikacji.
+let current: DevicePrefs = read();
 
 function read(): DevicePrefs {
   try {

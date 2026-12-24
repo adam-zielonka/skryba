@@ -5,6 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
+import { NEW_CAPTURE_PARAM, NEW_CAPTURE_VALUE, SHARE_PARAMS } from "./src/lib/share-params.ts";
 
 /** Dane do sekcji „O projekcie”: z głównego package.json, żeby fork zmieniał je w jednym miejscu. */
 export function projectInfo() {
@@ -57,6 +58,19 @@ export default defineConfig(({ mode }) => {
             { src: "icon-512.png", sizes: "512x512", type: "image/png" },
             { src: "icon-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
           ],
+          // Skróty pod ikoną zainstalowanej aplikacji (Android, Chrome i Edge na komputerze; iPhone ich nie pokazuje).
+          shortcuts: [
+            { name: "Nowy zapisek", url: `${base}?${NEW_CAPTURE_PARAM}=${NEW_CAPTURE_VALUE}`, icons: [{ src: "icon-192.png", sizes: "192x192", type: "image/png" }] },
+            { name: "Zebrane", url: `${base}#/zebrane`, icons: [{ src: "icon-192.png", sizes: "192x192", type: "image/png" }] },
+            { name: "Szukaj", url: `${base}#/szukaj`, icons: [{ src: "icon-192.png", sizes: "192x192", type: "image/png" }] },
+          ],
+          // Skryba w systemowym „Udostępnij”: tekst albo adres strony otwiera okno nowego zapisku (`lib/shared.ts`).
+          // To zwykłe otwarcie adresu z treścią w zapytaniu; zapisek powstaje dopiero po „Zapisz” autora. Dopóki
+          // stronę podaje service worker, zapytanie nie wychodzi z urządzenia. Bez niego (pierwsze otwarcie,
+          // przeglądarka, która go wyłączyła) adres z treścią idzie do pośrednika i serwera jak każdy inny,
+          // a bardzo długi może tam zostać odrzucony.
+          // `enctype` jest domyślne także bez wpisu, ale Chrome zgłasza jego brak jako błąd manifestu.
+          share_target: { action: base, method: "GET", enctype: "application/x-www-form-urlencoded", params: SHARE_PARAMS },
         },
         workbox: {
           // Z krojów pisma w pamięci podręcznej lądują tylko zestawy łacińskie; reszta doczyta się w razie potrzeby.

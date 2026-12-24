@@ -449,7 +449,14 @@ export function createDemoBackend(): Backend {
     // Jak prawdziwy serwer: dopisek autora zostaje nad przepisaną treścią.
     emit("capture.transcribed", { captureId, text: joinTranscript(entryOf(library.captures, captureId)?.text ?? "", text), engine: "przykład" });
     const written = new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000);
-    const recorded = entryOf(library.captures, captureId)?.recorded;
+    const capture = entryOf(library.captures, captureId);
+    const recorded = capture?.recorded;
+    // Jak prawdziwy serwer: nagranie podyktowane do tekstu nie dostaje propozycji zbioru ani tytułu,
+    // tylko datę i godzinę z pliku nagrania, gdy plik je niesie.
+    if (capture?.into !== undefined) {
+      if (recorded) emit("capture.suggested", { captureId, shelf: null, title: "", date: recorded.date, time: recorded.time, reason: "" });
+      return;
+    }
     emit("capture.suggested", {
       captureId,
       shelf: "Pomysły",
