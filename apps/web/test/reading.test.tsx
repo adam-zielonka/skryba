@@ -311,3 +311,38 @@ test("pusty tekst i tekst z samych znaczników: nie ma czego czytać, więc nie 
   expect(article()?.querySelector(".scene")?.textContent).toBe("* * *");
   expect(bar()).toBeNull();
 });
+
+test("przypisy, uwagi i obrazy w widoku do czytania: numer prowadzi do przypisu i z powrotem, a głos czyta same zdania", async () => {
+  const speech = fakeSpeech();
+  speech.install();
+  const mapa = "a1".repeat(32);
+  const server = folder(`Kantor zamknięto[^zima] rano. %% sprawdzić datę %%\n\n![Mapa portu](skryba:obraz/${mapa})\n\nPotem padał śnieg[^zima].\n\n[^zima]: Według dziennika portu.\n`);
+  await openWork(server.backend, "s");
+  await openReading();
+  expect(article()?.textContent).not.toContain("sprawdzić datę");
+  expect(article()?.querySelector("figure img, img")?.getAttribute("alt")).toBe("Mapa portu");
+
+  // Odsyłacz i przypis stoją w osobnych ramkach akapitów, a prowadzą do siebie.
+  const refs = [...(article()?.querySelectorAll<HTMLElement>(".fn-ref") ?? [])];
+  expect(refs.map((item) => item.textContent)).toEqual(["1", "1"]);
+  const note = article()?.querySelector<HTMLElement>(".footnotes li");
+  expect(note?.textContent).toContain("Według dziennika portu.");
+  expect(note?.closest("[data-read]")).not.toBe(refs[0]?.closest("[data-read]"));
+  await click(refs[1] as HTMLElement);
+  expect(scrolled.at(-1)).toBe(note);
+  expect(document.activeElement).toBe(note);
+  await click(note?.querySelector(".fn-back") as HTMLElement);
+  // Powrót prowadzi do pierwszego odsyłacza.
+  expect(scrolled.at(-1)).toBe(refs[0]);
+
+  await click(button("Czytaj na głos"));
+  await voiceDoes(() => speech.end());
+  expect(speech.last().text).toBe("Kantor zamknięto rano.");
+  await voiceDoes(() => speech.end());
+  expect(speech.last().text).toBe("Potem padał śnieg.");
+  expect(lit()).toEqual(["Potem padał śnieg1."]);
+  await voiceDoes(() => speech.end());
+  // Po ostatnim zdaniu cisza: przypisy czeka się czytać oczami.
+  expect(speech.last().text).toBe("Potem padał śnieg.");
+  expect(hasButton("Czytaj na głos")).toBe(true);
+});

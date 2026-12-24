@@ -6,7 +6,7 @@ import { historyKeymap } from "@codemirror/commands";
 import { act } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { type Block, DEFAULT_COMPILE, blocksToHtml, compileMarkdown, docxFiles, parseBlocks, typesetBlocks } from "@skryba/core";
-import { MARKDOWN, MARKDOWN_REST, SHORTCUTS, keysLabel } from "../src/lib/cheatsheet.ts";
+import { MARKDOWN, MARKDOWN_IMAGE, MARKDOWN_REST, SHORTCUTS, keysLabel } from "../src/lib/cheatsheet.ts";
 import { button, click, created, draft, fakeServer, hasButton, host, key, launch, menu, openWork, page, press, select, settled, shown, shutdown, type, until, view, visit } from "./harness.tsx";
 
 const { disk } = vi.hoisted(() => ({ disk: new Map<string, unknown>() }));
@@ -64,7 +64,7 @@ test("wiersze ściągi mają własne nazwy, a przykład każdego daje u parsera 
   for (const item of markdown) {
     const blocks = parseBlocks(item.sample);
     expect(blocks.length, item.id).toBeGreaterThan(0);
-    expect(blocks.map((block) => block.type), item.id).toEqual(blocks.map(() => item.makes));
+    expect(blocks.map((block) => block.type), item.id).toEqual(Array.isArray(item.makes) ? item.makes : blocks.map(() => item.makes));
     expect(item.name.trim() && item.compiled.trim(), item.id).toBeTruthy();
   }
   const shortcuts = SHORTCUTS.flatMap((group) => group.rows);
@@ -107,6 +107,14 @@ test("to, co ściąga mówi o składaniu, zgadza się z plikami", () => {
   // przerwa między scenami: trzy gwiazdki, łączniki albo podkreślniki; w pliku znak wpisany przy składaniu
   for (const sign of [sample("przerwa"), "---", "___", "* * *"]) expect(parseBlocks(`Przed\n\n${sign}\n\nPo`).map((block) => block.type), sign).toEqual(["paragraph", "break", "paragraph"]);
   expect(compileMarkdown(chapter("Przed\n\n***\n\nPo"), { ...DEFAULT_COMPILE, sceneBreak: "⁂" })).toContain("Przed\n\n⁂\n\nPo");
+
+  // uwaga znika z pliku, przypis dostaje numer i treść pod tekstem, a z odnośnika zostają słowa
+  expect(html(sample("uwaga"))).toBe("<p>Lena otworzyła drzwi.</p>");
+  expect(compileMarkdown(chapter(sample("przypis").replaceAll("^1", "^kantor")), DEFAULT_COMPILE)).toContain("lutym[^1].\n\n[^1]: Według");
+  expect(docxFiles(chapter(sample("przypis")), DEFAULT_COMPILE)["word/footnotes.xml"]).toContain("Według");
+  expect(html(sample("odnosnik"))).toBe("<p>To samo miejsce co w\u00a0Latarni.</p>");
+  expect(html("Strona [portu](https://example.org/port).")).toBe("<p>Strona portu.</p>");
+  expect(parseBlocks(`Zdanie. ![Mapa](skryba:obraz/${"a".repeat(64)})`).map((block) => block.type)).toEqual(["paragraph", "image"]);
 
   // kod: między grawisami typografia niczego nie zamienia, a grawisy zostają w pliku
   expect(text(typesetBlocks(parseBlocks(sample("kod")))[0])).toBe('Wpisz `git commit -m "dzień 3"` i\u00a0czekaj.');
@@ -165,10 +173,15 @@ test("ściąga z menu tekstu: Markdown z przykładami złożonymi jak w pliku, s
   expect(row("kod")?.querySelector(".reading")?.textContent).toBe('Wpisz `git commit -m "dzień 3"` i\u00a0czekaj.');
   expect(row("naglowek")?.textContent).toContain("W pliku to śródtytuł pod tytułem rozdziału");
   expect(row("przerwa")?.textContent).toContain("znak, który wpisujesz przy składaniu");
+  expect(row("uwaga")?.querySelector(".reading")?.textContent).toBe("Lena otworzyła drzwi.");
+  expect(row("przypis")?.querySelector(".reading .footnotes li")?.textContent).toContain("Według dziennika portu.");
+  expect(row("odnosnik")?.querySelector(".reading")?.textContent).toBe("To samo miejsce co w\u00a0Latarni.");
+  expect(sheet()?.textContent).toContain(MARKDOWN_IMAGE);
   expect(sheet()?.textContent).toContain(MARKDOWN_REST);
   // wyróżnienia mają przy sobie skrót, który je wstawia
   expect(keysIn(row("kursywa"))).toEqual(["Ctrl+I"]);
   expect(keysIn(row("pogrubienie"))).toEqual(["Ctrl+B"]);
+  expect(keysIn(row("uwaga"))).toEqual(["Ctrl+/"]);
   expect(keysIn(row("cytat"))).toEqual([]);
 
   await openTab("Skróty klawiszowe");
@@ -298,6 +311,27 @@ const PROOFS: Record<string, (server: ReturnType<typeof fakeServer>) => Promise<
     await press("i", { ctrlKey: true });
     expect(shown()).toBe(`*pierwszy* wiersz\ndrugi wiersz\ntrzeci wiersz`);
     await press("z", { ctrlKey: true });
+    expect(shown()).toBe(TEXT);
+  },
+  note: async () => {
+    await select(0, 8);
+    await press("/", { ctrlKey: true });
+    expect(shown()).toBe(`%% pierwszy %% wiersz\ndrugi wiersz\ntrzeci wiersz`);
+    // drugie naciśnięcie zdejmuje znaczniki
+    await press("/", { ctrlKey: true });
+    expect(shown()).toBe(TEXT);
+  },
+  follow: async () => {
+    const noted = `pierwszy[^1] wiersz\ndrugi wiersz\ntrzeci wiersz\n\n[^1]: przypis`;
+    await act(async () => view()?.dispatch({ changes: { from: 0, to: TEXT.length, insert: noted } }));
+    await select(10);
+    await keydown(view()?.contentDOM, { key: "Enter", altKey: true });
+    expect(cursor()?.head).toBe(noted.length);
+    // z początku przypisu wraca się za jego odsyłacz
+    await select(noted.lastIndexOf("[^1]") + 2);
+    await keydown(view()?.contentDOM, { key: "Enter", altKey: true });
+    expect(cursor()?.head).toBe("pierwszy[^1]".length);
+    await act(async () => view()?.dispatch({ changes: { from: 0, to: noted.length, insert: TEXT } }));
     expect(shown()).toBe(TEXT);
   },
   "select-all": async () => {
@@ -453,7 +487,7 @@ test("każdy skrót z listy naciśnięty w aplikacji robi to, co lista obiecuje"
   );
   await openWork(server.backend, "t1");
   // Kolejność ma znaczenie tam, gdzie jeden skrót odwraca drugi (cofnij po pogrubieniu, wiersz w dół po wierszu w górę).
-  const order = ["bold", "undo", "redo", "italic", "select-all", "line-up", "line-down", "save", "revert-smart", "leave-focus", "find", "find-next", "find-previous", "find-close", "jump", "search", "sidebar", "search-pick", "search-ask", "search-open"];
+  const order = ["bold", "undo", "redo", "italic", "note", "follow", "select-all", "line-up", "line-down", "save", "revert-smart", "leave-focus", "find", "find-next", "find-previous", "find-close", "jump", "search", "sidebar", "search-pick", "search-ask", "search-open"];
   expect([...order].sort()).toEqual(Object.keys(PROOFS).sort());
   for (const id of order) {
     try {

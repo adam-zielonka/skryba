@@ -1,4 +1,5 @@
 import type { CardKind } from "./events.ts";
+import { blankMarkup, lineReader } from "./markup.ts";
 import { isStopword } from "./search/stopwords-pl.ts";
 import { eachWord, stemsOf } from "./search/tokens.ts";
 import type { Manuscript } from "./shelves.ts";
@@ -501,6 +502,22 @@ export interface Cast {
   byChapter: Map<string, ChapterCard[]>;
 }
 
+/**
+ * Treść do liczenia nazw: tej samej długości, więc położenia zostają, a uwagi na marginesie, adresy odnośników
+ * i obrazy zastępują w niej spacje. Nazwa w uwadze nie pada w książce: czytelnik jej tam nie zobaczy.
+ */
+function readableCopy(text: string): string {
+  if (!text.includes("%%") && !text.includes("[")) return text;
+  const role = lineReader();
+  return text
+    .split("\n")
+    .map((line) => {
+      const { kind } = role(line);
+      return kind === "code" || kind === "fence" ? line : blankMarkup(line);
+    })
+    .join("\n");
+}
+
 /** Ostatnio liczone książki: rozdział, który się nie zmienił, nie jest czytany drugi raz. */
 const remembered = new Map<string, { matcher: Matcher; scans: WeakMap<Work, Scan> }>();
 const REMEMBERED_MAX = 6;
@@ -537,7 +554,7 @@ export function castOf(book: Pick<Manuscript, "items" | "notes">): Cast {
     if (item.type !== "chapter") continue;
     let found = scans.get(item.work);
     if (!found) {
-      found = scan(item.work.text, matcher);
+      found = scan(readableCopy(item.work.text), matcher);
       scans.set(item.work, found);
     }
     const here: ChapterCard[] = [];

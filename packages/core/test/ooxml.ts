@@ -186,7 +186,7 @@ export function checkDocx(files: Record<string, string>, binary: readonly string
   // Domyślny typ „application/xml” nie wystarcza częściom dokumentu: Word uznaje wtedy plik za uszkodzony.
   const word = "application/vnd.openxmlformats-officedocument.wordprocessingml";
   for (const name of names) {
-    const part = /^word\/(document|styles|header|footer)\d*\.xml$/.exec(name)?.[1];
+    const part = /^word\/(document|styles|header|footer|footnotes|settings)\d*\.xml$/.exec(name)?.[1];
     if (part) assert.equal(overrides.get(name), `${word}.${part === "document" ? "document.main" : part}+xml`, `część bez typu treści: ${name}`);
   }
 
@@ -211,6 +211,7 @@ export function checkDocx(files: Record<string, string>, binary: readonly string
     if (!path.startsWith("word/") || path.endsWith(".rels")) continue;
     checkWordPart(root, path);
     for (const node of all(root, "w:pStyle")) assert.ok(styles.has(node.attrs["w:val"] ?? ""), `${path}: akapit używa stylu, którego nie ma: ${node.attrs["w:val"]}`);
+    for (const node of all(root, "w:rStyle")) assert.ok(styles.has(node.attrs["w:val"] ?? ""), `${path}: znaki używają stylu, którego nie ma: ${node.attrs["w:val"]}`);
     // Odwołania r:id muszą mieć powiązanie właściwego rodzaju w pliku powiązań tej części.
     const own = relations.get(`${dirOf(path)}_rels/${path.slice(dirOf(path).length)}.rels`);
     const walk = (node: XmlNode) => {
@@ -226,6 +227,10 @@ export function checkDocx(files: Record<string, string>, binary: readonly string
     };
     walk(root);
   }
+  // Przypisy: każdy odsyłacz w dokumencie ma swoją treść, a treść bez odsyłacza byłaby niewidoczna.
+  const wanted = all(parsed["word/document.xml"] as XmlNode, "w:footnoteReference").map((node) => node.attrs["w:id"] ?? "");
+  const given = parsed["word/footnotes.xml"] ? all(parsed["word/footnotes.xml"], "w:footnote").filter((node) => node.attrs["w:type"] === undefined).map((node) => node.attrs["w:id"] ?? "") : [];
+  assert.deepEqual([...wanted].sort(), [...given].sort(), "odsyłacze do przypisów i ich treści się nie zgadzają");
   for (const node of all(parsed["word/styles.xml"] as XmlNode, "w:basedOn")) assert.ok(styles.has(node.attrs["w:val"] ?? ""), `styl oparty na nieistniejącym: ${node.attrs["w:val"]}`);
   return parsed;
 }

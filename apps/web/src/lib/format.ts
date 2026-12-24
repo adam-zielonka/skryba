@@ -1,5 +1,5 @@
 import { type ChangeSpec, EditorSelection, EditorState, type Extension, type Line, type SelectionRange, StateEffect, StateField, type TransactionSpec } from "@codemirror/state";
-import { SCENE_BREAK, emphasisSpans } from "@skryba/core";
+import { type FootnoteDef, type FootnoteRef, type Markup, NOTE_MARK, SCENE_BREAK, emphasisSpans, imageMark, markupOf, noteKey, scanLine, workAddress, workLink } from "@skryba/core";
 
 /**
  * Formatowanie z paska i ze skrótów: funkcje, które z treści i zaznaczenia robią gotową zmianę dla
@@ -7,7 +7,7 @@ import { SCENE_BREAK, emphasisSpans } from "@skryba/core";
  * wyróżnienie nie wychodzi poza wiersz, znaczniki przylegają do słów, a kroje nie są zagnieżdżane
  * (pogrubienia wewnątrz kursywy składanie nie odczyta).
  */
-export type FormatKind = "bold" | "italic" | "heading" | "quote" | "list" | "scene";
+export type FormatKind = "bold" | "italic" | "heading" | "quote" | "list" | "scene" | "note" | "footnote";
 
 const WORD = /[\p{L}\p{N}'’]/u;
 /** Początek wiersza, który należy do Markdownu, nie do zdania: nagłówek, cytat, pozycja listy. */
@@ -313,8 +313,226 @@ function scene(state: EditorState): TransactionSpec {
   return { changes: { from, to, insert }, selection: { anchor: from + insert.length + existing } };
 }
 
+/** Uwagi na marginesie (`%% … %%`) jednego wiersza, w pozycjach całego tekstu. */
+const notesIn = (line: Line) => scanLine(line.text, line.from).filter((span) => span.kind === "note");
+
+/** Dwa kawałki sklejone tak, żeby na styku nie stanęły dwa odstępy z rzędu. */
+const joined = (left: string, right: string) => (/\s$/.test(left) || left === "" ? left + right.trimStart() : left + right);
+
+/**
+ * Uwaga na marginesie. Zaznaczenie staje się uwagą, w każdym wierszu osobno, bo uwaga nie wychodzi poza
+ * wiersz; bez zaznaczenia powstaje pusta uwaga z kursorem w środku. Drugie naciśnięcie zdejmuje znaczniki:
+ * z uwagi, w której stoi kursor albo całe zaznaczenie, zostaje sama treść, a pusta uwaga znika.
+ * Uwagi, które zaznaczenie obejmuje tylko w części, zlewają się z nim w jedną: znaczniki w środku uwagi
+ * zamknęłyby ją za wcześnie.
+ */
+function note(state: EditorState): TransactionSpec {
+  const range = state.selection.main;
+  const inner = (span: { from: number; to: number }) => state.sliceDoc(span.from + NOTE_MARK, span.to - NOTE_MARK);
+  if (range.empty) {
+    const line = state.doc.lineAt(range.head);
+    const around = notesIn(line).find((span) => span.from < range.head && range.head < span.to);
+    if (around) {
+      const text = inner(around);
+      const kept = text.trim();
+      // Kursor zostaje przy tym samym znaku treści; w samych znacznikach i odstępach staje na brzegu.
+      const lead = text.length - text.trimStart().length;
+      const within = Math.min(Math.max(0, range.head - around.from - NOTE_MARK - lead), kept.length);
+      let { from, to } = around;
+      if (!kept) {
+        // Pusta uwaga znika razem z odstępem, który wstawiono z nią: wiersz wraca do postaci sprzed skrótu.
+        const before = line.text[from - line.from - 1];
+        const after = line.text[to - line.from];
+        if ((before === undefined || /[\s([{„«]/.test(before)) && after === " ") to++;
+        else if (before === " " && (after === undefined || /[.,;:!?…)\]}”»]/.test(after))) from--;
+      }
+      return { changes: { from, to, insert: kept }, selection: { anchor: from + within } };
+    }
+    const before = line.text.slice(0, range.head - line.from);
+    const after = line.text.slice(range.head - line.from);
+    const lead = before === "" || /[\s([{„«]$/.test(before) ? "" : " ";
+    const trail = after === "" || /^[\s.,;:!?…)\]}”»]/.test(after) ? "" : " ";
+    return { changes: { from: range.head, insert: `${lead}%%  %%${trail}` }, selection: { anchor: range.head + lead.length + NOTE_MARK + 1 } };
+  }
+
+  const parts = pieces(state, range).map((piece) => {
+    const touching = notesIn(state.doc.lineAt(piece.from)).filter((span) => span.from < piece.to && span.to > piece.from);
+    const only = touching.length === 1 ? touching[0] : undefined;
+    return { piece, touching, inside: only !== undefined && only.from <= piece.from && piece.to <= only.to };
+  });
+  if (parts.length === 0) return {};
+  const off = parts.every((part) => part.inside);
+  const changes = parts.map(({ piece, touching }) => {
+    if (off) {
+      const span = touching[0] as { from: number; to: number };
+      return { from: span.from, to: span.to, insert: inner(span).trim() };
+    }
+    const from = Math.min(piece.from, ...touching.map((span) => span.from));
+    const to = Math.max(piece.to, ...touching.map((span) => span.to));
+    let content = "";
+    let at = from;
+    for (const span of touching) {
+      content = joined(joined(content, state.sliceDoc(at, span.from)), inner(span));
+      at = span.to;
+    }
+    content = joined(content, state.sliceDoc(at, to)).trim();
+    return { from, to, insert: `%% ${content} %%` };
+  });
+  const set = state.changes(changes);
+  const first = changes[0] as { from: number; to: number };
+  const last = changes[changes.length - 1] as { from: number; to: number };
+  // Zaznaczone zostaje to, co powstało: drugie naciśnięcie cofa pierwsze.
+  return { changes: set, selection: EditorSelection.range(set.mapPos(first.from, -1), set.mapPos(last.to, 1)) };
+}
+
+/** Treść przypisu o tej etykiecie: pierwsza, bo druga o tej samej do pliku nie trafia. */
+export function definitionOf(markup: Markup, label: string): FootnoteDef | undefined {
+  const key = noteKey(label);
+  return markup.defs.find((def) => def.state !== "duplicate" && noteKey(def.label) === key);
+}
+
+/** Pierwszy odsyłacz w tekście do przypisu o tej etykiecie; odsyłacz stojący w treści przypisu się nie liczy. */
+export function referenceOf(markup: Markup, label: string): FootnoteRef | undefined {
+  const key = noteKey(label);
+  return markup.refs.find((ref) => ref.state !== "nested" && noteKey(ref.label) === key);
+}
+
+/** Akapit z treścią przypisu na końcu tekstu: przed nim staje pusty wiersz, chyba że tekst już się nim kończy. */
+function definitionAtEnd(state: EditorState, mark: string, emptyStart: boolean): string {
+  const doc = state.doc;
+  const tail = doc.sliceString(Math.max(0, doc.length - 2));
+  const gap = emptyStart ? "\n\n" : tail.endsWith("\n\n") ? "" : tail.endsWith("\n") ? "\n" : "\n\n";
+  return `${gap}${mark}: `;
+}
+
+/** Przycisk, który w tym miejscu nic nie wstawi, mówi dlaczego: martwy przycisk wygląda jak błąd aplikacji. */
+const PLAIN_HERE = {
+  footnote: "W tym miejscu przypis byłby zwykłym tekstem (tak jest w kodzie). Postaw kursor w zdaniu i naciśnij jeszcze raz.",
+  link: "W tym miejscu odnośnik byłby zwykłym tekstem (tak jest w kodzie). Postaw kursor w zdaniu i wstaw odnośnik jeszcze raz.",
+  image: "W tym miejscu obraz byłby zwykłym tekstem (tak jest w bloku kodu). Postaw kursor poza kodem i wstaw obraz jeszcze raz.",
+} as const;
+
+/**
+ * Przypis: odsyłacz `[^n]` za kursorem (albo za zaznaczeniem, które zostaje nietknięte) i akapit
+ * `[^n]: ` na końcu tekstu, z kursorem w środku, żeby od razu pisać treść. Numer jest o jeden większy
+ * od największej liczby wśród etykiet tekstu: w pliku przypisy i tak liczą się w kolejności odsyłaczy,
+ * a etykieta ma tylko się nie powtórzyć.
+ *
+ * Przycisk nie robi pary, która nie działa, a tam, gdzie przypis już jest, prowadzi na jego drugi koniec.
+ * W treści przypisu odsyłacz byłby zwykłym tekstem, a autor, który skończył ją pisać, chce wrócić do
+ * zdania: przycisk prowadzi za odsyłacz tego przypisu. Z kursorem w środku odsyłacza prowadzi do jego
+ * treści, a gdy jej brak, zakłada ją. W uwadze na marginesie odsyłacz staje za uwagą, a w kodzie nie
+ * staje wcale.
+ */
+function footnote(state: EditorState): TransactionSpec | string {
+  const doc = state.doc;
+  const text = doc.toString();
+  const markup = markupOf(text);
+  let at = state.selection.main.to;
+  const line = doc.lineAt(at);
+  const inside = markup.defs.find((def) => def.from <= line.to && def.to >= line.from);
+  if (inside) {
+    const back = referenceOf(markup, inside.label);
+    return back ? { selection: { anchor: back.to } } : `Ten przypis nie ma odsyłacza w tekście, więc nie ma dokąd wrócić. Dopisz w zdaniu [^${inside.label}].`;
+  }
+  const within = markup.refs.find((ref) => ref.from < at && at < ref.to);
+  if (within) {
+    const content = definitionOf(markup, within.label);
+    if (content) return { selection: { anchor: content.to } };
+    const added = definitionAtEnd(state, `[^${within.label}]`, false);
+    return { changes: { from: doc.length, insert: added }, selection: { anchor: doc.length + added.length } };
+  }
+  const around = markup.notes.find((note) => note.from < at && at < note.to);
+  if (around) at = around.to;
+  // W środku odnośnika odsyłacz rozerwałby go na pół: staje za nim.
+  const linked = markup.links.find((link) => link.from < at && at < link.to);
+  if (linked) at = linked.to;
+  let last = 0;
+  for (const item of [...markup.refs, ...markup.defs]) if (/^\d{1,9}$/.test(item.label)) last = Math.max(last, Number(item.label));
+  const mark = `[^${last + 1}]`;
+  // W kodzie (między grawisami albo w bloku kodu) znacznik zostałby dosłownym tekstem, a treść bez odsyłacza.
+  const probe = markupOf(`${text.slice(0, at)}${mark}${text.slice(at)}`);
+  if (!probe.refs.some((ref) => ref.from === at && ref.state !== "nested")) return PLAIN_HERE.footnote;
+  const content = definitionAtEnd(state, mark, doc.length === 0 && at === 0);
+  return { changes: [{ from: at, insert: mark }, { from: doc.length, insert: content }], selection: { anchor: doc.length + mark.length + content.length } };
+}
+
+/**
+ * Odnośnik do innego tekstu biblioteki. Zaznaczone słowa stają się tekstem odnośnika (dostają nawiasy
+ * i adres, nic z nich nie znika); bez zaznaczenia tekstem odnośnika jest tytuł. Zaznaczenie, które nie
+ * może być tekstem odnośnika (ma nawias kwadratowy, przechodzi do następnego wiersza, zaczyna się w kodzie
+ * albo w połowie innego znacznika), zostaje nietknięte, a odnośnik z tytułem staje za nim. Z kursorem
+ * w środku innego odnośnika nowy staje za nim. Napis zamiast zmiany: tu odnośnik nie byłby odnośnikiem.
+ */
+export function linkSpec(state: EditorState, workId: string, title: string): TransactionSpec | string {
+  const { from, to } = state.selection.main;
+  const text = state.doc.toString();
+  const picked = text.slice(from, to);
+  // Czy z danej wstawki naprawdę wyjdzie odnośnik, mówi ten sam czytnik, który potem go pokaże.
+  const works = (changed: string, addressTo: number) => markupOf(changed).links.some((link) => link.addressTo === addressTo && link.workId === workId);
+  if (picked.trim() !== "" && !/[[\]\n]/.test(picked)) {
+    const tail = `](${workAddress(workId)})`;
+    const end = to + 1 + tail.length;
+    if (markupOf(`${text.slice(0, from)}[${picked}${tail}${text.slice(to)}`).links.some((link) => link.from === from && link.to === end && link.workId === workId)) {
+      return { changes: [{ from, insert: "[" }, { from: to, insert: tail }], selection: { anchor: end } };
+    }
+  }
+  let at = to;
+  const around = markupOf(text).links.find((link) => link.from < at && at < link.to);
+  if (around) at = around.to;
+  const link = workLink(title, workId);
+  if (!works(`${text.slice(0, at)}${link}${text.slice(at)}`, at + link.length - 1)) return PLAIN_HERE.link;
+  return { changes: { from: at, insert: link }, selection: { anchor: at + link.length } };
+}
+
+/** Czy odnośnik wstawiony teraz byłby odnośnikiem; napis, gdy nie, żeby nie otwierać wyboru tekstu na darmo. */
+export function linkRefusal(state: EditorState): string | null {
+  const plan = linkSpec(state, "x", "x");
+  return typeof plan === "string" ? plan : null;
+}
+
+/**
+ * Obraz ze składu serwera. Nie jest częścią zdania, więc staje własnym akapitem: w pustym wierszu
+ * z kursorem albo pod wierszem, w którym kursor stoi (zdania nie rozrywa i niczego nie zastępuje).
+ * Kursor na samym początku wiersza znaczy „przed tym akapitem”, więc obraz staje nad nim: inaczej
+ * nie dałoby się wstawić obrazu na początek tekstu. Kursor trafia między nawiasy kwadratowe, żeby
+ * od razu wpisać opis. Napis zamiast zmiany: tu obraz nie byłby obrazem.
+ */
+export function imageSpec(state: EditorState, sha: string, description = ""): TransactionSpec | string {
+  const doc = state.doc;
+  const head = state.selection.main.to;
+  const line = doc.lineAt(head);
+  const empty = line.text.trim() === "";
+  const from = empty || head === line.from ? line.from : line.to;
+  const to = empty ? line.to : from;
+  const before = doc.sliceString(Math.max(0, from - 2), from);
+  const after = doc.sliceString(to, Math.min(doc.length, to + 2));
+  const lead = from === 0 || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
+  // Na końcu tekstu powstaje od razu pusty akapit na ciąg dalszy, jak po przerwie między scenami.
+  const trail = to === doc.length ? "\n\n" : after.startsWith("\n\n") ? "" : after.startsWith("\n") ? "\n" : "\n\n";
+  const mark = imageMark(description, sha);
+  const at = from + lead.length;
+  const text = doc.toString();
+  // Czy z wstawki naprawdę wyjdzie obraz, mówi ten sam czytnik, który potem go pokaże: w bloku kodu nie wyjdzie.
+  if (!markupOf(`${text.slice(0, from)}${lead}${mark}${trail}${text.slice(to)}`).images.some((image) => image.from === at && image.sha === sha)) return PLAIN_HERE.image;
+  // Kursor za opisem, przed nawiasem zamykającym: przy pustym opisie to miejsce między nawiasami.
+  return { changes: { from, to, insert: `${lead}${mark}${trail}` }, selection: { anchor: at + mark.indexOf("](") } };
+}
+
+/** Czy obraz wstawiony teraz byłby obrazem; napis, gdy nie, żeby nie otwierać wyboru pliku na darmo. */
+export function imageRefusal(state: EditorState): string | null {
+  const plan = imageSpec(state, "0".repeat(64));
+  return typeof plan === "string" ? plan : null;
+}
+
 /** Zmiana, którą dane formatowanie robi z bieżącym zaznaczeniem. */
 export function formatSpec(state: EditorState, kind: FormatKind): TransactionSpec {
+  const plan = formatPlan(state, kind);
+  return typeof plan === "string" ? {} : plan;
+}
+
+/** Jak `formatSpec`, ale gdy w tym miejscu nic się nie da zrobić, zamiast pustej zmiany wraca zdanie dla autora. */
+export function formatPlan(state: EditorState, kind: FormatKind): TransactionSpec | string {
   switch (kind) {
     case "bold":
       return emphasis(state, 2);
@@ -328,5 +546,9 @@ export function formatSpec(state: EditorState, kind: FormatKind): TransactionSpe
       return prefix(state, BULLET, "- ");
     case "scene":
       return scene(state);
+    case "note":
+      return note(state);
+    case "footnote":
+      return footnote(state);
   }
 }

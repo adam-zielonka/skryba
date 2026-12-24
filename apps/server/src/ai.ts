@@ -68,6 +68,12 @@ export class AiTruncated extends AiError {
 const VOICE = "Głos, rytm i dobór słów są jego — nie wygładzaj ich i nie przepisuj zdań po swojemu.";
 
 /**
+ * Tekst idzie do Claude znak w znak, razem ze znacznikami Skryby (`packages/core/src/markup.ts`). Bez tego
+ * zdania korekta poprawiałaby uwagi, które autor zostawił sobie, a streszczenie brałoby je za treść.
+ */
+const MARKS = "Zapis tekstu: „%% … %%” to uwaga autora dla siebie, na marginesie, której czytelnik nie zobaczy; „[^1]” to odsyłacz do przypisu, a wiersz zaczynający się od „[^1]:” jego treść; adresy zaczynające się od „skryba:” wskazują inny tekst albo obraz.";
+
+/**
  * Wcześniejsza część rozmowy z całą biblioteką jako jeden blok. Idzie w treści wiadomości, nie jako osobne
  * tury: każde pytanie ma własne, na nowo ponumerowane fragmenty, a dawna odpowiedź nie jest dla nowej źródłem.
  */
@@ -404,6 +410,8 @@ i rozdzielna, przecinki, końcówki fleksyjne, powtórzone lub zgubione słowa).
 tylko gdy zdanie jest niezrozumiałe albo zawiera oczywisty lapsus. Celowe zabiegi — potoczność, urwane zdania, \
 neologizmy, zapis snu „jak leci” — zostaw.
 
+${MARKS} Uwag z marginesu ani adresów nie poprawiaj, a treść przypisów tak.
+
 Każda poprawka ma pole „original”: dosłowny fragment tekstu autora, znak w znak, na tyle długi (zwykle \
 3–8 słów), żeby występował w tekście tylko raz. „replacement” to ten sam fragment po poprawce. \
 „explanation” to jedno krótkie zdanie z regułą, żeby autor mógł się jej nauczyć. Nie zgłaszaj fragmentów, \
@@ -450,6 +458,8 @@ Szukaj rzeczy, o które potknie się czytelnik: sprzeczności faktów (imiona, w
 kolejność zdarzeń, kto co wie), zmian narratora lub czasu bez powodu, zaimków bez jasnego odniesienia, \
 zdań, których sensu nie da się odtworzyć, urwanych wątków. Logika snu i świadoma niesamowitość nie są błędem — \
 zgłaszaj tylko to, co wygląda na przeoczenie. Nie zgłaszaj ortografii ani interpunkcji; od tego jest korekta.
+
+${MARKS} Uwagi z marginesu są dla Ciebie wskazówką, co autor już wie, nie częścią utworu.
 
 Każde spostrzeżenie zawiera „quote” (dosłowny, krótki cytat z ocenianego tekstu), „severity”, opis problemu \
 i propozycję, jak go rozwiązać, bez pisania tekstu za autora. W „summary” oceń w dwóch–trzech zdaniach, \
@@ -509,6 +519,8 @@ czy całość się trzyma. Jeśli nie ma zastrzeżeń, zwróć pustą listę i p
 konkretnie, odwołując się do cytatów z tekstu. Gdy autor prosi o pomysły, podaj kilka różnych kierunków \
 zamiast gotowego akapitu, chyba że wprost poprosi o propozycję zdań.
 
+${MARKS}
+
 Rozmowa może mieć dalszy ciąg: autor dopytuje wtedy o to, co padło we wcześniejszych pytaniach i odpowiedziach. \
 Tekst w znaczniku <utwór> jest zawsze jego obecną postacią. Autor mógł go zmienić po wcześniejszych pytaniach, \
 więc gdy wcześniejsza odpowiedź nie zgadza się już z tekstem, trzymaj się tekstu i wspomnij o tym jednym zdaniem.`,
@@ -539,6 +551,8 @@ więc gdy wcześniejsza odpowiedź nie zgadza się już z tekstem, trzymaj się 
           type: "text",
           text: `Autor porządkuje własny tekst i prosi o propozycję opisu: tytułu, streszczenia i etykiet. To propozycje, \
 które sam przyjmie, poprawi albo pominie; treści tekstu nikt nie zmienia. Pisz po polsku.
+
+${MARKS} Opisujesz to, co przeczyta czytelnik: uwag z marginesu nie streszczaj.
 
 „title”: krótki tytuł, najwyżej kilka słów, taki, jaki autor mógłby nadać sam. Ma nazywać to, o czym jest tekst, \
 słowami z tekstu albo im bliskimi, bez efektu ponad treść, bez cudzysłowu i bez kropki na końcu. Jeśli tekst ma już \

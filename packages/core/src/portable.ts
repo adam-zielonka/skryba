@@ -661,15 +661,71 @@ interface Run {
   italic: boolean;
 }
 
-function runsOf(paragraph: string): Run[] {
+/**
+ * Przypisy dokumentu Worda w trakcie czytania: treść każdego (z `word/footnotes.xml` i `word/endnotes.xml`)
+ * i numery w kolejności, w jakiej padają odsyłacze. Przypis dolny i końcowy stają się tym samym: `[^n]`.
+ */
+interface DocxNotes {
+  /** Treść według rodzaju i identyfikatora („footnote:2”). */
+  content: Map<string, string>;
+  numbers: Map<string, number>;
+  /** Ile odsyłaczy wskazywało przypis, którego treści w pliku nie ma. */
+  missed: number;
+}
+
+/** Znacznik w miejscu odsyłacza; pusty, gdy treści przypisu w pliku nie ma. */
+function noteMark(notes: DocxNotes | null, kind: string, id: string): string {
+  if (!notes) return "";
+  const key = `${kind}:${id}`;
+  if (!notes.content.has(key)) {
+    notes.missed++;
+    return "";
+  }
+  let number = notes.numbers.get(key);
+  if (number === undefined) {
+    number = notes.numbers.size + 1;
+    notes.numbers.set(key, number);
+  }
+  return `[^${number}]`;
+}
+
+/**
+ * Akapit bez tego, co śledzenie zmian oznaczyło jako usunięte. Sam tekst usunięty nie wymaga tego kroku
+ * (ma własny znacznik, którego nikt nie czyta), ale odsyłacz do przypisu w usuniętym zdaniu wyglądałby
+ * jak każdy inny. Czytane ręcznie, od lewej do prawej: wzorzec szukający zamknięcia cofałby się
+ * po pliku z samymi otwarciami.
+ */
+function withoutDeleted(paragraph: string): string {
+  const kept: string[] = [];
+  let done = 0;
+  for (let open = paragraph.indexOf("<w:del"); open >= 0; open = paragraph.indexOf("<w:del", done)) {
+    const next = paragraph[open + 6];
+    const end = paragraph.indexOf(">", open);
+    if (end < 0) break;
+    if ((next !== " " && next !== ">") || paragraph[end - 1] === "/") {
+      kept.push(paragraph.slice(done, end + 1));
+      done = end + 1;
+      continue;
+    }
+    const close = paragraph.indexOf("</w:del>", end);
+    if (close < 0) break;
+    kept.push(paragraph.slice(done, open));
+    done = close + 8;
+  }
+  return done === 0 ? paragraph : kept.join("") + paragraph.slice(done);
+}
+
+function runsOf(given: string, notes: DocxNotes | null = null): Run[] {
   const runs: Run[] = [];
+  const paragraph = notes && given.includes("noteReference") ? withoutDeleted(given) : given;
   for (const match of paragraph.matchAll(/<w:r(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/w:r>/g)) {
     const inner = match[1] ?? "";
     const props = /<w:rPr>([\s\S]*?)<\/w:rPr>/.exec(inner)?.[1] ?? "";
     let text = "";
     // Pusty `<w:t/>` nie ma zamknięcia: bez tego zastrzeżenia zabrałby znaczniki aż do następnego `</w:t>`.
-    for (const piece of inner.matchAll(/<w:t(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/w:t>|<w:(tab|br|cr|noBreakHyphen)(?:\s[^>]*)?\/>/g)) {
+    for (const piece of inner.matchAll(/<w:t(?:\s[^>]*)?(?<!\/)>([\s\S]*?)<\/w:t>|<w:(tab|br|cr|noBreakHyphen)(?:\s[^>]*)?\/>|<w:(footnote|endnote)Reference\s[^>]*?w:id="(-?\d+)"[^>]*>/g)) {
       if (piece[1] !== undefined) text += unescapeXml(piece[1]);
+      else if (piece[3] !== undefined) text += noteMark(notes, piece[3], piece[4] as string);
       else if (piece[2] === "tab") text += " ";
       else if (piece[2] === "noBreakHyphen") text += "-";
       // Koniec strony nie jest częścią treści; zwykły koniec wiersza zostaje.
@@ -761,8 +817,49 @@ function numberedLists(numberingXml: string | undefined): (list: string, level: 
 
 type DocxBlock = { text: string; list?: "bullet" | "ordered" } | { gap: true };
 
-function convertDocx(documentXml: string, numberingXml: string | undefined): { text: string; gaps: number } {
+/** Inne części pliku .docx, z których korzysta czytanie dokumentu. */
+export interface DocxParts {
+  /** `word/numbering.xml`: mówi, czy lista z przycisku jest numerowana. */
+  numbering?: string;
+  /** `word/footnotes.xml` i `word/endnotes.xml`: treść przypisów. */
+  footnotes?: string;
+  endnotes?: string;
+}
+
+/**
+ * Treść przypisów z części pliku: akapity przypisu to kolejne wiersze jego treści. Części czyta się
+ * ręcznie, od otwarcia do zamknięcia, żeby plik z samymi otwarciami nie kazał wracać po każdym z nich.
+ */
+function noteContents(xml: string | undefined, kind: "footnote" | "endnote", into: Map<string, string>): void {
+  if (!xml) return;
+  const open = `<w:${kind} `;
+  const close = `</w:${kind}>`;
+  for (let at = xml.indexOf(open); at >= 0; ) {
+    const head = xml.indexOf(">", at);
+    const end = head < 0 ? -1 : xml.indexOf(close, head);
+    if (end < 0) break;
+    const attrs = xml.slice(at, head);
+    const id = /w:id="(-?\d+)"/.exec(attrs)?.[1];
+    // Kreska nad przypisami też jest w tym pliku „przypisem”, tyle że szczególnego rodzaju.
+    if (id !== undefined && !/w:type="(?:separator|continuationSeparator|continuationNotice)"/.test(attrs)) {
+      const lines: string[] = [];
+      for (const paragraph of xml.slice(head + 1, end).split("</w:p>")) {
+        for (const line of markdownOf(runsOf(paragraph), false).split("\n")) if (line.trim()) lines.push(line.trim());
+      }
+      into.set(`${kind}:${id}`, lines.join("\n"));
+    }
+    at = xml.indexOf(open, end + close.length);
+  }
+}
+
+function convertDocx(documentXml: string, parts: DocxParts): { text: string; gaps: number; missed: number | null } {
   const body = docxBody(documentXml);
+  const numberingXml = parts.numbering;
+  const notes: DocxNotes | null = parts.footnotes || parts.endnotes ? { content: new Map(), numbers: new Map(), missed: 0 } : null;
+  if (notes) {
+    noteContents(parts.footnotes, "footnote", notes.content);
+    noteContents(parts.endnotes, "endnote", notes.content);
+  }
   const numbered = numberedLists(numberingXml);
   // Dokument z własnym tytułem ma rozdziały o stopień niżej: inaczej tytuł byłby jednym z wielu
   // nagłówków pierwszego stopnia i nie dałoby się go odróżnić od rozdziału.
@@ -772,7 +869,7 @@ function convertDocx(documentXml: string, numberingXml: string | undefined): { t
   let cap = "";
   const block = (paragraph: string, inTable: boolean) => {
     const props = /<w:pPr>([\s\S]*?)<\/w:pPr>/.exec(paragraph)?.[1] ?? "";
-    const runs = runsOf(paragraph);
+    const runs = runsOf(paragraph, notes);
     // Gwiazdki między scenami są w Wordzie zwykłym akapitem; tu mają zostać przerwą, nie tekstem z gwiazdek.
     if (SCENE_BREAK.test(runs.map((run) => run.text).join(""))) {
       out.push({ text: "***" });
@@ -866,23 +963,30 @@ function convertDocx(documentXml: string, numberingXml: string | undefined): { t
     if (gap) gaps++;
     text += (index === 0 ? "" : same ? "\n" : gap ? "\n\n\n" : "\n\n") + mark + item.text;
   });
-  return { text, gaps };
+  // Treść przypisów staje na końcu tekstu, każda swoim akapitem, w kolejności odsyłaczy.
+  for (const [key, number] of notes?.numbers ?? []) text += `${text ? "\n\n" : ""}[^${number}]: ${notes?.content.get(key) ?? ""}`;
+  return { text, gaps, missed: notes ? notes.missed : null };
 }
+
+/** Części pliku podane po staremu (sam plik numeracji) albo razem z przypisami. */
+const partsOf = (given: string | DocxParts | undefined): DocxParts => (typeof given === "string" ? { numbering: given } : (given ?? {}));
 
 /**
  * Treść dokumentu Worda (`word/document.xml` z pliku .docx) jako Markdown: nagłówki ze stylów (tytuł
  * dokumentu jest jedynym nagłówkiem pierwszego stopnia), pogrubienie i kursywa, listy, cytaty i przerwy
  * między scenami. Pusty akapit zostaje dodatkowym pustym wierszem. Tabele rozpadają się na akapity,
- * a przypisy, komentarze i obrazy są pomijane; ile ich było, mówi `docxOmissions`. O tym, czy lista
- * z przycisku jest numerowana, mówi `word/numbering.xml`; bez niego wchodzi z myślnikami.
+ * a komentarze i obrazy są pomijane; ile ich było, mówi `docxOmissions`. O tym, czy lista z przycisku
+ * jest numerowana, mówi `word/numbering.xml`; bez niego wchodzi z myślnikami. Przypisy dolne i końcowe
+ * wchodzą jako `[^n]` z treścią na końcu tekstu, jeśli czytający poda ich części pliku; bez nich
+ * znikają i są policzone jak dotąd.
  */
-export function docxToMarkdown(documentXml: string, numberingXml?: string): string {
-  return convertDocx(documentXml, numberingXml).text;
+export function docxToMarkdown(documentXml: string, parts?: string | DocxParts): string {
+  return convertDocx(documentXml, partsOf(parts)).text;
 }
 
 /** To, czego z dokumentu Worda nie ma w tekście albo co wygląda w nim inaczej niż w dokumencie. */
 export interface DocxOmissions {
-  /** Przypisy dolne i końcowe: w tekście nie zostaje po nich ślad. */
+  /** Przypisy dolne i końcowe, których treści nie dało się odczytać: w tekście nie zostaje po nich ślad. */
   notes: number;
   /** Obrazy osadzone w dokumencie. */
   images: number;
@@ -892,10 +996,11 @@ export interface DocxOmissions {
   gaps: number;
 }
 
-function omissionsOf(body: string, gaps: number): DocxOmissions {
+function omissionsOf(body: string, gaps: number, missed: number | null = null): DocxOmissions {
   const count = (pattern: RegExp) => body.match(pattern)?.length ?? 0;
   return {
-    notes: count(/<w:(?:footnote|endnote)Reference[\s/>]/g),
+    // Bez części z przypisami przepada każdy odsyłacz; z nimi tylko ten, którego treści w pliku nie było.
+    notes: missed ?? count(/<w:(?:footnote|endnote)Reference[\s/>]/g),
     images: count(/<pic:pic[\s>]|<v:imagedata[\s/>]/g),
     tables: count(/<w:tbl>/g),
     gaps,
@@ -903,12 +1008,13 @@ function omissionsOf(body: string, gaps: number): DocxOmissions {
 }
 
 /** Liczy to, co przy czytaniu dokumentu Worda przepada albo zmienia postać, żeby autor dowiedział się o tym przed wgraniem. */
-export function docxOmissions(documentXml: string): DocxOmissions {
-  return omissionsOf(docxBody(documentXml), convertDocx(documentXml, undefined).gaps);
+export function docxOmissions(documentXml: string, parts?: DocxParts): DocxOmissions {
+  const { gaps, missed } = convertDocx(documentXml, parts ?? {});
+  return omissionsOf(docxBody(documentXml), gaps, missed);
 }
 
 /** Dokument Worda za jednym przejściem: tekst i to, czego w nim nie ma. */
-export function readDocx(documentXml: string, numberingXml?: string): { text: string; lost: DocxOmissions } {
-  const { text, gaps } = convertDocx(documentXml, numberingXml);
-  return { text, lost: omissionsOf(docxBody(documentXml), gaps) };
+export function readDocx(documentXml: string, parts?: string | DocxParts): { text: string; lost: DocxOmissions } {
+  const { text, gaps, missed } = convertDocx(documentXml, partsOf(parts));
+  return { text, lost: omissionsOf(docxBody(documentXml), gaps, missed) };
 }

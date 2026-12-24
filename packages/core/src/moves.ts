@@ -1,5 +1,6 @@
 import type { OutlineItem } from "./events.ts";
 import { parseInline } from "./manuscript.ts";
+import { type FootnoteDef, MAX_NOTE_LABEL, markupOf, noteKey, readerLine } from "./markup.ts";
 import { manuscript } from "./shelves.ts";
 import type { Library } from "./state.ts";
 import { appendText, headingsOf } from "./text.ts";
@@ -12,6 +13,10 @@ import { appendText, headingsOf } from "./text.ts";
  * Na szwie znika tylko odstęp: wszystko inne, co autor napisał, jest po podziale w jednej z części.
  * Dochodzi najwyżej znacznik, bez którego część zmieniłaby znaczenie: zamknięcie i otwarcie bloku
  * kodu albo znak listy lub cytatu przed drugą połową przeciętego wiersza.
+ *
+ * Przypis idzie za swoim odsyłaczem: jego treść stoi zwykle na końcu tekstu, więc sam podział zostawiłby
+ * odsyłacz w jednej części, a treść w drugiej (`settleNotes`). Przy dołączaniu tekstu, w którym przypisy
+ * mają te same etykiety, dołączane dostają nowe (`withFreeLabels`).
  *
  * Funkcje chodzą po treści liniowo, bez wyrażeń, które mogłyby się cofać: dzielony bywa właśnie tekst
  * za długi, żeby go zapisać.
@@ -128,11 +133,81 @@ export interface SplitParts {
   tail: string;
 }
 
+/** Przypis potrzebny w tej części, a leżący w drugiej: treści, które trzeba przenieść albo skopiować. */
+function borrowed(here: string, there: string): FootnoteDef[] {
+  if (!here.includes("[^") || !there.includes("[^")) return [];
+  const mine = markupOf(here);
+  const missing = new Set(mine.refs.filter((ref) => ref.state === "missing").map((ref) => noteKey(ref.label)));
+  if (missing.size === 0) return [];
+  // Liczy się pierwsza treść o danej etykiecie; powtórzona nie trafia do pliku i zostaje, gdzie jest.
+  return markupOf(there).defs.filter((def) => def.state !== "duplicate" && missing.has(noteKey(def.label)));
+}
+
+/** Treść z wierszami przypisów dopisanymi na końcu, po pustym wierszu. */
+function withDefinitions(text: string, source: string, defs: readonly FootnoteDef[]): string {
+  if (defs.length === 0) return text;
+  return `${[text.trimEnd(), ...defs.map((def) => source.slice(def.from, def.to).trimEnd())].filter(Boolean).join("\n\n")}\n`;
+}
+
+/** Treść bez wskazanych przypisów. Po wyjętym akapicie zostaje jeden odstęp, nie dwa. `at` to miejsce w treści, przeliczone na nową. */
+function withoutDefinitions(text: string, defs: readonly FootnoteDef[], at: number): { text: string; at: number } {
+  const pieces: string[] = [];
+  let copied = 0;
+  let moved = at;
+  let spaced = true;
+  for (const def of defs) {
+    const from = lineStartOf(text, def.from);
+    let to = Math.min(text.length, def.to + 1);
+    // Pusty wiersz przed przypisem zostaje, więc te za nim odchodzą razem z nim. Przypis tuż za wyjętym
+    // sąsiaduje z tym samym odstępem co on.
+    if (from !== copied) spaced = text.slice(from - 2, from) === "\n\n";
+    if (spaced) while (text[to] === "\n") to++;
+    pieces.push(text.slice(copied, from));
+    copied = to;
+    if (at >= to) moved -= to - from;
+    else if (at > from) moved -= at - from;
+  }
+  if (copied === 0) return { text, at };
+  pieces.push(text.slice(copied));
+  const kept = pieces.join("");
+  const core = kept.trimEnd();
+  // Odstęp, który dzielił treść od przypisów na jej końcu, nie dzieli już niczego.
+  const out = core ? `${core}${kept.length > core.length || text.endsWith("\n") ? "\n" : ""}` : "";
+  return { text: out, at: Math.min(moved, out.length) };
+}
+
+/**
+ * Przypisy po podziale na dwie części: treść staje w tej, w której jest jej odsyłacz. Gdy odsyłacze są
+ * w obu, każda dostaje swoją treść. Tekst bez przypisów wychodzi stąd bez zmian. `at` to miejsce
+ * w pierwszej części, przeliczone.
+ */
+function settleNotes(first: string, second: string, at = 0): { first: string; second: string; at: number } {
+  const forFirst = borrowed(first, second);
+  const forSecond = borrowed(second, first);
+  if (forFirst.length === 0 && forSecond.length === 0) return { first, second, at };
+  // Ta część, z której treść odeszła, traci ją tylko wtedy, gdy sama nie ma do niej odsyłacza.
+  const taken = (text: string, defs: readonly FootnoteDef[]) => {
+    const keys = new Set(defs.map((def) => noteKey(def.label)));
+    return markupOf(text).defs.filter((def) => def.state === "orphan" && keys.has(noteKey(def.label)));
+  };
+  // Najpierw odejmowanie, potem dopisywanie: położenia przypisów liczą się w częściach sprzed zmiany.
+  const left = withoutDefinitions(first, taken(first, forSecond), at);
+  const right = withoutDefinitions(second, taken(second, forFirst), 0);
+  return { first: withDefinitions(left.text, second, forFirst), second: withDefinitions(right.text, first, forSecond), at: left.at };
+}
+
 /**
  * Dzieli treść w miejscu kursora. Pusta część znaczy, że po tej stronie kursora nie ma nic do
- * zostawienia albo do przeniesienia.
+ * zostawienia albo do przeniesienia: także wtedy, gdy za kursorem stoją już tylko przypisy do treści przed nim.
  */
 export function splitText(text: string, position: number): SplitParts {
+  const { head, tail } = slice(text, position);
+  const settled = settleNotes(head, tail);
+  return { head: settled.first, tail: settled.second };
+}
+
+/** Sam podział, bez pytania o przypisy. */
+function slice(text: string, position: number): SplitParts {
   const seam = seamAt(text, position);
   if (seam.fence !== null) return { head: closeFence(text.slice(0, seam.at), seam.fence), tail: reopenFence(text, seam.at, seam.fence) };
   const lineStart = lineStartOf(text, seam.at);
@@ -170,8 +245,12 @@ export function leadingHeading(text: string): { title: string; rest: string } | 
   const stop = text.indexOf("\n", start);
   const end = stop < 0 ? text.length : stop;
   if (end - start > MAX_TITLE + 20) return null;
-  const match = HEADING_LINE.exec(text.slice(start, end).replace(/\r$/, ""));
+  const line = text.slice(start, end).replace(/\r$/, "");
+  const match = HEADING_LINE.exec(line);
   if (!match) return null;
+  // Tytuł jest zwykłym napisem: uwaga, przypis albo obraz z nagłówka zginęłyby razem z wierszem, więc on zostaje w treści.
+  const marks = markupOf(line);
+  if (marks.notes.length > 0 || marks.refs.length > 0 || marks.images.length > 0) return null;
   const title = plainTitle(match[1] as string);
   if (!title || title.length > MAX_TITLE) return null;
   return { title, rest: stop < 0 ? "" : text.slice(leadOf(text, stop + 1, false).start) };
@@ -194,12 +273,22 @@ export function nextPartTitle(title: string, taken: Iterable<string> = []): stri
   }
 }
 
+/** Czy treść to same przypisy (i puste wiersze). */
+function onlyNotes(text: string): boolean {
+  let at = 0;
+  for (const def of markupOf(text).defs) {
+    if (text.slice(at, def.from).trim() !== "") return false;
+    at = def.to;
+  }
+  return at > 0 && text.slice(at).trim() === "";
+}
+
 /** Znak listy, cytatu albo nagłówka i kreska dialogu na początku wiersza: nie są słowami autora. */
 const LINE_LEAD = /^\s*(?:(?:[-*+]|\d{1,9}[.)]|#{1,6})[ \t]+|>[ \t]?|[—–][ \t]+)*/;
 
 /**
  * Pierwszy wiersz treści tak, jak się go czyta: bez znaku listy, cytatu i nagłówka, bez kreski dialogu
- * i bez wyróżnień. Wiersz, który otwiera blok kodu, jest pomijany. Po tych słowach autor poznaje, od czego
+ * i bez wyróżnień. Wiersz, który otwiera blok kodu, i wiersz z samą uwagą są pomijane. Po tych słowach autor poznaje, od czego
  * zaczyna się fragment. Z `max` wiersz jest skracany na granicy słowa.
  */
 export function firstWords(text: string, max = Number.POSITIVE_INFINITY): string {
@@ -207,7 +296,7 @@ export function firstWords(text: string, max = Number.POSITIVE_INFINITY): string
   for (let lines = 0; from < text.length && lines < 20; lines++) {
     const stop = text.indexOf("\n", from);
     const end = stop < 0 ? text.length : stop;
-    const line = fenceLine(text, from, end) === null ? plain(text.slice(from, Math.min(end, from + 600)).replace(LINE_LEAD, "")) : "";
+    const line = fenceLine(text, from, end) === null ? plain(readerLine(text.slice(from, Math.min(end, from + 600))).replace(LINE_LEAD, "")) : "";
     if (line) return clip(line, max);
     from = end + 1;
   }
@@ -281,11 +370,17 @@ export function cutText(text: string, from: number, to: number): CutParts {
   const start = seamAt(text, Math.min(from, to));
   const end = seamAt(text, Math.max(from, to));
   if (end.at <= start.at) return { rest: text, piece: "", at: start.at };
-  const piece = splitText(splitText(text, end.at).head, start.at).tail;
+  const piece = slice(slice(text, end.at).head, start.at).tail;
   if (!piece.trim()) return { rest: text, piece: "", at: start.at };
+  // Zaznaczone same przypisy idą tam, dokąd autor je wycina; w każdym innym fragmencie idą za odsyłaczami.
+  const settled = (rest: string, at: number): CutParts => {
+    if (onlyNotes(piece)) return { rest, piece, at };
+    const parts = settleNotes(rest, piece, at);
+    return { rest: parts.first, piece: parts.second, at: parts.at };
+  };
   const before = text.slice(0, start.at);
   // Zaznaczenie w obrębie jednego bloku kodu: blok zostaje jednym blokiem, bez fragmentu.
-  if (start.fence !== null && end.fence !== null && start.fenceFrom === end.fenceFrom) return { rest: `${before}${text.slice(end.at)}`, piece, at: start.at };
+  if (start.fence !== null && end.fence !== null && start.fenceFrom === end.fenceFrom) return settled(`${before}${text.slice(end.at)}`, start.at);
   const left = start.fence !== null ? closeFence(before, start.fence) : before;
   const right = end.fence !== null ? reopenFence(text, end.at, end.fence) : text.slice(end.at);
   // Po fragmencie zostaje większy z dwóch odstępów, które go otaczały, a nie ich suma: wiersz wyjęty z listy
@@ -293,19 +388,76 @@ export function cutText(text: string, from: number, to: number): CutParts {
   // zaznaczenie przecięło, zawsze stoi w osobnym wierszu.
   const breaks = Math.max(breaksAt(text, start.at), breaksAt(text, end.at), start.fence !== null || end.fence !== null ? 1 : 0);
   const joined = joinAround(left, right, breaks, end.fence === null && text[end.at - 1] !== "\n");
-  return { rest: joined.text, piece, at: joined.at };
+  return settled(joined.text, joined.at);
+}
+
+/** Etykieta, której żaden z dwóch tekstów jeszcze nie ma: następny wolny numer albo ta sama nazwa z numerem. */
+function freeLabel(label: string, used: Set<string>): string {
+  let next = "";
+  if (/^\d{1,9}$/.test(label)) for (let number = Number(label) + 1; !next; number++) next = used.has(String(number)) ? "" : String(number);
+  else {
+    for (let number = 2; !next; number++) {
+      const suffix = `-${number}`;
+      const candidate = `${label.slice(0, MAX_NOTE_LABEL - suffix.length)}${suffix}`;
+      if (!used.has(noteKey(candidate))) next = candidate;
+    }
+  }
+  used.add(noteKey(next));
+  return next;
+}
+
+/**
+ * Dołączany tekst z przypisami, które nie mieszają się z przypisami tego, do którego idzie. Ta sama
+ * etykieta z inną treścią dostaje w dołączanym nową; z tą samą treścią (dwie połowy dawnego tekstu)
+ * zostaje jeden przypis, ten, który już jest.
+ */
+function withFreeLabels(text: string, other: string): string {
+  if (!text.includes("[^") || !other.includes("[^")) return other;
+  const here = markupOf(text);
+  const there = markupOf(other);
+  const words = (source: string, def: FootnoteDef) => source.slice(def.body, def.to).replace(/\s+/g, " ").trim();
+  const mine = new Map<string, string>();
+  for (const def of here.defs) if (!mine.has(noteKey(def.label))) mine.set(noteKey(def.label), words(text, def));
+  const used = new Set([...here.refs, ...here.defs, ...there.refs, ...there.defs].map((mark) => noteKey(mark.label)));
+  const renamed = new Map<string, string>();
+  /** Etykiety, których treść już w tym tekście jest: odsyłacze zostają, druga taka sama treść nie. */
+  const spare = new Set<string>();
+  for (const def of there.defs) {
+    const key = noteKey(def.label);
+    if (def.state === "duplicate" || !mine.has(key)) continue;
+    if (mine.get(key) === words(other, def)) spare.add(key);
+    else renamed.set(key, freeLabel(def.label, used));
+  }
+  if (renamed.size === 0 && spare.size === 0) return other;
+  // Etykieta stoi za `[^` i w odsyłaczu, i na początku treści; miejsca idą po kolei, więc treść składa się raz.
+  const marks = [...there.refs, ...there.defs].filter((mark) => renamed.has(noteKey(mark.label))).sort((a, b) => a.from - b.from);
+  const pieces: string[] = [];
+  let at = 0;
+  for (const mark of marks) {
+    const from = mark.from + 2;
+    pieces.push(other.slice(at, from), renamed.get(noteKey(mark.label)) as string);
+    at = from + mark.label.length;
+  }
+  pieces.push(other.slice(at));
+  const next = pieces.join("");
+  if (spare.size === 0) return next;
+  // Zdejmowane treści trzeba znaleźć na nowo: zmiana etykiet mogła przesunąć ich położenia.
+  const defs = markupOf(next).defs.filter((def) => def.state !== "duplicate" && spare.has(noteKey(def.label)));
+  return withoutDefinitions(next, defs, 0).text;
 }
 
 /**
  * Dołącza treść innego tekstu na końcu, po pustym wierszu. Z `title` tamten tytuł zostaje nagłówkiem nad
- * dołączoną treścią, na poziomie najwyższych nagłówków tego tekstu. `at` to miejsce, od którego zaczyna
+ * dołączoną treścią, na poziomie najwyższych nagłówków tego tekstu. Przypisy o tych samych etykietach
+ * nie mieszają się (`withFreeLabels`). `at` to miejsce, od którego zaczyna
  * się to, co doszło.
  */
 export function joinText(text: string, other: string, title?: string): { text: string; at: number } {
   const levels = headingsOf(text).map((heading) => heading.level);
   const name = title?.replace(/\s+/g, " ").trim() ?? "";
   const heading = name ? `${"#".repeat(levels.length > 0 ? Math.min(...levels) : 1)} ${name}` : "";
-  const addition = [heading, other.slice(leadOf(other, 0, false).start).trimEnd()].filter(Boolean).join("\n\n");
+  const joined = withFreeLabels(text, other);
+  const addition = [heading, joined.slice(leadOf(joined, 0, false).start).trimEnd()].filter(Boolean).join("\n\n");
   // Niezamknięty blok kodu na końcu pochłonąłby wszystko, co dołączone.
   const open = seamAt(text, text.length);
   return appendText(open.fence !== null && text.trim() ? closeFence(text.trimEnd(), open.fence) : text, addition, "end");

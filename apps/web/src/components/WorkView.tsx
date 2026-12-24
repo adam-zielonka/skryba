@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   ChevronLeft,
+  Camera,
   ChevronRight,
   CloudOff,
   Columns2,
@@ -13,7 +14,9 @@ import {
   FileImage,
   FolderInput,
   History,
+  ImagePlus,
   Info,
+  Link2,
   MapPin,
   Maximize2,
   MessageCircleQuestion,
@@ -26,6 +29,7 @@ import {
   ScanSearch,
   Search,
   SpellCheck,
+  StickyNote,
   Trash2,
   TriangleAlert,
   Type,
@@ -50,8 +54,11 @@ import {
   fold,
   isBlankWork,
   isIsoDate,
+  linkTarget,
+  linkingWorks,
   limitState,
   manuscript,
+  markupOf,
   matchRanges,
   newId,
   pieceAt,
@@ -73,7 +80,7 @@ import { act, dropIfUntouched, moveWorks, onSaveRequest, takeStart } from "../li
 import { useHold } from "../lib/busy.ts";
 import { formatDay, formatRelative, plural, pluralForm } from "../lib/history.ts";
 import type { KeepTarget } from "../lib/keep.ts";
-import { ROLE_LABEL, formatNumber } from "../lib/meta.ts";
+import { ROLE_LABEL, formatNumber, titleOf } from "../lib/meta.ts";
 import type { MoveSession } from "../lib/moves.ts";
 import { type Spot, rememberSpot, spotOf } from "../lib/place.ts";
 import { applePlatform, shortcut } from "../lib/platform.ts";
@@ -95,6 +102,9 @@ import { ProposeBar, ProposedTags, ProposedText, useProposal } from "./Proposal.
 import { BesidePanel } from "./BesidePanel.tsx";
 import { Cheatsheet, CheatsheetMenuItem } from "./Cheatsheet.tsx";
 import { ReadingView } from "./ReadingView.tsx";
+import { ImageInsert, type ImageInsertHandle } from "./ImageInsert.tsx";
+import { LinkPicker } from "./LinkPicker.tsx";
+import { NotesPanel } from "./NotesPanel.tsx";
 import { SourcePanel } from "./SourcePanel.tsx";
 import { StylePanel } from "./StylePanel.tsx";
 import { MoveDialogs, type MoveKind, MoveMenuItems, moveRefusal } from "./TextMoves.tsx";
@@ -102,7 +112,7 @@ import { StatusMenu } from "./bits.tsx";
 import { MoveDialog, ShelfMark } from "./shelf.tsx";
 import { Modal } from "./ui.tsx";
 
-type PanelName = "history" | "proofread" | "dictionary" | "coherence" | "ask" | "style" | "source" | "beside";
+type PanelName = "history" | "proofread" | "dictionary" | "coherence" | "ask" | "style" | "source" | "beside" | "notes";
 
 /** Po tylu milisekundach bez pisania powstaje nowa wersja. */
 const IDLE_SAVE_MS = 8_000;
@@ -130,6 +140,9 @@ const TOOLS: Tool[] = [
 /** Narzędzie tylko dla tekstów, które powstały z kartki albo nagrania. */
 const SOURCE_TOOL: Tool = { name: "source", label: "Źródło", icon: FileImage };
 
+/** Lista uwag na marginesie: narzędzie tylko dla tekstów, które je mają. */
+const NOTES_TOOL: Tool = { name: "notes", label: "Uwagi", icon: StickyNote };
+
 /** Po tylu milisekundach bez pisania wyróżnienia szukanych słów doganiają zmieniony tekst. */
 const HITS_REFRESH_MS = 400;
 /** Po tylu milisekundach spokoju stopka przelicza to, co autor zaznaczył. */
@@ -152,7 +165,7 @@ function pagesOf(chars: number): string {
 export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z którego autor przyszedł: jego trafienia są wyróżnione. */ find?: string; /** Położenie trafienia, od którego zacząć. */ at?: number }) {
   const { library, link, pendingCount, info } = useSync();
   const shell = useShell();
-  const [dialog, setDialog] = useState<"details" | "move" | "download" | null>(null);
+  const [dialog, setDialog] = useState<"details" | "move" | "download" | "link" | null>(null);
   /** Wersja, której autor właśnie nadaje nazwę. */
   const [naming, setNaming] = useState<string | null>(null);
   /** Komunikat po zapisie wersji, który trzyma działanie tego widoku. */
@@ -637,7 +650,45 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
   const place = useMemo(() => placeOf(library, shelf, work), [library, shelf, work]);
   // Kartki i nagrania, z których powstał ten tekst; narzędzie „Źródło” pojawia się tylko, gdy są.
   const sources = useMemo(() => sourcesOf(library, workId), [library.captures, workId]);
-  const tools = useMemo(() => (sources.length > 0 ? [...TOOLS, SOURCE_TOOL] : TOOLS), [sources.length]);
+  // Odnośniki do innych tekstów: edytor pyta, dokąd prowadzą, i dostaje nową funkcję, gdy biblioteka się zmienia.
+  const targetOf = useCallback((id: string) => linkTarget(library.works, id), [library.works]);
+  const follow = useCallback((id: string) => {
+    // Biblioteka z tej chwili, nie z ostatniego rysowania: tekst mógł właśnie wrócić z kosza na innym urządzeniu.
+    const target = linkTarget(sync().getState().library.works, id);
+    if (target.state === "missing") sync().notify("Tego tekstu nie ma już w bibliotece: odnośnik prowadzi donikąd.");
+    else if (target.state === "trashed") {
+      sync().notify({ text: `„${titleOf(target.work)}” jest w koszu. Po przywróceniu odnośnik znów będzie do niego prowadził.`, action: { label: "Otwórz kosz", run: () => go({ name: "settings", section: "kosz" }) } });
+    } else go({ name: "work", workId: id });
+  }, []);
+  /** Otwiera wybór tekstu dla odnośnika; przy porównaniu wersji najpierw wraca edytor, do którego odnośnik trafi. */
+  const pickLink = useCallback(() => {
+    // W kodzie odnośnik byłby zwykłym tekstem: autor dowiaduje się o tym, zanim zacznie wybierać.
+    const refusal = editor.current?.linkRefusal();
+    if (refusal) return sync().notify(refusal);
+    setSelectedRevision(null);
+    setDialog("link");
+  }, []);
+  // Obraz w tekście: wybór pliku albo aparat; samo wstawianie robi `ImageInsert`.
+  const images = useRef<ImageInsertHandle>(null);
+  const pickImage = useCallback((camera = false) => {
+    setSelectedRevision(null);
+    images.current?.pick(camera);
+  }, []);
+  /** Aparat jako osobna pozycja menu tylko tam, gdzie się go trzyma w ręku: na komputerze otwierałby to samo okno co wybór pliku. */
+  const handheld = useMemo(() => typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches, []);
+  // Uwagi na marginesie liczy edytor; narzędzie z ich listą jest w pasku, dopóki tekst ma choć jedną
+  // albo dopóki jego panel jest otwarty (ostatnia uwaga mogła właśnie zniknąć).
+  const [noteCount, setNoteCount] = useState(() => markupOf(work.text).notes.length);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: nasłuch zakłada się od nowa dla każdego tekstu
+  useEffect(
+    () =>
+      editor.current?.watch((docChanged) => {
+        if (docChanged) setNoteCount(editor.current?.markup().notes.length ?? 0);
+      }),
+    [workId],
+  );
+  const hasNotes = noteCount > 0 || panel === "notes";
+  const tools = useMemo(() => [...TOOLS, ...(hasNotes ? [NOTES_TOOL] : []), ...(sources.length > 0 ? [SOURCE_TOOL] : [])], [sources.length, hasNotes]);
   // Oryginał mógł odejść do innego tekstu na drugim urządzeniu: panel bez niczego w środku nie zostaje otwarty.
   useEffect(() => {
     if (panel === "source" && sources.length === 0) setPanel(null);
@@ -921,6 +972,18 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
                       <Mic /> Dyktuj do tekstu
                     </DropdownMenuItem>
                   )}
+                  {/* Wstawki do treści mają własny blok menu. */}
+                  <DropdownMenuItem onSelect={pickLink}>
+                    <Link2 /> Wstaw odnośnik do tekstu
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => pickImage()}>
+                    <ImagePlus /> Wstaw obraz
+                  </DropdownMenuItem>
+                  {handheld && (
+                    <DropdownMenuItem onSelect={() => pickImage(true)}>
+                      <Camera /> Wstaw zdjęcie z aparatu
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem
                     onSelect={() => {
                       // Plik powstaje z tego, co jest w edytorze, więc najpierw staje się to wersją.
@@ -981,7 +1044,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
               </nav>
               {/* Pasek stoi obok narzędzi, gdy nagłówek jest dość szeroki; inaczej chowa się pod przyciskiem. */}
               {/* Przy porównaniu wersji edytor jest schowany: pasek zmieniałby tekst, którego autor nie widzi. */}
-              {!selectedRevision && <FormatBar editor={editor} className="hidden shrink-0 @4xl:flex" />}
+              {!selectedRevision && <FormatBar editor={editor} onLink={pickLink} onImage={pickImage} className="hidden shrink-0 @4xl:flex" />}
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
@@ -1002,7 +1065,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
                 <TooltipContent>Formatowanie</TooltipContent>
               </Tooltip>
             </div>
-            {formatOpen && !selectedRevision && <FormatBar editor={editor} className="overflow-x-auto border-t px-2 py-1 @4xl:hidden md:px-4" />}
+            {formatOpen && !selectedRevision && <FormatBar editor={editor} onLink={pickLink} onImage={pickImage} stacked className="border-t px-2 py-1 @4xl:hidden md:px-4" />}
           </header>
         )}
 
@@ -1084,7 +1147,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
 
         <div className="relative min-h-0 flex-1">
           <div className={`h-full ${selectedRevision ? "hidden" : ""}`}>
-            <Editor ref={editor} docKey={work.id} initialText={work.text} onChange={onChange} initialSpot={initialSpot} onSpot={onSpot} />
+            <Editor ref={editor} docKey={work.id} initialText={work.text} onChange={onChange} initialSpot={initialSpot} onSpot={onSpot} linkTarget={targetOf} onFollow={follow} />
           </div>
           {selectedRevision && (
             <div className="absolute inset-0 bg-background">
@@ -1200,6 +1263,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
       )}
       {panel === "source" && sources.length > 0 && <SourcePanel sources={sources} editor={editor} onClose={() => setPanel(null)} />}
       {panel === "beside" && <BesidePanel work={work} shelf={shelf} neighbours={place} onClose={() => setPanel(null)} />}
+      {panel === "notes" && <NotesPanel editor={editor} onClose={() => setPanel(null)} />}
 
       {dictating && (
         <CaptureSheet
@@ -1217,6 +1281,21 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
       {reading !== null && <ReadingView work={work} text={reading} onClose={() => setReading(null)} />}
       {cheatsheet && <Cheatsheet onClose={() => setCheatsheet(false)} />}
       {dialog === "details" && <DetailsDialog work={work} shelf={shelf} currentText={readLatest} onClose={() => setDialog(null)} />}
+      {/* Pola wyboru pliku dla obrazu w tekście: niewidoczne, otwiera je menu albo pasek. */}
+      <ImageInsert ref={images} editor={editor} />
+      {dialog === "link" && (
+        <LinkPicker
+          library={library}
+          exclude={workId}
+          onClose={() => setDialog(null)}
+          onPick={(target) => {
+            const refusal = editor.current?.insertLink(target.id, titleOf(target));
+            if (refusal) sync().notify(refusal);
+            setDialog(null);
+          }}
+          onPicked={() => editor.current?.focus()}
+        />
+      )}
       {dialog === "download" && <CompileDialog target={{ kind: "work", work, text: latest.current, ...(shelf?.meta?.author ? { author: shelf.meta.author } : {}) }} onClose={() => setDialog(null)} />}
       {naming && (
         <NameVersionDialog
@@ -1417,6 +1496,8 @@ function DetailsDialog({ work, shelf, currentText, onClose }: { work: Work; shel
   const [card, setCard] = useState(() => cardDraft(work));
   const isNote = shelf?.kind === "book" && role === "note";
   const dateField = useRef<HTMLInputElement>(null);
+  // Teksty, które prowadzą tu odnośnikiem: autor widzi, co się do tego tekstu odwołuje, zanim go przeniesie albo usunie.
+  const linking = useMemo(() => linkingWorks(library.works, work.id), [library.works, work.id]);
 
   const save = (event: FormEvent) => {
     event.preventDefault();
@@ -1548,6 +1629,28 @@ function DetailsDialog({ work, shelf, currentText, onClose }: { work: Work; shel
             </div>
           )}
           {isNote && <CardFields value={card} onChange={setCard} />}
+        </div>
+        <div className="flex flex-col gap-1.5" data-testid="backlinks">
+          <p className="text-sm leading-none font-medium">Odnośniki do tego tekstu</p>
+          {linking.length === 0 ? (
+            <p className="text-xs text-muted-foreground">Żaden tekst nie prowadzi tu odnośnikiem.</p>
+          ) : (
+            <>
+              <p className="text-xs text-muted-foreground">
+                {plural(linking.length, "tekst", "teksty", "tekstów")} {pluralForm(linking.length, "prowadzi", "prowadzą", "prowadzi")} tu odnośnikiem. Wybranie tekstu zamyka to okno bez zapisywania zmian.
+              </p>
+              <ul className="flex max-h-40 flex-col overflow-y-auto rounded-md border">
+                {linking.map((item) => (
+                  <li key={item.id} className="border-b last:border-b-0">
+                    <a href={href({ name: "work", workId: item.id })} onClick={onClose} className="flex min-h-10 items-center gap-2 px-3 py-1.5 text-sm hover:bg-accent focus-visible:bg-accent focus-visible:outline-none">
+                      <span className="min-w-0 flex-1 truncate font-medium">{titleOf(item)}</span>
+                      <span className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">{item.shelf}</span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">
           Utworzono {formatDay(work.createdAt)} · {plural(work.revisionCount, "wersja", "wersje", "wersji")} w historii

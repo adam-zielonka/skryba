@@ -19,6 +19,7 @@ interface Asked {
   stream?: boolean;
   output_config: { effort: string };
   fallbacks?: unknown;
+  system: { type: string; text: string }[];
   messages: { content: { type: string; text?: string }[] }[];
 }
 
@@ -227,6 +228,49 @@ test("pytanie do biblioteki: Claude podpowiada słowa, serwer dobiera fragmenty,
         ["claude-haiku-5-5", "high"],
       ],
     );
+  } finally {
+    api.close();
+    store.close();
+    delete process.env.ANTHROPIC_BASE_URL;
+    delete process.env.ANTHROPIC_API_KEY;
+  }
+});
+
+test("obraz wstawiony do tekstu nie idzie do Claude: każde narzędzie, które dostaje tekst, wysyła same litery", async () => {
+  // Odpowiedź nie pasuje do żadnego narzędzia i nie musi: liczy się to, co każde z nich wysłało.
+  const api = await fakeApi({ queries: ["mapa portu"] });
+  process.env.ANTHROPIC_API_KEY = "proba";
+  process.env.ANTHROPIC_BASE_URL = api.url;
+  const store = new Store(tempDir("ai"));
+  const engine = new Engine(store);
+  const ai = new Ai(engine, "claude-opus-5-6", true, "");
+  const mark = `![mapa portu z falochronem](skryba:obraz/${"a1".repeat(32)})`;
+  const text = `Rano wyszli z portu.\n\n${mark}\n\nWieczorem wrócili, a mapa portu została na stole.`;
+  try {
+    assert.deepEqual(
+      engine.dispatch([{ id: `w${++n}`, at: "2026-12-21T10:00:00.000Z", device: "test", type: "work.created", payload: { workId: "port", revisionId: "port-1", title: "Port", shelf: "Opowiadania", date: null, text, origin: "editor" } } as AnyDraftEvent], true).rejected,
+      [],
+    );
+    const work = engine.state.works.port;
+    assert.ok(work);
+    const quiet = (call: Promise<unknown>) => call.catch(() => undefined);
+    await quiet(ai.proofread(work, text));
+    await quiet(ai.coherence(work, text, null, [work]));
+    await quiet(ai.ask(work, text, "Dokąd wyszli?"));
+    await quiet(ai.define("port", text));
+    await quiet(ai.suggestFiling(text, [], [], { date: null }));
+    await quiet(ai.tidyDictation(text));
+    await quiet(askLibrary(ai, new SearchIndex(), () => engine.state, "Co zostało na stole obok mapy portu?", null));
+    assert.ok(api.requests.length >= 7, `zapytań: ${api.requests.length}`);
+    for (const asked of api.requests) {
+      for (const message of asked.messages) for (const block of message.content) assert.equal(block.type, "text");
+    }
+    assert.equal(JSON.stringify(api.requests).includes("base64"), false);
+    // Tekst idzie taki, jaki jest: opis obrazu i identyfikator pliku to jego litery, i tylko tyle z obrazu wychodzi.
+    const said = (asked: Asked | undefined) => asked?.messages[0]?.content.map((block) => block.text ?? "").join("\n") ?? "";
+    assert.ok(said(api.requests[0]).includes(mark));
+    // Narzędzia, które dostają cały tekst, wiedzą, co jest w nim uwagą autora, a co tekstem.
+    for (const asked of api.requests.slice(0, 3)) assert.ok(JSON.stringify(asked.system).includes("uwaga autora dla siebie"));
   } finally {
     api.close();
     store.close();

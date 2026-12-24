@@ -35,7 +35,7 @@ test("druk: numer strony stoi w polu marginesu, a strona tytułowa, dedykacja, m
   assert.match(html, /^@page \{ margin: 2\.2cm 2cm; \}$/m);
   assert.match(html, /^@page \{ @top-center \{ content: ""; \} @bottom-center \{ content: counter\(page\); font-family: Georgia, "Times New Roman", serif; font-size: 10pt; color: #1d1b18; \} \}$/m);
   assert.match(html, /^@page plain \{ @bottom-center \{ content: ""; \} \}$/m);
-  assert.match(html, /@media print \{[^]*\n  \.title-page, \.dedication, \.motto, \.part \{ page: plain; \}\n\}/);
+  assert.match(html, /@media print \{[^]*\n  \.title-page, \.dedication, \.motto, \.part \{ page: plain; \}\n[^]*?^\}/m);
   // Pojedynczy tekst nie ma stron bez numeru, ale reguła nikomu nie szkodzi: numer stoi od pierwszej strony.
   assert.match(compileHtml(BARE, { ...PLAIN, titlePage: false, toc: false }), /content: counter\(page\)/);
 });

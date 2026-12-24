@@ -379,6 +379,8 @@ function Summary({ run, end, onResume, onClose }: { run: ImportRun; end: ImportE
       <p className="text-sm" role="status" data-testid="import-result">
         {parts.length > 0 ? `Wgrano: ${parts.join(", ")}.` : "Nic nie zostało wgrane."}
         {run.skipped > 0 && ` ${run.skipped} ${pluralForm(run.skipped, "plik okazał się już niepotrzebny", "pliki okazały się już niepotrzebne", "plików okazało się już niepotrzebnych")}: taka treść jest w bibliotece.`}
+        {/* Wgrane teksty mają nowe identyfikatory: autor ma wiedzieć, że odnośniki między nimi dalej działają. */}
+        {run.relinked.size > 0 && ` Odnośniki między tekstami prowadzą do tekstów tej biblioteki (przepisane w ${run.relinked.size} ${pluralForm(run.relinked.size, "tekście", "tekstach", "tekstach")}).`}
       </p>
       {end === "stalled" && (
         <Hint>

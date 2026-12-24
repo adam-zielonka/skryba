@@ -412,3 +412,11 @@ test("długa książka i złośliwe wiersze liczą się od razu", () => {
   // Na spokojnej maszynie całość trwa kilka sekund; zapas jest na maszynę zajętą, a wyrażenie, które się cofa, liczyłoby godzinami.
   assert.ok(Date.now() - started < 60_000, `liczenie trwało ${Date.now() - started} ms`);
 });
+
+test("znaczniki Skryby: adresy i etykiety przypisów zostają, uwagi i treść przypisu są słowami autora", () => {
+  const text = `Mapa[^mapa] i [mapa](skryba:tekst/mapa) oraz ![mapa](skryba:obraz/${"a".repeat(64)}). %% mapa do sprawdzenia %%\n\n[^mapa]: Stara mapa.`;
+  assert.deepEqual(found(text, "mapa"), ["Mapa", "mapa", "mapa", "mapa", "mapa"]);
+  const out = replaced(text, "mapa", { mapa: "plan" });
+  assert.equal(out, `Plan[^mapa] i [plan](skryba:tekst/mapa) oraz ![plan](skryba:obraz/${"a".repeat(64)}). %% plan do sprawdzenia %%\n\n[^mapa]: Stara plan.`);
+  assert.equal(maskLiterals(text).length, text.length);
+});

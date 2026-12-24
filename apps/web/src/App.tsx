@@ -12,6 +12,7 @@ import { NewShelfDialog } from "./components/shelf.tsx";
 import { Hint, Spinner } from "./components/ui.tsx";
 import { today } from "./lib/actions.ts";
 import { announceBudget } from "./lib/budget.ts";
+import { startImages } from "./lib/images.ts";
 import { forgetPlace, lastPlace, rememberPlace } from "./lib/place.ts";
 import { applePlatform } from "./lib/platform.ts";
 import { type Route, closeOverlay, currentRoute, go, href, isOverlay, replaceRoute, useRoute } from "./lib/router.ts";
@@ -105,6 +106,9 @@ export function App() {
     const timer = setTimeout(() => replaceRoute({ name: "home" }), UNKNOWN_WAIT_MS);
     return () => clearTimeout(timer);
   }, [awaited, route]);
+
+  // Obraz wstawiony do tekstu, który nie zdążył wyjść na serwer, wychodzi po starcie bez otwierania tekstu.
+  useEffect(() => startImages(), []);
 
   // Tryb skupienia dotyczy tylko pisania.
   useEffect(() => {

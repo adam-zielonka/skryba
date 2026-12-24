@@ -975,6 +975,210 @@ await scene("zloz-ksiazke", book, async (s) => {
   await s.tap("switch", "Numery stron");
   await s.check("bez numerów stron", { end: true });
 });
+
+// --- Uwagi, przypisy, odnośniki, obrazy ---------------------------------------------------------------------------
+await scene("tekst-uwagi", "#/w/kartograf", async (s) => {
+  await s.check("uwaga w zdaniu i uwaga osobnym akapitem", { end: true });
+  await s.tap("button", "Uwagi");
+  await s.check("lista uwag", { end: true });
+  await s.tap("button", /^Tu brakuje sceny/);
+  await s.check("po skoku do uwagi: panel ustąpił tekstowi");
+  // Na początek tekstu: na jego końcu stoją treści przypisów, a uwaga ma stanąć w zwykłym zdaniu.
+  await s.page.keyboard.press("Control+Home");
+  await s.tap("button", "Formatowanie");
+  await s.tap("button", "Uwaga na marginesie");
+  await s.type(`${LONG_WORD} ${"sprawdzić, czy kapitan wraca tym samym statkiem ".repeat(3)}`);
+  await s.check("długa uwaga wpisana z paska", { end: true });
+  await s.tap("button", "Uwagi");
+  await s.check("lista z długą uwagą", { end: true });
+  await s.tap("button", "Zamknij panel");
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", /Pobierz jako plik/);
+  await s.check("okno pobierania mówi, ile uwag zostaje w edytorze", { end: true });
+});
+await scene("tekst-przypisy", "#/w/kartograf", async (s) => {
+  await s.page.locator(".cm-content").tap();
+  await s.page.keyboard.press("Control+End");
+  await s.check("odsyłacze i treści przypisów na końcu tekstu", { end: true });
+  // Pomyłki z napisami: odsyłacz bez treści, treść bez odsyłacza (z długim słowem) i druga treść tej samej etykiety.
+  await s.page.keyboard.press("Control+Home");
+  await s.type("Zobacz też[^brak]. ");
+  await s.check("odsyłacz bez treści przypisu");
+  await s.page.keyboard.press("Control+End");
+  await s.type(`\n\n[^sierota]: ${LONG_WORD} i jeszcze kilka słów, żeby treść zawinęła się do następnego wiersza.\n\n[^mapy]: Druga treść tej samej etykiety.`);
+  await s.check("treść bez odsyłacza i powtórzona etykieta", { end: true });
+  // Z paska: odsyłacz w zdaniu, kursor w nowej treści na końcu; drugie naciśnięcie wraca za odsyłacz.
+  await s.page.keyboard.press("Control+Home");
+  await s.tap("button", "Formatowanie");
+  await s.tap("button", "Przypis");
+  await s.type("Nowy przypis wstawiony z paska.");
+  await s.check("przypis wstawiony z paska", { end: true });
+  await s.tap("button", "Przypis");
+  await s.check("drugie naciśnięcie wraca za odsyłacz");
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", /Pobierz jako plik/);
+  await s.check("okno pobierania mówi o przypisach do sprawdzenia", { end: true });
+});
+await scene("ksiazka-calosc-przypisy", "#/w/kp1", async (s) => {
+  // Przypisy dopisane w tej scenie: tekstów książki pokazowej pilnują testy, więc same ich nie mają.
+  await s.page.locator(".cm-content").tap();
+  await s.page.keyboard.press("Control+Home");
+  await s.tap("button", "Formatowanie");
+  await s.tap("button", "Przypis");
+  await s.type(`Pierwszy przypis rozdziału, z ${LONG_WORD} i dłuższym zdaniem, żeby zawinął się na wąskim ekranie.`);
+  await s.page.keyboard.press("Control+Home");
+  await s.page.keyboard.press("ArrowDown");
+  await s.tap("button", "Przypis");
+  await s.type("Drugi przypis.");
+  await s.page.keyboard.press("Control+s");
+  await s.wait(400);
+  await s.go(book);
+  await s.tap("radio", "Całość");
+  await s.page.locator(".reading .footnotes").first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await s.check("przypisy na końcu rozdziału w „Całości”");
+  await s.page.locator(".reading button.fn-ref").first().tap();
+  await s.check("po przejściu z odsyłacza do przypisu", { wait: 900 });
+  await s.page.locator(".reading button.fn-back").first().tap();
+  await s.check("po powrocie do odsyłacza", { wait: 900 });
+});
+await scene("tekst-odnosniki", "#/w/kartograf", async (s) => {
+  await s.page.locator(".cm-content").tap();
+  await s.page.keyboard.press("Control+End");
+  await s.check("odnośnik do tekstu w treści przypisu, z przyciskiem przejścia", { end: true });
+  // Odnośnik donikąd, z długim słowem w tekście odnośnika: napis mówi, że nie ma takiego tekstu.
+  await s.page.keyboard.press("Control+Home");
+  await s.type(`Por. [${LONG_WORD}](skryba:tekst/nie-ma) i dalej. `);
+  await s.check("odnośnik do tekstu, którego nie ma");
+  await s.page.keyboard.press("Alt+Enter");
+  await s.check("Alt+Enter poza odnośnikiem niczego nie otwiera");
+  await s.tap("button", "Formatowanie");
+  await s.tap("button", "Odnośnik do tekstu");
+  await s.check("okno wyboru tekstu: ostatnio zmieniane", { end: true });
+  await s.type("zasady");
+  await s.check("okno wyboru tekstu: szukanie po tytule");
+  await s.type(" qqq");
+  await s.check("okno wyboru tekstu: żaden tytuł nie pasuje");
+  for (let index = 0; index < 4; index++) await s.page.keyboard.press("Backspace");
+  await s.tap("option", /Zasady świata/);
+  await s.check("odnośnik wstawiony z okna wyboru");
+  // Przycisk za odnośnikiem otwiera tekst jednym dotknięciem; tam „Szczegóły tekstu” mówią, kto tu prowadzi.
+  await s.page.locator(".cm-link-open").first().tap();
+  await s.check("po przejściu odnośnikiem", { wait: 700 });
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", /Szczegóły tekstu/);
+  await s.check("szczegóły tekstu z odnośnikami do niego", { end: true });
+});
+/** Znacznik obrazu, którego pliku nie ma: wersja pokazowa nie umie go podać, więc edytor mówi, że się nie wczytał. */
+const LOST_IMAGE = (description) => `![${description}](skryba:obraz/${"0".repeat(64)})`;
+const imageCount = (s, count) => s.page.waitForFunction((n) => document.querySelectorAll(".cm-image img").length === n, count, { timeout: 20000 });
+await scene("tekst-obrazy", "#/w/kartograf", async (s) => {
+  await s.page.locator(".cm-image img").first().waitFor({ timeout: 10000 });
+  await s.check("obraz pod swoim wierszem", { end: true });
+  // Kursor w adresie odsłania skrót pliku: sześćdziesiąt cztery znaki bez odstępu łamią się w polu tekstu.
+  await s.page.locator(".cm-link-id").first().tap();
+  await s.page.keyboard.press("ArrowLeft");
+  await s.check("skrót pliku odsłonięty pod kursorem");
+  await s.tap("button", "Więcej działań");
+  await s.check("menu tekstu: obraz z pliku i zdjęcie z aparatu", { end: true });
+  await s.page.keyboard.press("Escape");
+  await s.tap("button", "Formatowanie");
+  await s.check("pasek formatowania z przyciskiem obrazu");
+  // Wybór pliku jest poza stroną, więc plik trafia prosto do pola, które przycisk otwiera.
+  await s.page.locator(".cm-content").tap();
+  await s.page.keyboard.press("Control+End");
+  await s.page.locator('input[data-testid="image-file"]').setInputFiles([{ name: "szkic.png", mimeType: "image/png", buffer: await sheetPhoto("Szkic wyspy z notatnika kartografa") }]);
+  await imageCount(s, 2);
+  await s.check("obraz wstawiony z pliku, jeszcze bez opisu", { end: true });
+  await s.type(`${LONG_WORD} i dłuższy opis szkicu, żeby zawinął się w wąskim polu tekstu`);
+  await s.check("długi opis obrazu", { end: true });
+  await s.page.keyboard.press("Control+End");
+  await s.type(`${LOST_IMAGE("Zdjęcie, którego plik zaginął")}`);
+  await s.page.locator('.cm-image[data-state="failed"]').waitFor({ timeout: 10000 });
+  await s.check("obraz, którego nie udało się wczytać", { end: true });
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", /Pobierz jako plik/);
+  await s.page.locator('[data-testid="compile-images"]').waitFor({ timeout: 20000 });
+  await s.check("okno pobierania mówi przed pobraniem o obrazie, którego nie wczytało", { end: true });
+});
+await scene("tekst-obraz-przygotowanie", "#/w/latarnik", async (s) => {
+  // Duże zdjęcie na wolnym telefonie: zanim stanie w tekście, autor widzi, że coś się dzieje.
+  const big = await sheetPhoto("Duża kartka", 3000, 4000);
+  await s.page.locator(".cm-content").tap();
+  await s.page.keyboard.press("Control+End");
+  const cdp = await s.page.context().newCDPSession(s.page);
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 20 });
+  await s.page.locator('input[data-testid="image-file"]').setInputFiles([{ name: "kartka.png", mimeType: "image/png", buffer: big }]);
+  await s.page.locator('[data-testid="image-busy"]').waitFor({ timeout: 30000 });
+  await s.check("napis o przygotowywaniu obrazu", { wait: 0 });
+  await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  await imageCount(s, 1);
+  await s.page.locator('[data-testid="image-busy"]').waitFor({ state: "detached", timeout: 20000 });
+  await s.check("duże zdjęcie zmniejszone i wstawione", { end: true });
+});
+await scene("dziennik-ilustracje", `#/z/${encodeURIComponent("Podróże")}`, async (s) => {
+  await s.page.locator("main [data-thumb] img").first().waitFor({ timeout: 10000 });
+  await s.check("ilustracja przy wpisie z obrazem", { end: true });
+  await s.tap("radio", "Kalendarz");
+  // Wpis z obrazem jest sprzed dwóch dni; na początku miesiąca to jeszcze poprzedni miesiąc.
+  const then = await s.page.evaluate(() => {
+    const date = new Date();
+    const month = date.getMonth();
+    date.setDate(date.getDate() - 2);
+    return { day: date.getDate(), year: date.getFullYear(), earlier: date.getMonth() !== month };
+  });
+  if (then.earlier) await s.tap("button", "Poprzedni miesiąc");
+  // Nazwa przycisku dnia to „22 grudnia 2026, 1 wpis”: sama data, bez dnia tygodnia.
+  await s.tap("button", new RegExp(`^${then.day} \\S+ ${then.year}`));
+  await s.page.locator("main [data-thumb] img").first().waitFor({ timeout: 10000 });
+  await s.check("kalendarz: wpis dnia z ilustracją", { end: true });
+  // Wpis, którego pierwszy obraz się nie wczytuje: lista mówi o tym znakiem zamiast pustego miejsca.
+  await s.go("#/w/pod2");
+  await s.page.locator(".cm-content").tap();
+  await s.page.keyboard.press("Control+Home");
+  await s.type(`${LOST_IMAGE(`${LONG_WORD} na zdjęciu z przedziału`)}\n\n`);
+  await s.page.locator('.cm-image[data-state="failed"]').waitFor({ timeout: 10000 });
+  await s.check("wpis z obrazem, którego nie udało się wczytać");
+  await s.page.keyboard.press("Control+s");
+  await s.wait(400);
+  await s.go(`#/z/${encodeURIComponent("Podróże")}`);
+  // Dziennik pamięta kalendarz z dniem wybranym wyżej, a ten wpis ma inną datę: widać go na osi czasu.
+  await s.tap("radio", "Oś czasu");
+  await s.page.locator('main [data-thumb="failed"]').waitFor({ timeout: 10000 });
+  await s.check("lista z ilustracją, której nie udało się wczytać", { end: true });
+});
+await scene("ksiazka-calosc-obrazy", "#/w/kp1", async (s) => {
+  // Obrazy dopisane w tej scenie: tekstów książki pokazowej pilnują testy, więc same ich nie mają.
+  await s.page.locator(".cm-content").tap();
+  await s.page.keyboard.press("Control+Home");
+  await s.page.locator('input[data-testid="image-file"]').setInputFiles([{ name: "kantor.png", mimeType: "image/png", buffer: await sheetPhoto("Kantor o świcie, zanim otworzą okienko") }]);
+  await imageCount(s, 1);
+  await s.type(`${LONG_WORD}: kantor o świcie, zanim otworzą okienko`);
+  await s.page.keyboard.press("Control+End");
+  await s.type(`\n\n${LOST_IMAGE(`Tablica kursów, ${LONG_WORD}`)}`);
+  await s.page.keyboard.press("Control+s");
+  await s.wait(400);
+  await s.go(book);
+  await s.tap("radio", "Całość");
+  await s.page.locator(".reading figure.text-image img").first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await s.check("obraz w „Całości”");
+  await s.page.locator('.reading figure.text-image[data-state="failed"]').first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await s.check("obraz, którego nie udało się wczytać, w „Całości”");
+  await s.page.evaluate(() => scrollTo(0, 0));
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", /Złóż książkę/);
+  await s.page.locator('[data-testid="compile-images"]').waitFor({ timeout: 20000 });
+  await s.check("okno składania mówi przed pobraniem o obrazie, którego nie wczytało", { end: true });
+});
+await scene("ustawienia-obrazy", "#/ustawienia/o-projekcie", async (s) => {
+  await s.page.getByText("Obrazy w tekście", { exact: true }).first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await s.check("prywatność: obrazy w tekście");
+  await s.go("#/ustawienia/biblioteka");
+  await s.page.getByText("Pobierz bibliotekę", { exact: true }).first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await s.check("kopia biblioteki mówi, że obrazy zostają na serwerze");
+  await s.tap("button", "Pobierz");
+  await s.page.locator("[data-notice]").waitFor({ timeout: 10000 });
+  await s.check("komunikat po pobraniu kopii liczy obrazy");
+});
 await scene("zloz-dziennik", `#/z/${encodeURIComponent("Podróże")}`, async (s) => {
   await s.tap("button", "Więcej działań");
   await s.check("menu dziennika", { end: true });

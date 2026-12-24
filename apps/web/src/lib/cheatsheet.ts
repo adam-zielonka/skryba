@@ -37,8 +37,8 @@ export interface MarkdownRow {
   sample: string;
   /** Co robi z tym składanie do pliku. */
   compiled: string;
-  /** Blok, który ma z przykładu powstać. */
-  makes: Block["type"];
+  /** Blok, który ma z przykładu powstać; lista, gdy powstają różne. */
+  makes: Block["type"] | Block["type"][];
   /** Skrót, który wstawia te znaki. */
   keys?: Keys;
 }
@@ -154,6 +154,35 @@ export const MARKDOWN: MarkdownGroup[] = [
     ],
   },
   {
+    id: "skryba",
+    title: "Uwagi, przypisy i odnośniki",
+    rows: [
+      {
+        id: "uwaga",
+        name: "Uwaga na marginesie",
+        sample: "Lena otworzyła drzwi. %% Czy nie za wcześnie? %%",
+        compiled: "Dla autora: w edytorze jest wyróżniona, a listę uwag z całego tekstu pokazuje narzędzie „Uwagi”. W pliku i w widoku do czytania jej nie ma. Zamyka się ją w tym samym wierszu.",
+        makes: "paragraph",
+        keys: { mod: true, key: "/" },
+      },
+      {
+        id: "przypis",
+        name: "Przypis",
+        sample: "Kantor zamknięto w lutym[^1].\n\n[^1]: Według dziennika portu.",
+        compiled:
+          "Odsyłacz w zdaniu i treść w osobnym akapicie, pod tą samą etykietą; wstawia je razem przycisk nad tekstem. Numery liczą się same. W pliku Worda przypis staje na dole strony, a w EPUB-ie i w druku na końcu rozdziału.",
+        makes: ["paragraph", "footnotes"],
+      },
+      {
+        id: "odnosnik",
+        name: "Odnośnik do tekstu",
+        sample: "To samo miejsce co w [Latarni](skryba:tekst/latarnia).",
+        compiled: "Wstawia go przycisk nad tekstem, razem z adresem. W edytorze otwiera tamten tekst, a w pliku zostają same słowa. Tak samo traci adres odnośnik do strony w internecie.",
+        makes: "paragraph",
+      },
+    ],
+  },
+  {
     id: "kod",
     title: "Kod",
     rows: [
@@ -168,6 +197,10 @@ export const MARKDOWN: MarkdownGroup[] = [
     ],
   },
 ];
+
+/** Obraz nie ma własnego wiersza: przykład musiałby wskazywać plik, którego na serwerze autora nie ma. */
+export const MARKDOWN_IMAGE =
+  "Obraz też wstawia przycisk nad tekstem: w treści zostaje po nim znacznik ![opis](adres), a w edytorze widać go pod wierszem. W pliku staje pod akapitem, a opis jest jego tekstem zastępczym.";
 
 /** To, czego Skryba w Markdownie nie rozumie; mówi o tym jedno zdanie pod ściągą. */
 export const MARKDOWN_REST = "Tabele, przekreślenie, bloki kodu między wierszami ``` i znaczniki HTML nie mają w Skrybie znaczenia: zostają w pliku zwykłym tekstem, razem ze swoimi znakami.";
@@ -195,6 +228,13 @@ export const SHORTCUTS: ShortcutGroup[] = [
     rows: [
       { id: "bold", label: "Pogrubienie", keys: [mod("B")] },
       { id: "italic", label: "Kursywa", keys: [mod("I")] },
+      { id: "note", label: "Uwaga na marginesie", keys: [mod("/")], note: "Zaznaczone słowa stają się uwagą, a drugie naciśnięcie zdejmuje z nich znaczniki." },
+      {
+        id: "follow",
+        label: "Przejdź odnośnikiem albo do przypisu i z powrotem",
+        keys: [{ alt: true, key: "Enter" }],
+        note: "Gdy kursor stoi w odnośniku do tekstu, w odsyłaczu albo na początku przypisu.",
+      },
       { id: "undo", label: "Cofnij", keys: [mod("Z")] },
       { id: "redo", label: "Ponów", keys: [{ apple: { mod: true, shift: true, key: "Z" }, other: mod("Y") }] },
       { id: "select-all", label: "Zaznacz cały tekst", keys: [mod("A")] },

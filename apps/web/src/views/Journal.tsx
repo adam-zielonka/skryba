@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useNarrow } from "@/hooks/use-media";
 import { cn } from "@/lib/utils";
+import { WorkThumb } from "../components/TextImage.tsx";
 import { Page, PageHeader, SectionTitle } from "../components/bits.tsx";
 import { FilterNote, type Selection, SelectionBar, useSelection } from "../components/shelf.tsx";
 import { today } from "../lib/actions.ts";
@@ -66,6 +67,7 @@ function EntryRow({ work, tint, journal, selection }: { work: Work; tint: string
           {[journal, work.time, work.place, `${formatNumber(wordsOf(work))} sł.`].filter(Boolean).join(" · ")}
         </span>
       </span>
+      <WorkThumb work={work} className="mt-0.5 self-start" />
     </>
   );
   const shared = "flex w-full items-stretch gap-3 px-3 py-3 text-left transition-colors hover:bg-accent/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset";
@@ -298,6 +300,7 @@ function Calendar({ entries, tintFor, showJournal, journals, current, review }: 
                     <span className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">{excerpt(work.text, 190) || "Pusty wpis."}</span>
                     {showJournal && <span className="mt-0.5 block text-xs text-ink-3">{work.shelf}</span>}
                   </span>
+                  <WorkThumb work={work} className="mt-0.5 self-start" />
                 </a>
               ))}
             </div>

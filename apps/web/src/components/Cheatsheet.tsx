@@ -6,7 +6,7 @@ import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/kbd";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useMedia } from "@/hooks/use-media";
-import { type Keys, MARKDOWN, MARKDOWN_REST, type MarkdownRow, SHORTCUTS, type ShortcutRow, keysLabel } from "../lib/cheatsheet.ts";
+import { type Keys, MARKDOWN, MARKDOWN_IMAGE, MARKDOWN_REST, type MarkdownRow, SHORTCUTS, type ShortcutRow, keysLabel } from "../lib/cheatsheet.ts";
 import { Blocks } from "./Blocks.tsx";
 import { Modal } from "./ui.tsx";
 
@@ -119,6 +119,7 @@ export function Cheatsheet({ onClose }: { onClose(): void }) {
               </ul>
             </section>
           ))}
+          <p className={NOTE}>{MARKDOWN_IMAGE}</p>
           <p className={NOTE}>{MARKDOWN_REST}</p>
         </TabsContent>
         <TabsContent value="keys" className="flex flex-col gap-5">

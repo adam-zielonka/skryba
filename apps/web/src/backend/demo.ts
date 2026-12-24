@@ -7,6 +7,7 @@ import {
   type StoredEvent,
   type Suggestion,
   apply,
+  base64,
   cleanProposal,
   countWords,
   emptyLibrary,
@@ -18,6 +19,7 @@ import {
   textDigest,
   validate,
 } from "@skryba/core";
+import { DEMO_MAP, DEMO_SKETCH, demoImage } from "./demoImages.ts";
 import { type Backend, BackendError } from "./types.ts";
 
 /**
@@ -84,6 +86,27 @@ Sanie oddał sąsiadowi jeszcze w listopadzie. Koń, który wtedy wrócił najed
 
 Wiosną upiekł chleb w kształcie sań. Nikt go nie kupił, więc zjedli go we dwóch: on i koń.
 `;
+/**
+ * Opowiadanie w trakcie pracy: pokazuje to, co Skryba dokłada do Markdownu. Uwagi na marginesie
+ * (`%% … %%`) widać tylko w edytorze; do złożonego pliku nie trafiają. Przypisy (`[^etykieta]`
+ * i akapit `[^etykieta]: treść`) stają w pliku na końcu tekstu, ponumerowane w kolejności odsyłaczy.
+ * Obraz (`![opis](skryba:obraz/…)`) stoi w edytorze pod swoim wierszem, a złożony plik niesie go w sobie.
+ */
+const KARTOGRAF = `Kartograf rysował wyspy, których nikt nie widział. %% sprawdzić, czy w tamtym stuleciu mówiono już „kartograf” %% Twierdził, że mapa bez jednego błędu jest podejrzana, bo znaczy, że ktoś coś na niej ukrył.[^mapy]
+
+![Mapa kartografa: wyspa z poziomicami, kurs statku i druga wyspa narysowana przerywaną kreską](skryba:obraz/${DEMO_MAP})
+
+%% Tu brakuje sceny z kapitanem: po co w ogóle przyszedł po mapę? Dopisać, zanim tekst pójdzie do redakcji. %%
+
+Kapitan zapłacił z góry i odpłynął. Wrócił po roku, z pustymi rękami i z pretensją.
+
+— Tej wyspy tam nie ma — powiedział.
+
+— Oczywiście, że nie ma — odparł kartograf. — Inaczej dawno by ją ktoś znalazł.[^wyspa]
+
+[^mapy]: Dawni rysownicy map zostawiali na nich zmyślone miejsca, żeby poznać, kto od nich przepisuje. Ten sam chwyt wraca w [Zasadach świata](skryba:tekst/kp-zasady).
+
+[^wyspa]: W pierwszej wersji kapitan wyspę znajdował. Opowiadanie było o połowę krótsze i o połowę gorsze.`;
 
 /** Książka pokazowa: krótkie rozdziały, żeby było widać konspekt, części i etapy pracy. */
 const BOOK = "Kantor pamięci";
@@ -237,6 +260,16 @@ const DZIENNIK: { id: string; shelf: string; title: string; daysAgo?: number; ye
   { id: "pod6", shelf: "Podróże", title: "Sieci", daysAgo: 218, time: "11:20", place: "hel, stary port", text: `Rybak naprawia sieć i liczy oczka półgłosem, jakby powtarzał coś, czego nie wolno pomylić.` },
   { id: "pod7", shelf: "Podróże", title: "Klif po deszczu", daysAgo: 133, time: "17:05", place: "Rozewie, pod latarnią", text: `Glina na ścieżce trzyma buty jak ktoś, kto nie chce się pożegnać. Z góry widać, gdzie kończy się piasek, a zaczyna cierpliwość.` },
   { id: "pod8", shelf: "Podróże", title: "Bulwar", daysAgo: 132, time: "20:15", place: "Gdynia, bulwar", text: `Ławki ustawione twarzą do wody, jakby wszyscy czekali na ten sam seans. Chłopiec karmi mewy okruchami i rachunkiem z kawiarni.` },
+  // Wpis z obrazem: lista dziennika pokazuje przy nim małą ilustrację, a złożony dziennik niesie rysunek w sobie.
+  {
+    id: "pod9",
+    shelf: "Podróże",
+    title: "Szkic z falochronu",
+    daysAgo: 2,
+    time: "17:40",
+    place: "Hel, falochron",
+    text: `Rysowałem, dopóki było co widać: latarnię na cyplu, dwie łodzie i słońce, które siadało na wodzie szybciej, niż umiem prowadzić kreskę.\n\n![Szkic z notesu: latarnia na cyplu, dwie łodzie i słońce nisko nad wodą](skryba:obraz/${DEMO_SKETCH})\n\nNa papierze wszystko jest bliżej niż naprawdę.`,
+  },
   { id: "cod1", shelf: "Codziennik", title: "", daysAgo: 0, time: "07:15", text: `Dwie strony przed śniadaniem. Rozdział czwarty wreszcie ruszył, kiedy przestałem tłumaczyć, a zacząłem pokazywać.` },
   { id: "cod2", shelf: "Codziennik", title: "Dzień bez pisania", daysAgo: 1, text: `Nic nie napisałem i nie mam z tego powodu wyrzutów. Za to długi spacer i jedno zdanie zapisane na paragonie.` },
   { id: "cod3", shelf: "Codziennik", title: "Wdzięczność", daysAgo: 30, text: `Za ciszę w czytelni. Za ołówek, który nie skrzypi. Za to, że ktoś oddał mój zgubiony notes.` },
@@ -299,6 +332,16 @@ function coverImage(): string {
   pen.font = "46px Georgia, 'Times New Roman', serif";
   pen.fillText("Autor Pokazowy", COVER.width / 2, 1650);
   return canvas.toDataURL("image/jpeg", 0.86);
+}
+
+/** Adres rysunku z pamięci; gdzie przeglądarka go nie da (albo nie umie), rysunek jedzie w samym adresie. */
+function pictureUrl(image: Uint8Array): string {
+  try {
+    if (typeof URL.createObjectURL === "function") return URL.createObjectURL(new Blob([image as Uint8Array<ArrayBuffer>], { type: "image/png" }));
+  } catch {
+    /* niżej */
+  }
+  return `data:image/png;base64,${base64(image)}`;
 }
 
 const ZAPISEK = `Zdanie na początek rozdziału: „Najtrudniej jest zgasić światło, które samemu się zapaliło.”`;
@@ -421,6 +464,7 @@ function seed(): AnyDraftEvent[] {
     event(ago(60 * 26 - 4), "iPhone", "work.revised", { workId: "latarnik", revisionId: "l4", baseRevisionId: "l3", text: LATARNIK_3, origin: "editor", seconds: 95 }),
     event(ago(DAY * 20), "Mac", "work.created", { workId: "zegarmistrz", revisionId: "z1", title: "Zegarmistrz", shelf: "Opowiadania", date: null, text: MALE, origin: "editor", status: "draft" }),
     event(ago(DAY * 12), "Mac", "work.created", { workId: "zimy", revisionId: "zi1", title: "Dwie zimy", shelf: "Opowiadania", date: null, text: DWIE_ZIMY, origin: "editor", status: "draft" }),
+    event(ago(DAY * 12), "Mac", "work.created", { workId: "kartograf", revisionId: "kg1", title: "Kartograf", shelf: "Opowiadania", date: null, text: KARTOGRAF, origin: "editor", status: "draft" }),
     event(ago(DAY * 30), "Mac", "work.created", { workId: "tesknota", revisionId: "t1", title: "Latarnia tęsknoty", shelf: "Pomysły", date: null, text: POMYSL, origin: "editor", status: "idea" }),
     event(ago(DAY * 14), "iPhone", "work.created", { workId: "dni", revisionId: "d1", title: "Wypożyczalnia dni", shelf: "Pomysły", date: null, text: POMYSL_2, origin: "capture", note: "Z zapisku (tekst)", status: "idea" }),
   ];
@@ -856,6 +900,11 @@ export function createDemoBackend(): Backend {
       if (sha === COVER.sha && !blobs.has(sha)) {
         const image = coverImage();
         if (image) blobs.set(sha, image);
+      }
+      // Rysunki wstawione do przykładowych tekstów też.
+      if (!blobs.has(sha)) {
+        const image = demoImage(sha);
+        if (image) blobs.set(sha, pictureUrl(image));
       }
       return blobs.get(sha) ?? "";
     },

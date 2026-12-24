@@ -39,7 +39,8 @@ Interfejs i komunikaty są po polsku.
 - Karta postaci albo miejsca to notatka książki z polem `card` (`work.created`, `work.updated`); nazwą jest
   tytuł tekstu, a `aliases` to inne nazwy (najwyżej `MAX_ALIASES`). Kartą jest tylko notatka książki
   (`cardKindOf` w `packages/core/src/cards.ts`): po zmianie roli albo zbioru oba pola czekają przy tekście,
-  a widoki i wyszukiwarka ich nie biorą. Gdzie nazwa pada w rękopisie, liczy `castOf` na urządzeniu; nic
+  a widoki i wyszukiwarka ich nie biorą. Gdzie nazwa pada w rękopisie, liczy `castOf` na urządzeniu (z kopii
+  rozdziału bez uwag, adresów i odsyłaczy: `readableCopy`, tej samej długości co rozdział); nic
   z tego nie idzie do Claude ani do dziennika. Rdzenie daje stemmer wyszukiwarki, ale wspólny rdzeń to za mało
   („Adam” przy „Ada”), więc o formie rozstrzyga też końcówka (`plausible`); nazwa z kilku słów liczy się tylko
   jako całość, a gdzie pasuje kilka nazw, wygrywa najdłuższa. Wielka litera ma znaczenie: nazwa pisana na
@@ -98,7 +99,8 @@ Interfejs i komunikaty są po polsku.
   Jedno słowo to rodzina form (`scanReplace` na `stemsOf`): ten sam rdzeń główny to forma pewna, a rdzeń
   dodatkowy albo ruchome „e” („Marcie”, „Pawła”) forma niepewna (`maybe`), wyłączona, dopóki autor jej nie
   włączy; `marksOf` rozdziela słowa różne tylko polskim znakiem. Kilka słów to fraza szukana dosłownie.
-  Kod, adresy i znaczniki HTML zasłania `maskLiterals`: kopia tekstu tej samej długości, więc położenia
+  Kod, adresy, znaczniki HTML i etykiety przypisów zasłania `maskLiterals` (uwagi, treść przypisów i opisy
+  obrazów zostają do zamiany): kopia tekstu tej samej długości, więc położenia
   z kopii są położeniami w tekście. Wszystko tam jest liniowe (pętle zamiast wyrażeń, które by się cofały);
   pilnuje tego test z długą książką i złośliwymi wierszami w `replace.test.ts`. `proposeForm` celowo zwraca
   `null`, gdy końcówki nie da się przenieść bez zgadywania pisowni: zła końcówka w czterdziestu rozdziałach
@@ -470,8 +472,8 @@ Interfejs i komunikaty są po polsku.
   tekstów zbioru i zbiory puste; plik tekstu niesie chwilę powstania (`created`), a plik zapisku chwilę
   złapania (`captured`). Wyrażenia czytające pliki muszą być liniowe: plik bywa dowolnie duży i dziwny,
   a zamrożona karta to utracone okno wgrywania (test z długim ciągiem odstępów w `portable.test.ts`).
-  Z Worda nie przechodzą przypisy, obrazy ani układ tabel; `docxOmissions` je liczy, a okno wgrywania
-  mówi o nich przy pliku, zanim cokolwiek wejdzie do biblioteki. Dokument ze śledzeniem zmian czyta się
+  Z Worda nie przechodzą obrazy, układ tabel ani przypisy, których treści nie dało się odczytać;
+  `docxOmissions` je liczy, a okno wgrywania mówi o nich przy pliku, zanim cokolwiek wejdzie do biblioteki. Dokument ze śledzeniem zmian czyta się
   w postaci po zmianach, a pusty akapit jest odstępem tylko tam, gdzie nie robi go każdy akapit.
 - Wgrywanie plików w aplikacji (`apps/web/src/lib/files.ts`, okno `views/Import.tsx`) to zwykłe zdarzenia
   z kolejki urządzenia (`work.created` z pochodzeniem `import`), nigdy zapis obok dziennika. Niczego nie
@@ -503,6 +505,100 @@ Interfejs i komunikaty są po polsku.
   (`formatSpec`), z tym samym rozumieniem wyróżnień co składanie (`emphasisSpans`). Żadne działanie
   paska nie kasuje zaznaczonego tekstu. Wyróżnienie nie przechodzi przez granicę akapitu (parser składania
   go tam nie rozumie), więc zaznaczenie przez kilka akapitów dostaje znaczniki w każdym z osobna.
+- Znaczniki, które Skryba dokłada do Markdownu albo czyta po swojemu, zna jedno miejsce:
+  `packages/core/src/markup.ts`. Pytają je wszyscy, którzy muszą się zgadzać co do tego, gdzie znacznik
+  stoi: składanie (`manuscript.ts`), typografia, narzędzie stylu, wyszukiwarka, edytor i listy. Nic tam
+  nie jest wyrażeniem regularnym z cofaniem: wiersz czyta się raz, od lewej (`scanLine` dla kodu i uwag,
+  `scanMarks` dla kodu, odsyłaczy, odnośników i obrazów), najbliższy znak zamykający szuka się raz na
+  odcinek, a kawałki zbiera lista. Edytor liczy to przy pisaniu, więc nowy znacznik dostaje test z długim
+  ciągiem znaków (`markup.test.ts`, miara to `process.cpuUsage`, nie zegar). Kolejność od lewej rozstrzyga,
+  co czym jest: kod otwarty przed uwagą chowa jej znaczniki i odwrotnie, a w kodzie nic nie jest znacznikiem.
+- Uwaga na marginesie to `%% treść %%` zamknięta w tym samym wierszu (niedomknięta jest zwykłym tekstem,
+  więc pomyłka nie chowa reszty akapitu). Do złożonego pliku i do `Blocks` nie trafia: `withoutNotes`
+  zdejmuje ją razem z odstępem, a wiersz, z którego nic nie zostało, znika cały (`null`), żeby nie dzielił
+  akapitu. Kto liczy coś na wierszu i potrzebuje tych samych położeń, bierze `blankNotes` albo `blankMarkup`
+  (spacje w miejscu znaczników); typografia ma uwagę za dosłowną (`literal`, `insideNote` przy pisaniu).
+  Słowa: `countWords` liczy wszystko, co autor napisał, razem z uwagami (stopka edytora, cele, statystyki,
+  ślad pisania w `apply`), a `countReaderWords` to, co trafi do pliku (okno składania); `excerpt` uwag nie
+  pokazuje. Markdown jednego tekstu (`fileBody`) i kopia biblioteki niosą uwagi bez zmian. Lista uwag to
+  `components/NotesPanel.tsx`; narzędzie jest w pasku tylko wtedy, gdy tekst ma uwagę. Skrót Ctrl/⌘ + /.
+- Przypis to odsyłacz `[^etykieta]` i akapit `[^etykieta]: treść`, który kończy pusty wiersz albo następny
+  przypis. Gdzie się kończy, mówi `lineReader`, tym samym kodem dla składania i edytora. Numer wynika
+  z kolejności pierwszych odsyłaczy, od jedynki w każdym rozdziale; przypisy rozdziału to blok `footnotes`,
+  zawsze ostatni. Odsyłacz bez treści zostaje w pliku dosłownie, treść bez odsyłacza i druga treść o tej
+  samej etykiecie do pliku nie trafiają, a odsyłacz w treści przypisu nie działa: edytor pokazuje każdy
+  z tych przypadków napisem (`FOOTNOTE_PROBLEMS`), a okno składania liczy je przed pobraniem. W EPUB
+  przypis i odsyłacz wskazują na siebie (`NotePlace`), w DOCX to części `word/footnotes.xml`
+  i `word/settings.xml` oraz dwa style, dokładane tylko wtedy, gdy przypisy są (dokument bez nich jest
+  taki jak dotąd); Word numeruje sam przez cały dokument, więc drugi odsyłacz do tego samego przypisu
+  jest zwykłą cyfrą w indeksie górnym. W jednym pliku Markdown numery idą przez całą książkę (`shift`).
+  Z Worda przypisy dolne i końcowe wchodzą w tej samej postaci (`noteContents` w `portable.ts`).
+  Nowy rodzaj bloku albo kawałka wiersza trzeba dopisać w czterech miejscach składania (`compileMarkdown`,
+  `blocksToHtml`, `docxFiles`, `typesetBlocks`) i w `components/Blocks.tsx`, z którego czytają podglądy.
+- Odnośnik do innego tekstu to zwykły odnośnik Markdownu z adresem `skryba:tekst/<identyfikator>`
+  (`workAddress`, `linkedWork`, `workLink`; identyfikator jest zakodowany, bo bywa dowolnym napisem).
+  Wskazuje identyfikator, więc przeżywa zmianę tytułu. Dokąd prowadzi i kto prowadzi do tekstu, liczy
+  `packages/core/src/links.ts` (`linkTarget`: jest, w koszu, nie ma; `linkingWorks` dla „Szczegółów
+  tekstu”). Składanie zostawia sam tekst odnośnika. W edytorze (`markupField` w `components/Editor.tsx`)
+  identyfikator jest schowany za wielokropkiem i odsłania się, gdy stanie w nim kursor; „znajdź i zamień”
+  nie zmienia adresów (`keepAddresses`), a Backspace tuż za odnośnikiem zdejmuje go w całości i zostawia
+  słowa (`unlink`), bo połowa odnośnika z odsłoniętym identyfikatorem to śmieci w tekście. Przejście:
+  przycisk za odnośnikiem (`OpenLink`), klik z Ctrl/⌘ i Alt + Enter; o bibliotece edytor wie tyle, ile
+  poda mu `linkActions`, a po jej zmianie dostaje `refreshLinks`. Wybór tekstu to `components/LinkPicker.tsx`.
+  Wyszukiwarka indeksuje treść bez adresów (`blankAddresses`) i wycina je z pokazywanych fragmentów.
+- Wgrywanie kopii biblioteki daje tekstom nowe identyfikatory, więc `ImportRun` przepisuje odnośniki:
+  przy zakładaniu tekstu na cele już znane i jeszcze raz po ostatnim pliku (`relinkRest`, zwykłe
+  `work.revised` z pochodzeniem `import`). Odnośnik, którego dawny identyfikator jest tu żywym tekstem,
+  zostaje. `comparable` porównuje treść bez celów odnośników (`withoutLinkTargets`): inaczej ta sama kopia
+  wgrana drugi raz wyglądałaby na inną treść. Ceną jest to, że plik różniący się tylko celem odnośnika
+  uchodzi za już obecny.
+- Działanie paska, które w danym miejscu nic by nie zmieniło (przypis albo odnośnik w kodzie), nie może
+  milczeć: `formatPlan` i `linkSpec` w `lib/format.ts` oddają wtedy zdanie dla autora zamiast zmiany,
+  a pasek pokazuje je jako komunikat. O tym, czy wstawka zadziała, rozstrzyga próba tym samym czytnikiem
+  (`markupOf` na treści po zmianie), nie osobne reguły.
+- Obraz w tekście to znacznik `![opis](skryba:obraz/<skrót>)`: skrót to SHA-256 pliku w składzie serwera,
+  tym samym co kartki i nagrania zapisków (`POST /api/blobs`), więc obraz nie ma własnego zdarzenia.
+  Znacznik zna `markup.ts` (`imageMark`, `linkedImage`, `imagesOf`; `shownImages` to te, które zobaczy
+  czytelnik: poza kodem i uwagami). Drugą postacią tego samego adresu jest `/api/blobs/<skrót>`: tak zdjęcia
+  wstawiał import Dziennika Apple, a tych wpisów nikt nie przepisuje. Obie rozumie `imageLinkOf`, więc nowe
+  miejsce, które szuka obrazów w tekście, pyta je albo `mayHaveImages`, nie sam `IMAGE_LINK`. Obraz nie jest częścią zdania: składanie wyjmuje go z wiersza
+  (`splitImages`) i stawia osobnym blokiem `image` pod akapitem, w którym stał, a w treści przypisu zostaje
+  po nim sam opis. Tekst z samym obrazem nie jest pusty (`hasReaderText`), a `excerpt` pokazuje jego opis.
+  Na liście wpisów dziennika pierwszy obraz tekstu jest małą ilustracją (`WorkThumb`).
+- Plik obrazu przygotowuje urządzenie (`prepareImage` w `apps/web/src/lib/images.ts`, zasady w `imagePlan`
+  w `packages/core/src/images.ts`): dłuższy bok najwyżej `TEXT_IMAGE_MAX_SIDE`, nigdy w górę; zdjęcie jest
+  zapisywane od nowa jako JPEG (obrócone tak, jak je zrobiono, bez metadanych aparatu), a mały PNG albo GIF
+  idzie bez zmian. Pliki mają własną kolejkę, osobną od kolejki zmian (`sync.ts` o obrazach nie wie):
+  `skryba.image.<skrót>` w IndexedDB czeka na wysłanie, także po zamknięciu karty, a po wysłaniu zostaje
+  kopia `skryba.image-kept.<chwila>.<skrót>`, najwyżej `KEEP_MAX`, żeby autor widział swój obraz bez sieci.
+  Źródłem prawdy jest skład serwera. Kto pokazuje obraz, pyta `openImage` (kopia z urządzenia, inaczej
+  serwer) i mówi, gdy pliku nie da się wczytać: edytor w `ImageWidget` (`components/editorImages.ts`),
+  podgląd i listy w `components/TextImage.tsx`. Plików w składzie serwer dziś nie usuwa.
+- W edytorze obraz rysuje widżet blokowy pod wierszem ze znacznikiem. Ten sam obraz zostaje tym samym
+  elementem (`eq`, a przy zmianie opisu `updateDOM`): inaczej każda litera opisu rysowałaby obraz od nowa.
+  Skrót pliku jest schowany jak identyfikator odnośnika, „znajdź i zamień” go nie zmienia (`keepAddresses`),
+  a usunięcie, które uszkodziłoby znacznik (Backspace tuż za nim, Delete tuż przed nim, wycięcie obejmujące
+  jego część), zdejmuje obraz w całości (`unlink`). Wstawienie (`imageSpec` w `lib/format.ts`) robi z obrazu
+  osobny akapit z kursorem w opisie: pod wierszem z kursorem, a gdy kursor stoi na samym początku wiersza,
+  nad nim (tylko tak obraz trafia na początek tekstu). Pola wyboru pliku i aparatu to
+  `components/ImageInsert.tsx`; pozycja menu z aparatem jest tylko na ekranie dotykowym.
+- Złożony plik niesie obrazy w sobie, więc okno składania najpierw je wczytuje (`useBookPictures`
+  w `components/BookPictures.tsx`): do `AUTO_IMAGES` samo, powyżej pyta, a EPUB, DOCX, druk i HTML czekają
+  na komplet. Bajty idą polem `BookSource.images`; pliki dokładają `epubMedia` i `docxMedia`, strona HTML
+  do pobrania niesie obrazy jako adresy `data:`, a podgląd w oknie dostaje adresy `blob:` (`addresses`
+  w `compileHtml`). Obraz, którego nie udało się wczytać, zostawia w pliku swój opis (bez opisu nic) i okno
+  mówi o tym przed pobraniem. Markdown zostawia znacznik bez zmian. Kopia biblioteki (`libraryFiles`) plików
+  obrazów nie niesie: mówią o tym opis w Ustawieniach i komunikat po pobraniu kopii.
+- Uwagi, przypisy i adresy idą do Claude razem z tekstem. Co znaczą, mówi mu stała `MARKS` w `ai.ts`,
+  dołączona do poleceń korekty, spójności, pytania i propozycji opisu; nowe narzędzie, które dostaje cały
+  tekst, też ją dostaje, a nowy znacznik dopisuje się w niej.
+- Obraz z tekstu nie trafia do Claude: narzędzia wysyłają tekst literami, a obraz buduje tylko
+  `transcribePhotos`, z plików zapisku. Pilnuje tego test w `apps/server/test/ai.test.ts` (każde narzędzie,
+  które dostaje tekst, wysyła same bloki `text`); nowe wywołanie Claude z treścią tekstu ma przez niego przejść.
+- Pasek formatowania pod nagłówkiem tekstu (`FormatBar` ze `stacked`) na wąskim ekranie układa się w dwa
+  rzędy, zamiast przewijać się w bok: formatowanie i cofanie w pierwszym, znaczniki Skryby i wstawki
+  w drugim. Nowy przycisk trafia do swojej grupy, a pasek trzeba potem zmierzyć na 320 px.
+- Obrazy wersji pokazowej (`apps/web/src/backend/demoImages.ts`) są rysowane w kodzie, nie są zdjęciami.
 - Wersja zapisana na życzenie autora (Ctrl/⌘S, „Zapisz wersję”) kończy scalanie autozapisów
   (`keepLast` w `sync.ts`): inaczej następny autozapis zastąpiłby ją w kolejce, zanim wyjdzie, a nazwa
   wersji wskazywałaby coś, czego nie ma.
@@ -531,9 +627,9 @@ Interfejs i komunikaty są po polsku.
   zajmują, mówi `GET /api/storage` (`apps/server/src/storage.ts`, kształt w `packages/core/src/api.ts`) i grupa
   „Miejsce na dysku” w Ustawienia → Biblioteka (`StorageGroup`; `summarizeStorage` w `apps/web/src/lib/storage.ts`,
   rozmiary przez `formatBytes` z `lib/bytes.ts`). Sprawozdanie ma odpowiadać od razu, więc nie czyta dziennika:
-  zapiski i teksty bierze ze stanu w pamięci, pliki z tabeli `blobs`, a odnośników `/api/blobs/<sha>` w treści
-  (tak import Dziennika Apple wstawia zdjęcia do wpisów) szuka raz dla każdego obiektu, bo `apply` zostawia
-  nietknięte teksty tymi samymi obiektami. Plik liczy się raz, pod najmocniejszym ze stanów (czeka, odłożony,
+  zapiski i teksty bierze ze stanu w pamięci, pliki z tabeli `blobs`, a adresów obrazów w treści, w obu
+  postaciach (`linkedBlobs`; także w stronach dodatkowych książki i jej migawek), szuka raz dla każdego obiektu,
+  bo `apply` zostawia nietknięte teksty tymi samymi obiektami. Plik liczy się raz, pod najmocniejszym ze stanów (czeka, odłożony,
   odrzucony, w treści tekstu, okładka książki albo jej migawki, bez wskazania). „Bez wskazania” nie znaczy „wolno usunąć”: usuwanie musiałoby
   sprawdzić także starsze wersje tekstów w dzienniku (przywrócenie wersji przywraca odnośnik), `capture.added`
   w kolejkach urządzeń (plik wychodzi przed zdarzeniem), `capture.restored` na odrzuconym zapisku, zapiski
@@ -567,18 +663,20 @@ Interfejs i komunikaty są po polsku.
   (treść edytora, jej zapis, zakres zaznaczenia z `EditorHandle.range`); to, co autor dopisał przed
   działaniem, idzie najpierw zwykłą wersją. Przy dołączaniu etykiety idą za treścią, tamten tekst trafia do
   kosza, a tekstu z dwiema wersjami (`conflict`) dołączyć się nie da: druga wersja zostałaby tylko w historii
-  tekstu z kosza.
+  tekstu z kosza. Treść przypisu idzie za odsyłaczem (`settleNotes`; w obu częściach, gdy obie go mają),
+  a przy dołączaniu ta sama etykieta z inną treścią dostaje wolną (`withFreeLabels`). Cięcie w środku uwagi
+  albo treści przypisu nie jest traktowane osobno: zostaje tam, gdzie autor je postawił.
 - „Obok” (`components/BesidePanel.tsx`) pokazuje przy edytorze drugi tekst albo streszczenie, tylko do
   czytania, złożone jak plik (`parseBlocks`, `typesetBlocks`, `Blocks`). Co stało obok którego tekstu, pamięta
   urządzenie (`lib/beside.ts`, klucz `skryba.beside`, ostatnie 80 par); para, której tekst zniknął, jest
   zapominana, a panel mówi dlaczego. Panel nie otwiera się sam.
 - Widok do czytania (`components/ReadingView.tsx`) to warstwa nad edytorem ze stanem w `WorkView`, bez adresu:
   dostaje treść edytora z chwili otwarcia, nagłówek i wiersz godziny z miejscem bierze z `workSource`
-  (`views/Compile.tsx`), a skład z ustawień urządzenia. Każdy blok ma własną ramkę z `data-read` i własne
-  `<Blocks blocks={[block]}>`, żeby dało się wyróżnić czytany akapit; gdy `Blocks` zacznie zależeć od całej
-  listy bloków (numery przypisów), trzeba mu podać całość i wskazać blok inaczej.
+  (`views/Compile.tsx`), a skład z ustawień urządzenia. Każdy blok ma własną ramkę z `data-read`, żeby dało
+  się wyróżnić czytany akapit. Bloki idą do `Blocks` wszystkie naraz, bo numery przypisów i ich odsyłacze
+  liczą się z całej listy; ramkę dokłada `wrap`.
 - Czytanie na głos. Co i w jakich kawałkach idzie do głosu, liczy `packages/core/src/speech.ts` (bez znaczników,
-  adres jako „odnośnik”, kawałki do `SPEECH_PIECE` znaków, wyrażenia liniowe). Głosem steruje `createReader`
+  uwag, numerów i treści przypisów oraz obrazów, adres jako „odnośnik”, kawałki do `SPEECH_PIECE` znaków, wyrażenia liniowe). Głosem steruje `createReader`
   z `apps/web/src/lib/speech.ts` i używa tylko `speak` i `cancel`: wstrzymanie to `cancel` z zapamiętanym
   miejscem, bo `pause` i `resume` przeglądarek zawodzą. Jedna wypowiedź naraz, następna z `onend`; pierwsze
   `speak` musi paść wprost z naciśnięcia (iPhone), a po `cancel` nowa wypowiedź rusza po `RESTART_MS` (Safari).
@@ -587,7 +685,7 @@ Interfejs i komunikaty są po polsku.
   ekranu nie ma głosów: testy biorą `test/fake-speech.ts`, a sceny `fakeVoices` w `scenes.mjs`.
 - Ściąga Markdownu i skrótów (`components/Cheatsheet.tsx`) pokazuje dane z `apps/web/src/lib/cheatsheet.ts`:
   nowa składnia to nowy wiersz w `MARKDOWN`, nowy skrót to wiersz w `SHORTCUTS`. Przykład wiersza okno składa
-  prawdziwym parserem, a `test/cheatsheet.test.tsx` pilnuje, żeby dał blok, który wiersz zapowiada (`makes`),
+  prawdziwym parserem, a `test/cheatsheet.test.tsx` pilnuje, żeby dał blok albo bloki, które wiersz zapowiada (`makes`),
   i żeby każdy skrót miał tam sprawdzenie w aplikacji (`PROOFS`) albo wskazane sprawdzenie w przeglądarce
   (`ELSEWHERE`). Klawisze zapisuje `keysLabel` (⌘, ⇧, ⌥ na komputerach Apple). Na urządzeniu obsługiwanym
   tylko palcem lista skrótów czeka na życzenie autora.

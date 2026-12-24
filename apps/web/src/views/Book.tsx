@@ -480,7 +480,12 @@ function Reading({ book }: { book: Manuscript }) {
                 <span className="text-muted-foreground">{item.number}.</span> {item.work.title || "Bez tytułu"}
               </a>
             </h2>
-            {item.work.text.trim() ? <Blocks blocks={parsed.get(item.work.id) ?? []} /> : <p className="text-ink-3 italic">Ten rozdział jest jeszcze pusty.</p>}
+            {(parsed.get(item.work.id)?.length ?? 0) > 0 ? (
+              <Blocks blocks={parsed.get(item.work.id) ?? []} />
+            ) : (
+              // Rozdział z samymi uwagami na marginesie nie jest pusty dla autora, ale czytelnik nie zobaczy w nim nic.
+              <p className="text-ink-3 italic">{item.work.text.trim() ? "W tym rozdziale są na razie same uwagi na marginesie." : "Ten rozdział jest jeszcze pusty."}</p>
+            )}
           </section>
         ),
       )}

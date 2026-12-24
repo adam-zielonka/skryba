@@ -129,3 +129,10 @@ test("dziwny i bardzo długi tekst liczy się szybko", () => {
   for (const piece of out) assert.ok(piece.text.length <= SPEECH_PIECE);
   assert.ok(Date.now() - started < 4000, `trwało ${Date.now() - started} ms`);
 });
+
+test("przypisy, uwagi i obrazy: głos czyta same zdania", () => {
+  const text = `Zdanie z przypisem[^1] idzie dalej[^1]. %% sprawdzić datę %%\n\n![mapa portu](skryba:obraz/${"a".repeat(64)})\n\nDrugi akapit.\n\n[^1]: Treść przypisu.\n`;
+  assert.deepEqual(spoken(text), ["Zdanie z przypisem idzie dalej.", "Drugi akapit."]);
+  // Numer bloku dalej wskazuje akapit, który widać: obraz jest między nimi.
+  assert.deepEqual(pieces(text).map((piece) => piece.block), [0, 2]);
+});

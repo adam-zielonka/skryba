@@ -28,7 +28,7 @@ import {
   Type,
   Undo2,
 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AI_EFFORTS,
   AI_EFFORT_LABEL,
@@ -81,6 +81,7 @@ import { libraryArchive } from "../lib/files.ts";
 import { useShell } from "../shell/context.ts";
 import { BackendError } from "../backend/types.ts";
 import { formatRelative, plural, pluralForm } from "../lib/history.ts";
+import { imageShas, waitingImages, watchImages } from "../lib/images.ts";
 import type { KeptUsage } from "../lib/kept.ts";
 import { type StorageLine, deviceStorage, summarizeStorage } from "../lib/storage.ts";
 import { KIND_META, titleOf } from "../lib/meta.ts";
@@ -599,6 +600,8 @@ function Writing({ library }: { library: Library }) {
 
 function Device() {
   const { link, pendingCount } = useSync();
+  // Plik obrazu wstawionego do tekstu wychodzi własną kolejką, nie razem ze zmianami.
+  const pictures = useSyncExternalStore(watchImages, waitingImages);
   const [device, setDevice] = useState(deviceName);
   const connection = link === "online" ? "Połączono z serwerem" : link === "auth" ? "Logowanie wygasło" : "Brak połączenia z serwerem";
   return (
@@ -630,6 +633,11 @@ function Device() {
       <Row title="Niewysłane zmiany" hint={pendingCount > 0 ? "Nie czyść danych przeglądarki, dopóki się nie wyślą." : "Wszystkie zmiany są na serwerze."}>
         <span className="text-sm font-medium tabular-nums">{pendingCount}</span>
       </Row>
+      {pictures > 0 && (
+        <Row title="Obrazy czekające na wysłanie" hint="Pliki obrazów wstawionych do tekstów są na razie tylko na tym urządzeniu. Nie czyść danych przeglądarki, dopóki się nie wyślą.">
+          <span className="text-sm font-medium tabular-nums">{pictures}</span>
+        </Row>
+      )}
       <KeptHistoryRow />
       <Row
         title="Wejście z innych aplikacji"
@@ -703,7 +711,13 @@ function LibrarySection({ library, shelves }: { library: Library; shelves: Shelf
     const archive = libraryArchive();
     saveFile(archive.name, new Blob([archive.data], { type: "application/zip" }));
     const captures = archive.captures > 0 ? ` i ${plural(archive.captures, "zapisek", "zapiski", "zapisków")}` : "";
-    sync().notify(`Kopia biblioteki: ${plural(archive.works, "tekst", "teksty", "tekstów")}${captures} w pliku ${archive.name}.`);
+    // Pliki obrazów leżą na serwerze i do kopii nie trafiają; autor ma to usłyszeć wtedy, gdy kopia powstaje.
+    const pictures = imageShas(live.map((work) => work.text)).length;
+    const left =
+      pictures > 0
+        ? ` ${plural(pictures, "obraz", "obrazy", "obrazów")} z tekstów ${pluralForm(pictures, "zostaje", "zostają", "zostaje")} na serwerze: w kopii ${pluralForm(pictures, "jest po nim znacznik", "są po nich znaczniki", "są po nich znaczniki")} z opisem.`
+        : "";
+    sync().notify(`Kopia biblioteki: ${plural(archive.works, "tekst", "teksty", "tekstów")}${captures} w pliku ${archive.name}.${left}`);
   };
   return (
     <>
@@ -737,7 +751,7 @@ function LibrarySection({ library, shelves }: { library: Library; shelves: Shelf
       <Group title="Kopia i pliki">
         <Row
           title="Pobierz bibliotekę"
-          hint="Wszystkie teksty jako pliki Markdown w jednym archiwum zip: katalog na każdy zbiór, zapiski z Zebranych i spis zbiorów. W kopii nie ma tekstów z kosza; historia wersji, zdjęcia, nagrania i okładki książek zostają na serwerze."
+          hint="Wszystkie teksty jako pliki Markdown w jednym archiwum zip: katalog na każdy zbiór, zapiski z Zebranych i spis zbiorów. W kopii nie ma tekstów z kosza; historia wersji, zdjęcia i nagrania zapisków, okładki książek oraz obrazy wstawione do tekstów zostają na serwerze. Po obrazie jest w pliku tekstu jego znacznik z opisem."
         >
           <Button variant="outline" size="sm" onClick={download}>
             <Download /> Pobierz
@@ -868,7 +882,7 @@ function StorageGroup() {
             )}
             {(state("text") > 0 || state("loose") > 0 || report.files.missing > 0 || report.files.stray.files > 0) && (
               <div className="mt-2 flex flex-col gap-1 text-[0.8125rem] leading-relaxed text-muted-foreground">
-                {state("text") > 0 && <p>„W treści tekstu” to zdjęcia wstawione do wpisów przy imporcie: nie mają zapisku, ale tekst je pokazuje.</p>}
+                {state("text") > 0 && <p>„W treści tekstu” to obrazy wstawione w edytorze albo na stronach książki i zdjęcia z importu dziennika: nie mają zapisku, ale tekst je pokazuje.</p>}
                 {state("loose") > 0 && (
                   <p>„Bez zapisku” znaczy, że na plik nie wskazuje dziś żaden zapisek, bieżąca treść tekstu ani okładka książki. Starszych wersji tekstów to zestawienie nie sprawdza.</p>
                 )}
@@ -1349,7 +1363,7 @@ function About() {
         {/* Opis ma zgadzać się z tym, co serwer naprawdę wysyła: trasy narzędzi w `apps/server/src/http.ts` i zapiski w `captures.ts`. */}
         <Row
           title="Claude"
-          hint="Do Claude trafia to, co wyślesz narzędziem. Korekta, pytanie do tekstu i spójność wysyłają otwarty tekst, słownik — słowo ze zdaniem, w którym stoi. Dopytanie niesie też wcześniejsze pytania i odpowiedzi z tej samej rozmowy. Propozycja tytułu, streszczenia i etykiet wysyła otwarty tekst z jego tytułem i etykietami oraz nazwy etykiet używanych w bibliotece. Spójność dołącza inne teksty ze zbioru, gdy zaznaczysz porównanie z nimi. Część próśb niesie też kilka zdań o autorze z konfiguracji serwera. Narzędzie „Styl” liczy tekst na urządzeniu i niczego nie wysyła."
+          hint="Do Claude trafia to, co wyślesz narzędziem. Korekta, pytanie do tekstu i spójność wysyłają otwarty tekst, słownik — słowo ze zdaniem, w którym stoi. Tekst idzie cały, razem z uwagami na marginesie i przypisami. Dopytanie niesie też wcześniejsze pytania i odpowiedzi z tej samej rozmowy. Propozycja tytułu, streszczenia i etykiet wysyła otwarty tekst z jego tytułem i etykietami oraz nazwy etykiet używanych w bibliotece. Spójność dołącza inne teksty ze zbioru, gdy zaznaczysz porównanie z nimi. Część próśb niesie też kilka zdań o autorze z konfiguracji serwera. Narzędzie „Styl” liczy tekst na urządzeniu i niczego nie wysyła."
         />
         <Row
           title="Zdjęcia i nagrania"
@@ -1363,6 +1377,11 @@ function About() {
         <Row
           title="Czytanie na głos"
           hint="Tekst czyta głos urządzenia: nic nie trafia do Claude ani na serwer. Głos oznaczony „przez internet” należy do dostawcy przeglądarki albo systemu i może wysyłać mu czytany tekst. „Obok”, widok do czytania i ściąga niczego nie wysyłają."
+        />
+        {/* Zgadza się z `apps/server/src/ai.ts`: obraz do Claude buduje tylko `transcribePhotos`, z plików zapisku. */}
+        <Row
+          title="Obrazy w tekście"
+          hint="Obraz wstawiony do tekstu leży na tym serwerze, a jego kopia na urządzeniu, z którego go wstawiono; do Claude nie trafia nigdy. Narzędzia wysyłają tekst literami, więc po obrazie jest w nim tylko to, co widać w edytorze: opis i identyfikator pliku. Zdjęcie jest przed wysłaniem na serwer zmniejszane i zapisywane od nowa na urządzeniu, bez danych aparatu o miejscu i czasie; mały rysunek PNG albo GIF idzie bez zmian."
         />
       </Group>
 

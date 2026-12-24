@@ -4,6 +4,7 @@
  * cudzysłów „ ”, półpauzę (–), pauzę (—), wielokropek (…) i twardą spację po wyrazie z jednej litery.
  */
 import type { Block, Inline } from "./manuscript.ts";
+import { insideNote, scanLine } from "./markup.ts";
 
 const NBSP = "\u00A0";
 /** Wyrazy, które nie powinny zostać na końcu wiersza: po nich idzie twarda spacja. */
@@ -28,6 +29,7 @@ function opensQuote(previous: string | undefined, next: string | undefined): boo
 /**
  * Miejsca wiersza, których reguły nie ruszają, bo ich znaki coś znaczą dosłownie: kod w odwrotnych
  * apostrofach, adres strony, znacznik HTML, strzałka z łączników i wiersz oddzielający nagłówek tabeli.
+ * Uwaga na marginesie (`%% … %%`) też zostaje, jaka jest: to notatka autora dla siebie, nie skład.
  */
 const LITERAL = /`[^`\n]+`|\b(?:https?:\/\/|www\.)[^\s<>"„”]+|<!--[^\n]*?-->|<\/?[a-zA-Z][^<>\n]*>|<-{1,2}(?!-)|(?<!-)-{1,2}>/g;
 const TABLE_RULE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
@@ -35,9 +37,10 @@ const TABLE_RULE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
 /** Dla każdego znaku wiersza: czy zostaje taki, jaki jest. */
 function literal(text: string): boolean[] {
   const kept = Array.from({ length: text.length }, () => false);
-  if (!/[`<>/|-]/.test(text)) return kept;
+  if (!/[`<>/|%-]/.test(text)) return kept;
   if (TABLE_RULE.test(text)) return kept.fill(true);
   for (const match of text.matchAll(LITERAL)) kept.fill(true, match.index, match.index + match[0].length);
+  for (const span of scanLine(text)) if (span.kind === "note") kept.fill(true, span.from, span.to);
   return kept;
 }
 
@@ -90,12 +93,14 @@ export function typeset(text: string): string {
  * pogrubione. Znak wynikowy trafia do kawałka, w którym zaczynał się zamieniany fragment.
  */
 export function typesetInlines(inlines: Inline[]): Inline[] {
-  const text = inlines.map((inline) => inline.text).join("");
+  // Numer przypisu nie jest częścią zdania: reguły patrzą na wiersz tak, jakby go nie było.
+  const read = (inline: Inline) => (inline.note === undefined ? inline.text : "");
+  const text = inlines.map(read).join("");
   const owner: number[] = [];
   inlines.forEach((inline, index) => {
-    for (let k = 0; k < inline.text.length; k++) owner.push(index);
+    for (let k = 0; k < read(inline).length; k++) owner.push(index);
   });
-  const out = inlines.map(() => "");
+  const out = inlines.map((inline) => (inline.note === undefined ? "" : inline.text));
   const kept = literal(text);
   for (let at = 0; at < text.length; ) {
     const [piece, used] = kept[at] ? [text[at] as string, 1] : step(text, at);
@@ -117,6 +122,11 @@ export function typesetBlocks(blocks: Block[]): Block[] {
         return { ...block, lines: block.lines.map(typesetInlines) };
       case "list":
         return { ...block, items: block.items.map(typesetInlines) };
+      case "footnotes":
+        return { ...block, items: block.items.map((item) => ({ ...item, lines: item.lines.map(typesetInlines) })) };
+      case "image":
+        // Opis obrazu bywa jedynym, co po obrazie zostaje w pliku, więc składa się jak zdanie.
+        return block.alt ? { ...block, alt: typeset(block.alt) } : block;
       default:
         return block;
     }
@@ -140,10 +150,10 @@ const SPACED_DASHES = /^\s*-(?:\s+-)+$/;
  *
  * Reguły ustępują Markdownowi: łączniki na samym początku wiersza zostają, dopóki nie stanie po nich
  * spacja (`---` to przerwa między scenami, `- ` to lista), a we fragmencie w odwrotnych apostrofach
- * nic się nie zmienia.
+ * i w uwadze na marginesie (`%% …`) nic się nie zmienia.
  */
 export function smartInput(before: string, typed: string): SmartEdit | null {
-  if ((before.match(/`/g)?.length ?? 0) % 2 === 1) return null;
+  if ((before.match(/`/g)?.length ?? 0) % 2 === 1 || insideNote(before)) return null;
   switch (typed) {
     case '"': {
       // Znaczniki wyróżnienia nie są treścią: w „*"Tytuł"*” cudzysłów po gwiazdce nadal otwiera cytat.

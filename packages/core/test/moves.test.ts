@@ -285,3 +285,88 @@ test("wersja z przeniesioną treścią: urządzenie może ją wysłać, a ślad 
   const unknown = { ...head, id: "inne", payload: { ...head.payload, revisionId: "a3", baseRevisionId: "a2", origin: "teleport" } } as unknown as AnyDraftEvent;
   assert.equal(validate(lib, unknown, true), "Nieznane pochodzenie wersji.");
 });
+
+// ——— Przypisy ———
+
+test("podział: treść przypisu idzie za swoim odsyłaczem", () => {
+  // Odsyłacz zostaje, treść stała za kursorem.
+  assert.deepEqual(split("Pierwszy[^1].\n\n|Drugi[^2].\n\n[^1]: do pierwszego\n\n[^2]: do drugiego\n"), {
+    head: "Pierwszy[^1].\n\n[^1]: do pierwszego\n",
+    tail: "Drugi[^2].\n\n[^2]: do drugiego\n",
+  });
+  // Odsyłacz odchodzi, treść stała przed kursorem.
+  assert.deepEqual(split("Pierwszy.\n\n[^mapa]: skala\ndrugi wiersz\n\nŚrodek.\n\n|Drugi[^Mapa].\n"), {
+    head: "Pierwszy.\n\nŚrodek.\n",
+    tail: "Drugi[^Mapa].\n\n[^mapa]: skala\ndrugi wiersz\n",
+  });
+  // Przypisy bez pustego wiersza między sobą, a za nimi dalszy tekst.
+  assert.deepEqual(split("A[^1] i[^2].\n\n|B.\n\n[^1]: raz\n[^2]: dwa\n\nC.\n"), { head: "A[^1] i[^2].\n\n[^1]: raz\n\n[^2]: dwa\n", tail: "B.\n\nC.\n" });
+});
+
+test("podział: przypis potrzebny w obu częściach jest w obu, a zepsuty zostaje, gdzie był", () => {
+  assert.deepEqual(split("A[^1].\n\n|B[^1].\n\n[^1]: wspólny\n"), { head: "A[^1].\n\n[^1]: wspólny\n", tail: "B[^1].\n\n[^1]: wspólny\n" });
+  // Odsyłacz bez treści, treść bez odsyłacza i druga treść o tej samej etykiecie nikogo nie ruszają.
+  const odd = "A[^x].\n\nB.\n\n[^sam]: nikt mnie nie woła\n";
+  assert.deepEqual(split(odd.replace("B.", "|B.")), { head: "A[^x].\n", tail: "B.\n\n[^sam]: nikt mnie nie woła\n" });
+  assert.deepEqual(split("A[^1].\n\n|B.\n\n[^1]: raz\n\n[^1]: drugi raz\n"), { head: "A[^1].\n\n[^1]: raz\n", tail: "B.\n\n[^1]: drugi raz\n" });
+  // Odsyłacz w kodzie i w uwadze niczego nie woła.
+  assert.deepEqual(split("A `[^1]` %%[^1]%%\n\n|B[^1].\n\n[^1]: raz\n"), { head: "A `[^1]` %%[^1]%%\n", tail: "B[^1].\n\n[^1]: raz\n" });
+});
+
+test("kursor przed samymi przypisami to kursor na końcu treści", () => {
+  assert.deepEqual(split("Całość[^1].\n\n|[^1]: przypis\n"), { head: "Całość[^1].\n\n[^1]: przypis\n", tail: "" });
+});
+
+test("wycięcie: przypis idzie za fragmentem, a miejsce po fragmencie dalej się zgadza", () => {
+  const text = "Wstęp.\n\n[^2]: do środka\n\nPrzed.\n\nŚrodek[^2].\n\nPo[^1].\n\n[^1]: do końca\n";
+  const from = text.indexOf("Środek");
+  const parts = cutText(text, from, from + "Środek[^2].".length);
+  assert.equal(parts.piece, "Środek[^2].\n\n[^2]: do środka\n");
+  assert.equal(parts.rest, "Wstęp.\n\nPrzed.\n\nPo[^1].\n\n[^1]: do końca\n");
+  assert.equal(parts.rest.slice(parts.at), "Po[^1].\n\n[^1]: do końca\n");
+  // Przypis zaznaczony razem z cudzym odsyłaczem zostaje przy odsyłaczu.
+  const mixed = "A[^1].\n\nB.\n\n[^1]: raz\n";
+  const start = mixed.indexOf("B.");
+  assert.deepEqual(cutText(mixed, start, mixed.length), { rest: "A[^1].\n\n[^1]: raz\n", piece: "B.\n", at: "A[^1].".length });
+  // Same przypisy autor wycina świadomie: idą tam, dokąd je wycina.
+  const only = cutText("A[^1].\n\n[^1]: raz\n", "A[^1].\n\n".length, "A[^1].\n\n[^1]: raz\n".length);
+  assert.equal(only.piece, "[^1]: raz\n");
+  assert.equal(only.rest, "A[^1].\n");
+});
+
+test("dołączenie: przypisy o tych samych etykietach się nie mieszają", () => {
+  const joined = joinText("Raz[^1] i[^mapa].\n\n[^1]: pierwszy\n\n[^mapa]: plan\n", "Dwa[^1], trzy[^2] i[^mapa].\n\n[^1]: inny\n\n[^2]: drugi\n\n[^mapa]: szkic\n");
+  assert.equal(joined.text, "Raz[^1] i[^mapa].\n\n[^1]: pierwszy\n\n[^mapa]: plan\n\nDwa[^3], trzy[^2] i[^mapa-2].\n\n[^3]: inny\n\n[^2]: drugi\n\n[^mapa-2]: szkic\n");
+  // Ta sama treść to ten sam przypis; odsyłacz bez treści trafia na swoją.
+  assert.equal(joinText("A[^1].\n\n[^1]: wspólny\n", "B[^1].\n\n[^1]: wspólny\n").text, "A[^1].\n\n[^1]: wspólny\n\nB[^1].\n");
+  assert.equal(joinText("A.\n\n[^1]: raz\n", "B[^1].\n").text, "A.\n\n[^1]: raz\n\nB[^1].\n");
+});
+
+test("podział i dołączenie z powrotem oddają te same odsyłacze i te same przypisy", () => {
+  const source = "A[^1].\n\nB[^2] i[^1].\n\n[^1]: raz\n\n[^2]: dwa\n";
+  const { head, tail } = splitText(source, source.indexOf("B["));
+  const back = joinText(head, tail).text;
+  assert.equal(back, "A[^1].\n\n[^1]: raz\n\nB[^2] i[^1].\n\n[^2]: dwa\n");
+});
+
+test("przypisy: tytuł i pierwsze słowa bez znaczników, a nagłówek z uwagą zostaje w treści", () => {
+  assert.equal(firstWords("%% od czego zacząć? %%\n\nSzli długo[^1] %% za długo %%.\n"), "Szli długo.");
+  assert.equal(leadingHeading("# Powrót %% zmienić %%\n\nTreść."), null);
+  assert.equal(leadingHeading("# Powrót[^1]\n\nTreść."), null);
+  assert.equal(pieceTitle("# Powrót[^1]\n\nTreść."), "Powrót");
+});
+
+test("przypisy w bardzo długim tekście: podział i dołączenie liczą się od razu", () => {
+  const paragraphs = Array.from({ length: 4000 }, (_, index) => `Akapit ${index}[^${index}].`);
+  const notes = Array.from({ length: 4000 }, (_, index) => `[^${index}]: przypis ${index}`);
+  const long = `${paragraphs.join("\n\n")}\n\n${notes.join("\n\n")}\n`;
+  const started = process.cpuUsage();
+  const { head, tail } = splitText(long, long.indexOf("Akapit 2000"));
+  assert.ok(head.endsWith("[^1999]: przypis 1999\n"));
+  assert.ok(!tail.includes("[^1999]:") && tail.includes("[^2000]: przypis 2000"));
+  const joined = joinText(long, long.replaceAll(": przypis", ": inny")).text;
+  assert.ok(joined.includes("[^7999]: inny 3999"));
+  splitText(`[^${"[^".repeat(100_000)}`, 50_000);
+  const { user, system } = process.cpuUsage(started);
+  assert.ok((user + system) / 1000 < 4000, `${(user + system) / 1000} ms`);
+});

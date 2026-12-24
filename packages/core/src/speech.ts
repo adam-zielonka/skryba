@@ -86,7 +86,8 @@ function spokenLine(source: string): string {
   );
 }
 
-const plainOf = (inlines: Inline[]): string => inlines.map((inline) => inline.text).join("");
+/** Słowa bez numerów przypisów: „jeden” w środku zdania nie jest słowem autora. */
+const plainOf = (inlines: Inline[]): string => inlines.map((inline) => (inline.note === undefined ? inline.text : "")).join("");
 
 /** Skróty, po których kropka prawie nigdy nie kończy zdania. */
 const ABBREVIATIONS = new Set(
@@ -224,7 +225,7 @@ export function speechPieces(blocks: Block[], max = SPEECH_PIECE): SpeechPiece[]
         });
         break;
       default:
-        // Przerwa między scenami i każdy blok, którego ten kod jeszcze nie zna: cisza.
+        // Przerwa między scenami, obraz, przypisy na końcu i każdy blok, którego ten kod jeszcze nie zna: cisza.
         break;
     }
   });

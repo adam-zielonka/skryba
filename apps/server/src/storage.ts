@@ -1,23 +1,26 @@
-import type { AttachmentKind, AttachmentState, Capture, StorageReport, Work } from "@skryba/core";
-import { ATTACHMENT_KINDS, ATTACHMENT_STATES } from "@skryba/core";
+import type { AttachmentKind, AttachmentState, BookSnapshot, Capture, Shelf, StorageReport, Work } from "@skryba/core";
+import { ATTACHMENT_KINDS, ATTACHMENT_STATES, BLOB_LINK, IMAGE_LINK, bookPages } from "@skryba/core";
 import type { Engine } from "./engine.ts";
 import type { Store } from "./store.ts";
 
-/** Odnośnik do załącznika w treści: tak import dziennika wstawia zdjęcia do wpisów (`scripts/import.ts`). */
-const LINK = "/api/blobs/";
+/**
+ * Dwa zapisy pliku w treści: adres załącznika, pod którym import dziennika wstawia zdjęcia do wpisów
+ * (`scripts/import.ts`), i obraz wstawiony w edytorze (`packages/core/src/markup.ts`).
+ */
+const LINKS = [BLOB_LINK, IMAGE_LINK];
 const SHA = /^[0-9a-f]{64}/;
 const NONE: readonly string[] = [];
 
 /** Załączniki, do których prowadzi odnośnik w tej treści. Liniowo: treść bywa długa, a liczy się przy pytaniu. */
 export function linkedBlobs(text: string): readonly string[] {
-  let at = text.indexOf(LINK);
-  if (at < 0) return NONE;
-  const found: string[] = [];
-  for (; at >= 0; at = text.indexOf(LINK, at + LINK.length)) {
-    const sha = SHA.exec(text.slice(at + LINK.length, at + LINK.length + 64))?.[0];
-    if (sha) found.push(sha);
+  let found: string[] | null = null;
+  for (const link of LINKS) {
+    for (let at = text.indexOf(link); at >= 0; at = text.indexOf(link, at + link.length)) {
+      const sha = SHA.exec(text.slice(at + link.length, at + link.length + 64))?.[0];
+      if (sha) (found ??= []).push(sha);
+    }
   }
-  return found;
+  return found ?? NONE;
 }
 
 export function kindOfBlob(mime: string): AttachmentKind {
@@ -53,15 +56,18 @@ const firstOf = (a: AttachmentState | undefined, b: AttachmentState): Attachment
  * pamięta ją migawka książki (`BookSnapshot.cover`): wtedy dalej liczy się jako okładka.
  */
 export function storageReporter(engine: Engine, store: Store): () => StorageReport {
-  const seen = new WeakMap<Work | Capture, readonly string[]>();
-  const linksOf = (entry: Work | Capture): readonly string[] => {
+  const seen = new WeakMap<object, readonly string[]>();
+  const once = <T extends object>(entry: T, read: (entry: T) => string): readonly string[] => {
     let links = seen.get(entry);
     if (links === undefined) {
-      links = linkedBlobs(entry.text);
+      links = linkedBlobs(read(entry));
       seen.set(entry, links);
     }
     return links;
   };
+  const linksOf = (entry: Work | Capture) => once(entry, ({ text }) => text);
+  /** Obrazy ze stron dodatkowych książki (dedykacja, posłowie), dzisiejszych albo zapamiętanych w migawce. */
+  const pagesOf = (book: Shelf | BookSnapshot) => once(book, (entry) => Object.values(bookPages(entry)).join("\n"));
 
   return () => {
     const { works, captures, shelves, snapshots } = engine.state;
@@ -73,10 +79,16 @@ export function storageReporter(engine: Engine, store: Store): () => StorageRepo
       for (const sha of linksOf(capture)) mark(sha, "text");
     }
     for (const work of Object.values(works)) for (const sha of linksOf(work)) mark(sha, "text");
-    for (const shelf of Object.values(shelves)) if (shelf.cover) mark(shelf.cover.sha, "cover");
+    for (const shelf of Object.values(shelves)) {
+      for (const sha of pagesOf(shelf)) mark(sha, "text");
+      if (shelf.cover) mark(shelf.cover.sha, "cover");
+    }
     // Migawka książki pamięta okładkę z tamtej chwili, także zdjęta z listy (da się ją przywrócić):
     // plik okładki, którą książka potem wymieniła, dalej jest potrzebny do pliku złożonego z migawki.
-    for (const snapshot of Object.values(snapshots)) if (snapshot.cover) mark(snapshot.cover.sha, "cover");
+    for (const snapshot of Object.values(snapshots)) {
+      for (const sha of pagesOf(snapshot)) mark(sha, "text");
+      if (snapshot.cover) mark(snapshot.cover.sha, "cover");
+    }
 
     const shares = new Map<string, { kind: AttachmentKind; state: AttachmentState; files: number; bytes: number }>();
     const known = new Set<string>();

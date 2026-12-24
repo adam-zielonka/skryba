@@ -6,6 +6,7 @@
  * (długa książka i złośliwe wiersze w `replace.test.ts`). Tam, gdzie wyrażenie musiałoby się cofać po
  * długim ciągu (kod w grawisach, adres w nawiasie, adres poczty), tekst czyta pętla.
  */
+import { scanMarks } from "./markup.ts";
 import { eachWord, normalizeWord, stemsOf } from "./search/tokens.ts";
 import { lineSentences, marksOf } from "./style.ts";
 import { fold } from "./text.ts";
@@ -96,7 +97,7 @@ export interface ReplaceScan {
 
 type Zone = readonly [from: number, to: number];
 
-const MAYBE_LITERAL = /[`<@]|\]\(|\]:|:\/\/|www\.|~~~/;
+const MAYBE_LITERAL = /[`<@]|\]\(|\]:|\[\^|:\/\/|www\.|~~~/;
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 /** Adres strony pisany wprost i znacznik HTML razem z atrybutami (także adres w ostrych nawiasach). */
 const URL_OR_TAG = /\b(?:https?:\/\/|ftp:\/\/|mailto:|www\.)[^\s<>"„”]+|<\/?[a-zA-Z][^<>\n]*>/g;
@@ -212,6 +213,16 @@ function mailZones(line: string): Zone[] {
   return zones;
 }
 
+/**
+ * Etykiety przypisów, w zdaniu i na początku treści przypisu: łączą jedno z drugim, więc zamiana słowa
+ * w jednej z nich zerwałaby przypis. Kod i adresy są już zasłonięte.
+ */
+function labelZones(line: string): Zone[] {
+  const zones: Zone[] = [];
+  for (const span of scanMarks(line)) if (span.kind === "ref") zones.push([span.from, span.to]);
+  return zones;
+}
+
 function regexZones(line: string, pattern: RegExp): Zone[] {
   const zones: Zone[] = [];
   pattern.lastIndex = 0;
@@ -229,6 +240,7 @@ function maskLine(line: string): string {
     if (token && ADDRESS.test(token)) out = fill(out, [[reference[0].length, reference[0].length + token.length]]);
   }
   if (out.includes("](")) out = fill(out, linkZones(out));
+  if (out.includes("[^")) out = fill(out, labelZones(out));
   out = fill(out, regexZones(out, URL_OR_TAG));
   if (out.includes("@")) out = fill(out, mailZones(out));
   return out;
@@ -236,8 +248,9 @@ function maskLine(line: string): string {
 
 /**
  * Kopia tekstu do szukania: tej samej długości, a kod (między grawisami i w blokach), adresy odnośników,
- * adresy stron i poczty oraz znaczniki HTML zastępuje w niej znak, którego nikt nie wpisze. Tekst
- * odnośnika, nagłówki, tabele i komentarze zostają: to są słowa autora.
+ * adresy stron i poczty, etykiety przypisów oraz znaczniki HTML zastępuje w niej znak, którego nikt nie
+ * wpisze. Tekst odnośnika, opis obrazu, treść przypisu, uwagi na marginesie, nagłówki, tabele i komentarze
+ * zostają: to są słowa autora.
  */
 export function maskLiterals(text: string): string {
   if (!MAYBE_LITERAL.test(text)) return text;

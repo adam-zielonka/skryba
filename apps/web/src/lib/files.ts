@@ -17,6 +17,7 @@ import {
   type ShelfKind,
   type TimelineItem,
   bookPages,
+  WORK_LINK,
   entryOf,
   libraryFiles,
   newId,
@@ -24,14 +25,16 @@ import {
   parseManifest,
   parseTextFile,
   readDocx,
+  relinkText,
   shelfViews,
+  withoutLinkTargets,
 } from "@skryba/core";
 import { sync } from "../sync.ts";
 import { saveOpenWork } from "./actions.ts";
 import { localStamp } from "./media.ts";
 
 /**
- * Archiwum zip z plików tekstowych i gotowych bajtów (obraz okładki); `mimetype` (EPUB) trafia pierwszy
+ * Archiwum zip z plików tekstowych i gotowych bajtów (okładka, obrazy z tekstów); `mimetype` (EPUB) trafia pierwszy
  * i bez kompresji. Bajty idą bez kompresji: obrazy są już ściśnięte.
  */
 export function zip(files: Record<string, string | Uint8Array>): Uint8Array<ArrayBuffer> {
@@ -138,6 +141,10 @@ const WINDOW_BYTES = 32 * 1024 * 1024;
 const TEXT_EXTENSIONS = new Set(["md", "markdown", "mdown", "txt", "text"]);
 const DOCX_BODY = "word/document.xml";
 const DOCX_NUMBERING = "word/numbering.xml";
+/** Treść przypisów dolnych i końcowych: bez tych części po przypisie nie zostałby w tekście ślad. */
+const DOCX_FOOTNOTES = "word/footnotes.xml";
+const DOCX_ENDNOTES = "word/endnotes.xml";
+const DOCX_EXTRAS = new Set([DOCX_NUMBERING, DOCX_FOOTNOTES, DOCX_ENDNOTES]);
 
 const natural = new Intl.Collator("pl", { numeric: true, sensitivity: "base" });
 
@@ -245,7 +252,7 @@ function docxText(bytes: Uint8Array): Content {
   try {
     const files = unzipSync(bytes, {
       filter: (file) => {
-        if (file.name === DOCX_NUMBERING) return file.originalSize <= MAX_TEXT_BYTES;
+        if (DOCX_EXTRAS.has(file.name)) return file.originalSize <= MAX_TEXT_BYTES;
         if (file.name !== DOCX_BODY) return false;
         oversized = file.originalSize > MAX_DOCX_BYTES;
         return !oversized;
@@ -254,8 +261,11 @@ function docxText(bytes: Uint8Array): Content {
     const body = files[DOCX_BODY];
     if (oversized) return { problem: "too-long" };
     if (!body) return { problem: "unreadable" };
-    const numbering = files[DOCX_NUMBERING];
-    const { text, lost } = readDocx(strFromU8(body), numbering ? strFromU8(numbering) : undefined);
+    const part = (name: string) => (files[name] ? strFromU8(files[name] as Uint8Array) : undefined);
+    const numbering = part(DOCX_NUMBERING);
+    const footnotes = part(DOCX_FOOTNOTES);
+    const endnotes = part(DOCX_ENDNOTES);
+    const { text, lost } = readDocx(strFromU8(body), { ...(numbering ? { numbering } : {}), ...(footnotes ? { footnotes } : {}), ...(endnotes ? { endnotes } : {}) });
     return { text, ...(lost.notes + lost.images + lost.tables + lost.gaps > 0 ? { lost } : {}) };
   } catch {
     return { problem: "unreadable" };
@@ -348,8 +358,12 @@ function mergeManifests(first: PortableManifest | null, next: PortableManifest):
   return { ...first, shelves: [...first.shelves, ...next.shelves.filter((shelf) => !names.has(shelf.name))], works: first.works + next.works, captures: first.captures + next.captures };
 }
 
-/** Treść do porównania: bez różnic w końcach wierszy i w odstępach na brzegach. */
-const comparable = (text: string): string => text.replace(/\r\n?/g, "\n").trim();
+/**
+ * Treść do porównania: bez różnic w końcach wierszy i w odstępach na brzegach. Nie liczy się też, dokąd
+ * prowadzą odnośniki do tekstów: po wgraniu kopii mają tu inne identyfikatory niż w pliku, a ten sam plik
+ * wybrany drugi raz ma dalej być rozpoznany jako treść, którą biblioteka już ma.
+ */
+const comparable = (text: string): string => withoutLinkTargets(text.replace(/\r\n?/g, "\n").trim());
 const blankKey = (shelf: string, title: string): string => `${shelf}\u0000${title.trim()}`;
 
 type Match = { id: string; title: string; shelf: string };
@@ -769,15 +783,20 @@ export class ImportRun {
   failed: { name: string; reason: string }[] = [];
   /** Zbiory, do których coś trafiło. */
   shelves = new Set<string>();
+  /** Teksty, w których odnośniki do innych tekstów kopii prowadzą teraz do tekstów tej biblioteki. */
+  relinked = new Set<string>();
   private next = 0;
   /** Chwila, w której skończył się poprzedni zapis: następny tekst powstaje dopiero po niej. */
   private stamp = 0;
   private prepared = false;
   private outlined = false;
+  private linksDone = false;
   /** Serwer jest połączony, ale kolejki nie odbiera: dalsze pliki nie czekają na niego, tylko dochodzą do granicy kolejki. */
   private sluggish = false;
   /** Identyfikatory z archiwum i te, pod którymi teksty weszły teraz: z nich powstaje konspekt książki. */
   private ids = new Map<string, string>();
+  /** Pod jakim identyfikatorem tekst z kopii jest w tej bibliotece: rozpoznany przy przeglądzie albo wgrany teraz. */
+  private targets: Map<string, string>;
   /** Teksty założone przez ten import. */
   private made = new Set<string>();
   /** Zbiory założone przez ten import. */
@@ -792,6 +811,7 @@ export class ImportRun {
   constructor(rows: readonly ImportRow[], plan: ImportPlan) {
     this.rows = inCreationOrder(rows);
     this.plan = plan;
+    this.targets = new Map(plan.matched ?? []);
   }
 
   get total(): number {
@@ -871,9 +891,13 @@ export class ImportRun {
       if (work && !work.trashed) {
         // Między przeglądem a wgraniem tekst mógł dostać tę samą treść z innego urządzenia.
         if (comparable(work.text) === comparable(parsed.text)) this.skipped++;
-        else if (this.send(row.name, "work.revised", { workId: work.id, revisionId: newId(), baseRevisionId: work.headRevisionId, text: parsed.text, origin: "import", note: source })) {
-          this.revised++;
-          this.shelves.add(work.shelf);
+        else {
+          const text = this.relink(parsed.text, state.library.works);
+          if (this.send(row.name, "work.revised", { workId: work.id, revisionId: newId(), baseRevisionId: work.headRevisionId, text, origin: "import", note: source })) {
+            this.revised++;
+            this.shelves.add(work.shelf);
+            if (text !== parsed.text) this.relinked.add(work.id);
+          }
         }
         return;
       }
@@ -891,6 +915,8 @@ export class ImportRun {
     }
     const kind = this.kinds.get(shelf);
     const workId = newId();
+    // Odnośniki do tekstów, które już tu są, prowadzą do nich od razu; resztę dopisuje przebieg po ostatnim pliku.
+    const text = this.relink(parsed.text, state.library.works);
     const date = dateOf(row, kind, this.plan.fileDates);
     const time = parsed.time ?? (parsed.capture && kind === "journal" && !parsed.date ? capturedOn(row)?.time : undefined);
     const made = this.send(row.name, "work.created", {
@@ -899,7 +925,7 @@ export class ImportRun {
       title: parsed.title,
       shelf,
       date,
-      text: parsed.text,
+      text,
       origin: "import",
       source,
       ...(parsed.status ? { status: parsed.status } : {}),
@@ -916,7 +942,11 @@ export class ImportRun {
     this.created++;
     this.made.add(workId);
     this.shelves.add(shelf);
-    if (parsed.id) this.ids.set(parsed.id, workId);
+    if (text !== parsed.text) this.relinked.add(workId);
+    if (parsed.id) {
+      this.ids.set(parsed.id, workId);
+      this.targets.set(parsed.id, workId);
+    }
     if (parsed.tags.length > 0 || parsed.synopsis) {
       this.send(`${row.name} (etykiety i streszczenie)`, "work.updated", { workId, ...(parsed.tags.length > 0 ? { tags: parsed.tags } : {}), ...(parsed.synopsis ? { synopsis: parsed.synopsis } : {}) });
     }
@@ -962,6 +992,49 @@ export class ImportRun {
         }
         if (timeline.length > 0) this.send(`oś czasu zbioru „${listed.name}”`, "shelf.set", { shelf: listed.name, timeline });
       }
+    }
+  }
+
+  /**
+   * Treść, w której odnośniki do tekstów kopii prowadzą do tych samych tekstów w tej bibliotece. Wgrany
+   * tekst dostaje nowy identyfikator, więc odnośnik z pliku wskazywałby tekst, którego tu nie ma.
+   * Odnośnik zostaje, jaki jest, gdy jego cel żyje tu pod dawnym identyfikatorem (kopia wraca do
+   * biblioteki, z której wyszła) albo jeszcze nie wszedł: taki czeka na `relinkRest`.
+   */
+  private relink(text: string, works: Library["works"]): string {
+    return relinkText(text, (id) => {
+      const here = this.targets.get(id);
+      if (here === undefined || here === id) return null;
+      const old = entryOf(works, id);
+      return old && !old.trashed ? null : here;
+    });
+  }
+
+  /**
+   * Po ostatnim pliku: odnośniki, których cel wszedł później niż tekst z odnośnikiem, i odnośniki w tekstach
+   * tej kopii wgranych wcześniej (wgrywanie przerwane i podjęte w nowym oknie). Każda poprawka to zwykła
+   * nowa wersja tekstu. Przebieg nie staje przy pełnej kolejce: poprawek jest najwyżej tyle, ile tekstów.
+   */
+  private async relinkRest(hooks: { progress(progress: ImportProgress): void; stopped(): boolean }): Promise<void> {
+    const ours = [...new Set(this.targets.values())];
+    for (let index = 0, turn = 0; index < ours.length; index++) {
+      const before = entryOf(sync().getState().library.works, ours[index]);
+      // Tani test przed czytaniem treści: większość tekstów nie ma żadnego odnośnika.
+      if (!before || before.trashed || !before.text.includes(WORK_LINK)) continue;
+      const state = sync().getState();
+      if (state.pendingCount >= QUEUE_BATCH && state.link === "online" && !this.sluggish) {
+        hooks.progress({ done: this.next, total: this.rows.length, waiting: true });
+        this.sluggish = !(await drained(QUEUE_BATCH / 2, DRAIN_WAIT_MS, hooks.stopped));
+      }
+      if (turn++ % 8 === 0) await breathe();
+      // Po czekaniu biblioteka mogła się zmienić: liczy się tekst z tej chwili.
+      const works = sync().getState().library.works;
+      const work = entryOf(works, ours[index]);
+      if (!work || work.trashed) continue;
+      const text = this.relink(work.text, works);
+      if (text === work.text) continue;
+      const sent = this.send(`odnośniki w tekście „${work.title || "Bez tytułu"}”`, "work.revised", { workId: work.id, revisionId: newId(), baseRevisionId: work.headRevisionId, text, origin: "import", note: "odnośniki między tekstami po wgraniu plików" });
+      if (sent) this.relinked.add(work.id);
     }
   }
 
@@ -1011,6 +1084,11 @@ export class ImportRun {
     if (end === "done" && !this.outlined) {
       this.restoreOutlines();
       this.outlined = true;
+    }
+    // Odnośniki między tekstami też dopiero teraz: wcześniej nie wiadomo, pod jakim identyfikatorem wejdzie ich cel.
+    if (end === "done" && !this.linksDone && this.targets.size > 0) {
+      this.linksDone = true;
+      await this.relinkRest(hooks);
     }
     hooks.progress({ done: this.next, total: this.rows.length, waiting: false });
     return end;

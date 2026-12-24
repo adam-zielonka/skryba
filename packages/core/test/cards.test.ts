@@ -397,3 +397,16 @@ test("długa książka i złośliwa treść liczą się w czasie proporcjonalnym
   // Nazwy, które są nazwami pól każdego obiektu, są zwykłymi nazwami.
   assert.equal(count("constructor", "Tu stoi constructor i __proto__.", ["__proto__", "toString", "hasOwnProperty"]), 2);
 });
+
+test("nazwa w uwadze na marginesie i w adresie nie pada w książce, a w przypisie i w tekście odnośnika tak", () => {
+  assert.equal(count("Lena", "%% Lena tu nie pasuje %% Szła sama."), 0);
+  assert.equal(count("Lena", "Szła Lena %% a może Lena jednak nie? %% i Lena."), 2);
+  assert.equal(count("Lena", "Zobacz [Lenę](skryba:tekst/Lena) w kantorze."), 1);
+  assert.equal(count("Lena", "Zdanie[^Lena].\n\n[^Lena]: Tak mówiła Lena."), 1);
+  // Miejsce wskazuje na treść autora, nie na kopię bez uwag.
+  const text = "%% uwaga %% Szła Lena.";
+  const view = find(fold([book(), card("c", "Lena"), chapter("r", text)]), "c");
+  assert.equal(view.chapters[0]?.at, text.indexOf("Lena"));
+  // W bloku kodu procenty są zwykłymi znakami.
+  assert.equal(count("Lena", "```\n%% Lena %%\n```"), 1);
+});

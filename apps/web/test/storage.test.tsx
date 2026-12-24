@@ -230,7 +230,7 @@ test("tysiące plików i terabajty mieszczą się w tych samych wierszach, a pli
     "W treści tekstu | 3004 pliki | 100 GB",
     "Bez zapisku | 14 plików | 5,1 MB",
   ]);
-  expect(group()).toContain("„W treści tekstu” to zdjęcia wstawione do wpisów przy imporcie: nie mają zapisku, ale tekst je pokazuje.");
+  expect(group()).toContain("„W treści tekstu” to obrazy wstawione w edytorze albo na stronach książki i zdjęcia z importu dziennika: nie mają zapisku, ale tekst je pokazuje.");
   expect(group()).toContain("„Bez zapisku” znaczy, że na plik nie wskazuje dziś żaden zapisek, bieżąca treść tekstu ani okładka książki. Starszych wersji tekstów to zestawienie nie sprawdza.");
   expect(group()).toContain("Na dysku serwera brakuje 2 pliki, o których wie dziennik");
   expect(group()).toContain("w katalogu załączników leżą 3 pliki (531 B), o których dziennik nie wie.");

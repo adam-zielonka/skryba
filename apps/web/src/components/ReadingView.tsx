@@ -50,8 +50,8 @@ const sameVoices = (a: SpeechSynthesisVoice[], b: SpeechSynthesisVoice[]) => a.l
  * z ustawień składu na tym urządzeniu. Stąd „Czytaj na głos” głosem urządzenia (`lib/speech.ts`).
  *
  * Każdy blok stoi we własnym elemencie z numerem (`data-read`), bo czytanie wyróżnia akapit po numerze
- * bloku. `Blocks` dostaje więc bloki pojedynczo: gdyby kiedyś liczył coś przez cały tekst (numery
- * przypisów), trzeba mu tę liczbę podać z zewnątrz, a nie składać tu wszystko jednym wywołaniem.
+ * bloku. Ramkę dokłada `wrap`, a `Blocks` dostaje cały tekst naraz: przypis z końca musi mieć ten sam cel
+ * przejścia co jego odsyłacz w zdaniu. Głos przypisów, obrazów i uwag nie czyta (`speech.ts`).
  */
 export function ReadingView({ work, text, onClose }: { work: Work; text: string; onClose(): void }) {
   // Otwarty widok to coś w toku: aplikacja nie przeładowuje się pod nim w pół zdania.
@@ -63,13 +63,16 @@ export function ReadingView({ work, text, onClose }: { work: Work; text: string;
   const spoken = useMemo(() => speechPieces(blocks), [blocks]);
   const pieces = useMemo(() => [...speechLine(heading, HEADING), ...speechLine(facts, FACTS), ...spoken], [heading, facts, spoken]);
   const body = useMemo(
-    () =>
-      blocks.map((block, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: bloki są wyliczane z tekstu w całości
-        <div key={index} data-read={index} className={READ}>
-          <Blocks blocks={[block]} />
-        </div>
-      )),
+    () => (
+      <Blocks
+        blocks={blocks}
+        wrap={(block, index) => (
+          <div data-read={index} className={READ}>
+            {block}
+          </div>
+        )}
+      />
+    ),
     [blocks],
   );
 

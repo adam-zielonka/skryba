@@ -17,28 +17,35 @@ import {
   compileHtml,
   compileMarkdown,
   countChars,
+  countReaderWords,
   countWords,
   docxFiles,
+  docxMedia,
   epubCoverPath,
   epubFiles,
+  epubMedia,
   fileBody,
   fold,
+  hasReaderText,
   manuscriptDocxFiles,
+  markupOf,
   noteLine,
   parseBlocks,
+  readerLine,
+  readerText,
   snapshotFront,
-  wordsOf,
 } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { BookPicturesNote, useBookPictures } from "../components/BookPictures.tsx";
 import { Modal } from "../components/ui.tsx";
 import { type Forgotten, rememberSkipped, skippedIn } from "../lib/choice.ts";
 import { saveFile } from "../lib/download.ts";
 import { zip } from "../lib/files.ts";
-import { pluralForm } from "../lib/history.ts";
+import { plural, pluralForm } from "../lib/history.ts";
 import { formatFullDate, formatMonth, formatNumber, standardPages } from "../lib/meta.ts";
 import { Chooser } from "./CompileChoice.tsx";
 import { CoverNote, useCoverFile } from "./CompileCover.tsx";
@@ -82,7 +89,7 @@ export type Piece =
 const NONE: ReadonlySet<string> = new Set();
 
 function textPiece(work: Work, label: string, chapter: BookChapter): Piece {
-  return { type: "text", id: work.id, label, words: wordsOf(work), ...(work.status ? { status: work.status } : {}), chapter };
+  return { type: "text", id: work.id, label, words: countReaderWords(work.text), ...(work.status ? { status: work.status } : {}), chapter };
 }
 
 /**
@@ -106,12 +113,15 @@ export function chaptersOf(pieces: readonly Piece[], skip: ReadonlySet<string> =
   return chapters;
 }
 
-/** Rękopis w kolejności konspektu; puste rozdziały (same tytuły z konspektu) są pomijane. */
+/**
+ * Rękopis w kolejności konspektu; puste rozdziały (same tytuły z konspektu) są pomijane. Pusty jest też
+ * rozdział, w którym są na razie same uwagi na marginesie: do pliku nie trafiłoby z niego nic poza nagłówkiem.
+ */
 export function bookPieces(book: Manuscript): Piece[] {
   const pieces: Piece[] = [];
   for (const item of book.items) {
     if (item.type === "part") pieces.push({ type: "part", title: item.title });
-    else if (item.work.text.trim()) pieces.push(textPiece(item.work, item.work.title.trim() || "Bez tytułu", { title: item.work.title, text: item.work.text }));
+    else if (hasReaderText(item.work.text)) pieces.push(textPiece(item.work, item.work.title.trim() || "Bez tytułu", { title: item.work.title, text: item.work.text }));
   }
   return pieces;
 }
@@ -137,7 +147,7 @@ const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(
 
 /** Wpisy dziennika, które mają datę i treść, od najstarszego. */
 export function datedEntries(shelf: ShelfView): Work[] {
-  return shelf.works.filter((work) => work.date !== null && work.text.trim() !== "").sort(byEntryTime);
+  return shelf.works.filter((work) => work.date !== null && hasReaderText(work.text)).sort(byEntryTime);
 }
 
 /**
@@ -187,7 +197,15 @@ const INCIPIT = 60;
  * na granicy słowa i zakończony wielokropkiem.
  */
 export function incipitOf(text: string): string {
-  const row = text.split("\n").find((line) => line.trim() !== "" && !SCENE_BREAK.test(line)) ?? "";
+  // Pierwszy wiersz, z którego coś zostaje po zdjęciu uwag na marginesie, przypisów i obrazów.
+  let row = "";
+  for (let from = 0; from <= text.length && !row; ) {
+    const stop = text.indexOf("\n", from);
+    const end = stop < 0 ? text.length : stop;
+    const line = readerLine(text.slice(from, end));
+    if (line.trim() !== "" && !SCENE_BREAK.test(line)) row = line;
+    from = end + 1;
+  }
   const [block] = parseBlocks(row);
   const inlines = block?.type === "heading" ? block.inlines : block?.type === "list" ? block.items[0] : block?.type === "paragraph" || block?.type === "quote" ? block.lines[0] : undefined;
   let line = (inlines ?? []).map((inline) => inline.text).join("").replace(/\s+/g, " ").trim();
@@ -205,7 +223,7 @@ export type CollectionOrder = "title" | "created" | "updated";
 
 /** Teksty teczki, które mają treść, w wybranej kolejności. */
 export function collectionPieces(shelf: ShelfView, order: CollectionOrder): Piece[] {
-  const works = shelf.works.filter((work) => work.text.trim() !== "");
+  const works = shelf.works.filter((work) => hasReaderText(work.text));
   // Tekst bez tytułu nie nazywa się „Bez tytułu”: nagłówkiem jest u niego data albo trzy gwiazdki.
   const named = (work: Work) => work.title.trim() || (work.date ? formatFullDate(work.date) : "");
   const byBirth = (a: Work, b: Work) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
@@ -253,7 +271,7 @@ export function snapshotPieces(snapshot: BookSnapshot, texts: ReadonlyMap<string
       continue;
     }
     const text = texts.get(item.work) ?? "";
-    if (text.trim()) pieces.push({ type: "text", id: item.work, label: item.title.trim() || "Bez tytułu", words: countWords(text), chapter: { title: item.title, text } });
+    if (hasReaderText(text)) pieces.push({ type: "text", id: item.work, label: item.title.trim() || "Bez tytułu", words: countReaderWords(text), chapter: { title: item.title, text } });
   }
   return pieces;
 }
@@ -439,17 +457,32 @@ export function CompileDialog({ target, onClose }: { target: CompileTarget; onCl
         : { ...(target.kind === "snapshot" ? snapshotFront(target.snapshot) : cover(target.shelf)), chapters: chaptersOf(pieces, skipped) },
     [target, pieces, skipped],
   );
-  const html = useMemo(() => compileHtml(source, options), [source, options]);
+  // Obrazy z tekstów: pliki do pobrania niosą je w sobie, a podgląd pokazuje te same pliki z pamięci.
+  const pictures = useBookPictures(source);
+  const html = useMemo(() => compileHtml(pictures.preview.source, options, pictures.preview.addresses), [pictures.preview, options]);
   /** Teksty, które mogą trafić do pliku, i te z nich, które autor zostawił zaznaczone. */
   const listed = useMemo(() => pieces.filter((piece) => piece.type === "text"), [pieces]);
   const picked = useMemo(() => listed.filter((piece) => !skipped.has(piece.id)), [listed, skipped]);
-  const count = target.kind === "work" ? Number(target.text.trim() !== "") : picked.length;
-  const words = useMemo(() => (target.kind === "work" ? countWords(target.text) : picked.reduce((sum, piece) => sum + piece.words, 0)), [target, picked]);
-  // Znaki tego, co trafia do pliku: treść wybranych tekstów i strony dodatkowe książki, bez nagłówków, tak jak w stopce edytora.
-  const chars = useMemo(
-    () => source.chapters.reduce((sum, chapter) => sum + countChars(chapter.text), 0) + [source.dedication, source.motto, source.mottoSource, source.afterword, source.aboutAuthor].reduce((sum, page) => sum + countChars(page ?? ""), 0),
-    [source],
-  );
+  const count = target.kind === "work" ? Number(hasReaderText(target.text)) : picked.length;
+  // Słowa, znaki i uwagi tego, co naprawdę idzie do pliku: uwagi na marginesie zostają w edytorze, więc się tu nie liczą.
+  // Znaki (objętość maszynopisu) obejmują też strony dodatkowe książki, bez nagłówków, tak jak w stopce edytora.
+  // Przypisy, które do pliku nie trafią tak, jak autor zamierzał, są policzone osobno: edytor je pokazuje,
+  // ale plik idzie często do kogoś innego, więc okno mówi o nich jeszcze raz.
+  const { words, chars, notes, loose, dropped } = useMemo(() => {
+    const sum = { words: 0, chars: 0, notes: 0, loose: 0, dropped: 0 };
+    const add = (text: string, chapter: boolean) => {
+      const read = readerText(text);
+      if (chapter) sum.words += countWords(read);
+      sum.chars += countChars(read);
+      const markup = markupOf(text);
+      sum.notes += markup.notes.length;
+      sum.loose += markup.refs.filter((ref) => ref.state !== "ok").length;
+      sum.dropped += markup.defs.filter((def) => def.state !== "ok").length;
+    };
+    for (const chapter of source.chapters) if (chapter.part === undefined) add(chapter.text, true);
+    for (const page of [source.dedication, source.motto, source.mottoSource, source.afterword, source.aboutAuthor]) if (page) add(page, false);
+    return sum;
+  }, [source]);
   const name =
     target.kind === "work"
       ? fileName(source.title, "tekst")
@@ -472,16 +505,16 @@ export function CompileDialog({ target, onClose }: { target: CompileTarget; onCl
     const [chapter] = source.chapters;
     return `${[chapter?.title ? `# ${chapter.title}` : "", chapter?.note ? noteLine(chapter.note) : "", fileBody(target.text)].filter(Boolean).join("\n\n")}\n`;
   };
-  /** EPUB: pliki tekstowe z rdzenia, a obok nich obraz okładki, jeśli książka ją ma i dał się wczytać. */
+  /** EPUB: pliki tekstowe z rdzenia, a obok nich obrazy z tekstów i obraz okładki, jeśli książka ją ma i dał się wczytać. */
   const epub = async () => {
     const image = bookCover ? await coverFile.image() : null;
-    const files: Record<string, string | Uint8Array> = epubFiles(source, options, {
+    const files: Record<string, string | Uint8Array> = epubFiles(pictures.source, options, {
       id: crypto.randomUUID(),
       modified: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
       ...(bookCover && image ? { cover: bookCover } : {}),
     });
     if (bookCover && image) files[epubCoverPath(bookCover)] = image;
-    download(`${name}.epub`, zip(files), "application/epub+zip");
+    download(`${name}.epub`, zip({ ...files, ...epubMedia(pictures.source, options) }), "application/epub+zip");
   };
   const counted = picked.length === listed.length ? `${count} ${pluralForm(count, copy.unit[0], copy.unit[1], copy.unit[2])}` : `${count} z ${listed.length} ${pluralForm(listed.length, copy.of[0], copy.of[1], copy.of[1])}`;
 
@@ -602,41 +635,65 @@ export function CompileDialog({ target, onClose }: { target: CompileTarget; onCl
         <div className="flex flex-col gap-1.5">
           <p className="label">
             Podgląd{kind !== "work" && ` · ${counted}`} · {formatNumber(words)} {pluralForm(words, "słowo", "słowa", "słów")}
+            {pictures.count > 0 && ` · ${plural(pictures.count, "obraz", "obrazy", "obrazów")}`}
           </p>
           <iframe ref={frame} title={copy.preview} sandbox="allow-same-origin allow-modals" srcDoc={html} className="h-72 w-full rounded-lg border bg-white sm:h-80" />
+          {notes > 0 && count > 0 && (
+            <p className="text-xs leading-relaxed text-muted-foreground" data-testid="compile-notes">
+              {plural(notes, "uwaga", "uwagi", "uwag")} na marginesie {pluralForm(notes, "zostaje", "zostają", "zostaje")} w edytorze: do pliku {pluralForm(notes, "nie trafia", "nie trafiają", "nie trafia")} i nie {pluralForm(notes, "liczy", "liczą", "liczy")} się do słów.
+            </p>
+          )}
+          {(loose > 0 || dropped > 0) && count > 0 && (
+            <p className="text-xs leading-relaxed text-warn" data-testid="compile-footnotes">
+              Przypisy do sprawdzenia:{" "}
+              {[
+                loose > 0
+                  ? `${plural(loose, "odsyłacz", "odsyłacze", "odsyłaczy")} ${pluralForm(loose, "zostaje", "zostają", "zostaje")} w pliku dosłownie, w nawiasie kwadratowym, bo ${pluralForm(loose, "nie ma", "nie mają", "nie ma")} treści przypisu albo ${pluralForm(loose, "stoi", "stoją", "stoi")} w treści innego przypisu`
+                  : null,
+                dropped > 0 ? `${plural(dropped, "przypis", "przypisy", "przypisów")} ${pluralForm(dropped, "nie trafia", "nie trafiają", "nie trafia")} do pliku, bo nie prowadzi do ${pluralForm(dropped, "niego", "nich", "nich")} żaden odsyłacz albo etykietę ma już inny przypis` : null,
+              ]
+                .filter(Boolean)
+                .join("; ")}
+              . Edytor pokazuje te miejsca.
+            </p>
+          )}
+          {count > 0 && <BookPicturesNote pictures={pictures} />}
         </div>
 
         {count === 0 ? (
           <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="status">
-            {listed.length > 0 ? copy.unpicked : copy.empty}
+            {listed.length > 0 ? copy.unpicked : notes > 0 && kind === "work" ? "W tym tekście są same uwagi na marginesie, a one do pliku nie trafiają." : copy.empty}
           </p>
         ) : (
           <div className="flex flex-col gap-2">
             <p className="label">Pobierz</p>
             <div className="flex flex-wrap gap-2">
-              <Button onClick={() => void epub()}>
+              {/* Pliki, które niosą obrazy, czekają, aż obrazy się wczytają: inaczej wyszłyby z samymi opisami. */}
+              <Button disabled={pictures.loading} onClick={() => void epub()}>
                 <Download data-icon="inline-start" /> EPUB
               </Button>
-              <Button variant="outline" onClick={() => download(`${name}.docx`, zip(docxFiles(source, options)), DOCX_MIME)}>
+              <Button variant="outline" disabled={pictures.loading} onClick={() => download(`${name}.docx`, zip({ ...docxFiles(pictures.source, options), ...docxMedia(pictures.source, options) }), DOCX_MIME)}>
                 <Download data-icon="inline-start" /> Word (DOCX)
               </Button>
-              <Button variant="outline" onClick={() => download(`${name}-maszynopis.docx`, zip(manuscriptDocxFiles(source, options)), DOCX_MIME)}>
+              <Button variant="outline" disabled={pictures.loading} onClick={() => download(`${name}-maszynopis.docx`, zip({ ...manuscriptDocxFiles(pictures.source, options), ...docxMedia(pictures.source, options) }), DOCX_MIME)}>
                 <Download data-icon="inline-start" /> Maszynopis (DOCX)
               </Button>
-              <Button variant="outline" onClick={() => frame.current?.contentWindow?.print()}>
+              <Button variant="outline" disabled={pictures.loading} onClick={() => frame.current?.contentWindow?.print()}>
                 <Printer data-icon="inline-start" /> Drukuj / PDF
               </Button>
               <Button variant="outline" onClick={() => download(`${name}.md`, markdown(), "text/markdown;charset=utf-8")}>
                 <Download data-icon="inline-start" /> Markdown
               </Button>
-              <Button variant="outline" onClick={() => download(`${name}.html`, html, "text/html;charset=utf-8")}>
+              {/* Pobrana strona jest jednym plikiem, więc obrazy jadą w niej samej; podgląd ma je pod adresami z pamięci. */}
+              <Button variant="outline" disabled={pictures.loading} onClick={() => download(`${name}.html`, compileHtml(pictures.source, options), "text/html;charset=utf-8")}>
                 <Download data-icon="inline-start" /> HTML
               </Button>
             </div>
             <div className="flex flex-col gap-1.5 text-xs leading-relaxed text-muted-foreground">
               <p>
                 EPUB otworzysz w czytniku, DOCX wyślesz redaktorowi lub wydawnictwu, a „Drukuj / PDF” pozwala zapisać plik PDF z okna drukowania.
-                {kind === "work" && " Markdown to tekst dokładnie tak, jak jest zapisany, bez poprawek typograficznych."}
+                {kind === "work" && ` Markdown to tekst dokładnie tak, jak jest zapisany, bez poprawek typograficznych${notes > 0 ? " i razem z uwagami na marginesie" : ""}.`}
+                {pictures.count > 0 && " Plik Markdown nie niesie obrazów: zostaje w nim znacznik obrazu, który rozumie tylko Skryba."}
               </p>
               <p>
                 Maszynopis to plik Worda w układzie, o który proszą wydawnictwa i konkursy: pismo maszynowe, podwójny odstęp, szerokie marginesy{copy.fresh}, a u góry strony {source.author ? "autor, tytuł i numer" : "tytuł i numer"}. Objętość: {volumeOf(chars)}.

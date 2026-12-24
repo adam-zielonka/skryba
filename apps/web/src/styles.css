@@ -277,6 +277,8 @@
   /* Tekst do czytania: podgląd książki, karta wpisu. */
   .reading {
     @apply font-serif text-[1.0625rem] leading-[1.75] text-foreground;
+    /* Słowo dłuższe niż wiersz (adres, zbitka bez odstępów) łamie się, zamiast rozpychać stronę na telefonie. */
+    overflow-wrap: anywhere;
   }
   .reading p {
     margin: 0 0 0.9em;
@@ -336,6 +338,64 @@
   }
   .answer .scene {
     @apply text-center text-muted-foreground;
+  }
+  /* Odsyłacz do przypisu: numer w indeksie górnym, który jest też przyciskiem. Pole dotyku jest większe niż cyfra. */
+  .reading .fn-ref {
+    @apply relative cursor-pointer rounded-sm px-0.5 font-sans font-medium text-primary;
+    font-size: 0.72em;
+    /* Wysokość wiersza równa pismu: przycisk ma wtedy własne pole (obrys fokusu), a jest dość niski,
+       żeby nie rozpychać wiersza akapitu. */
+    line-height: 1;
+    vertical-align: super;
+  }
+  .reading .fn-ref::after {
+    content: "";
+    position: absolute;
+    inset: -0.9em -0.85em;
+  }
+  .reading .footnotes {
+    @apply border-t border-border text-[0.9em] text-muted-foreground;
+    margin-top: 2em;
+    padding-top: 0.9em;
+  }
+  .reading .footnotes ol {
+    margin: 0;
+  }
+  .reading .footnotes li {
+    margin: 0 0 0.5em;
+    scroll-margin-top: 5rem;
+  }
+  .reading .fn-back {
+    @apply relative inline-flex cursor-pointer items-center rounded-sm px-1 font-sans text-primary;
+  }
+  /* Strzałka powrotu jest mała jak odsyłacz, więc też ma pole dotyku większe niż znak. */
+  .reading .fn-back::after {
+    content: "";
+    position: absolute;
+    inset: -0.7em -0.4em;
+  }
+  .reading :is(.fn-ref, .fn-back, .footnotes li):focus-visible {
+    @apply outline-2 outline-offset-2 outline-ring;
+  }
+  .reading .fn-target {
+    @apply rounded-sm bg-primary-soft outline-2 outline-offset-2 outline-ring;
+  }
+  /* Obraz z tekstu w podglądzie: pod akapitem, nie szerszy niż kolumna i nie wyższy niż ekran, żeby pionowe
+     zdjęcie nie zabrało całego widoku. Działa wszędzie, gdzie rysuje `Blocks`, nie tylko w `.reading`. */
+  .text-image {
+    margin: 1.2em 0;
+    text-align: center;
+  }
+  .text-image img {
+    @apply mx-auto rounded-md;
+    display: block;
+    max-width: 100%;
+    max-height: min(70vh, 34rem);
+    height: auto;
+  }
+  .text-image figcaption {
+    @apply font-sans text-xs text-muted-foreground;
+    margin-top: 0.4em;
   }
 }
 
@@ -413,6 +473,208 @@
   text-align: center;
   color: var(--muted-foreground);
   letter-spacing: 0.35em;
+}
+/* Uwaga na marginesie: notatka autora dla siebie, której nie będzie w złożonym pliku. Od treści odróżnia ją
+   krój (prosty, pochyły, mniejszy) i kreskowane podkreślenie, nie sam kolor. */
+.cm-note {
+  font-family: var(--font-sans);
+  font-size: 0.86em;
+  font-style: italic;
+  font-weight: 400;
+  color: var(--muted-foreground);
+  background: color-mix(in srgb, var(--warn-soft) 60%, transparent);
+  border-bottom: 1px dashed var(--warn);
+  border-radius: 3px;
+  padding: 0.12em 0;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.cm-note .cm-note-mark {
+  color: var(--ink-3);
+  font-style: normal;
+}
+/* Wiersz, który jest uwagą cały: kreska na marginesie, jak dopisek ołówkiem obok akapitu. */
+.cm-editor .cm-scroller .cm-line.cm-note-line {
+  border-left: 3px dashed var(--warn);
+  padding-left: 0.75rem;
+}
+/* Przypis: odsyłacz w zdaniu i znacznik na początku akapitu z treścią. Prosty, mniejszy krój w ramce
+   odróżnia go od zdania; akapit z treścią ma na marginesie kreskę ciągłą (uwaga ma kreskowaną). */
+.cm-fn {
+  font-family: var(--font-sans);
+  font-size: 0.8em;
+  font-style: normal;
+  font-weight: 500;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border-radius: 4px;
+  padding: 0.1em 0.2em;
+}
+/* Przypis, który nie trafi do pliku tak, jak autor zamierzał: falowane podkreślenie i napis obok. */
+.cm-fn-bad {
+  color: var(--del);
+  background: var(--del-soft);
+  text-decoration: underline wavy var(--del);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.cm-fn-badge {
+  font-family: var(--font-sans);
+  font-size: 0.72em;
+  font-style: normal;
+  font-weight: 500;
+  color: var(--del);
+  border: 1px solid var(--del);
+  border-radius: 999px;
+  padding: 0.05em 0.5em;
+  margin-left: 0.35em;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.cm-editor .cm-scroller .cm-line.cm-fn-line {
+  border-left: 3px solid var(--border);
+  padding-left: 0.75rem;
+  font-size: 0.92em;
+}
+/* Odnośnik do innego tekstu: podkreślony tekst, przygaszone nawiasy z adresem (identyfikator nie jest do
+   czytania) i przycisk przejścia za nim. Odnośnik donikąd ma podkreślenie falowane i napis obok. */
+.cm-link {
+  color: var(--primary);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.cm-link-bad {
+  color: var(--del);
+  text-decoration: underline wavy var(--del);
+  text-decoration-thickness: 1px;
+}
+.cm-link-mark {
+  color: var(--ink-3);
+  font-weight: 400;
+  font-style: normal;
+}
+.cm-link-address {
+  font-family: var(--font-sans);
+  font-size: 0.72em;
+}
+/* Wielokropek za schowany identyfikator: ma wyglądać jak część adresu, nie jak tekst autora. */
+.cm-link-id {
+  letter-spacing: 0.05em;
+}
+.cm-link-open {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.3em;
+  height: 1.3em;
+  margin-left: 0.25em;
+  vertical-align: -0.22em;
+  border-radius: 5px;
+  color: var(--primary);
+  background: var(--primary-soft);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.cm-link-open svg {
+  width: 0.82em;
+  height: 0.82em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+/* Pole dotyku większe niż sam znak: palec ma trafić, a wiersz nie może przez to urosnąć. */
+.cm-link-open::after {
+  content: "";
+  position: absolute;
+  inset: -0.5em;
+}
+.cm-link-open:hover {
+  background: color-mix(in srgb, var(--primary) 22%, transparent);
+}
+.cm-link-open:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+/* Obraz w edytorze: znacznik w wierszu (opis zwykłym pismem, nawiasy i adres przygaszone jak w odnośniku)
+   i sam obraz pod tym wierszem. Blok należy do edytora, nie do treści: nie da się w nim postawić kursora. */
+.cm-image-alt {
+  font-style: italic;
+}
+.cm-image {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4rem;
+  margin: 0.35rem 0 0.6rem;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.cm-image-picture {
+  display: block;
+  max-width: 100%;
+  max-height: min(55vh, 24rem);
+  height: auto;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--muted);
+}
+.cm-image-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  max-width: 100%;
+  font-family: var(--font-sans);
+  font-size: 0.78rem;
+  font-style: normal;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.cm-image-note[hidden] {
+  display: none;
+}
+.cm-image-note > span {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+/* Dwa zdania (plik czeka, opisu brak) stoją jedno pod drugim, nie w dwóch szpaltach. */
+.cm-image-note > span + span {
+  flex-basis: 100%;
+}
+/* Obraz, którego nie ma: ramka w jego miejscu, żeby brak było widać, a nie tylko dało się o nim przeczytać. */
+.cm-image[data-state="failed"] .cm-image-note {
+  padding: 0.5rem 0.75rem;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: var(--muted);
+}
+.cm-image-retry {
+  flex: none;
+  min-height: 2rem;
+  padding: 0.2rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.cm-image-retry:hover {
+  background: var(--accent);
+}
+.cm-image-retry:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
 }
 .cm-suggestion {
   background: var(--warn-soft);

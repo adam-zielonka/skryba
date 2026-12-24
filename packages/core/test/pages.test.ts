@@ -241,3 +241,10 @@ test("bardzo długa dedykacja i znaki, które w XML trzeba zapisać inaczej, tra
   assert.match(html, /<title>Sól &amp; &quot;Piasek&quot; &lt;tom 1&gt;<\/title>/);
   assert.ok(compileMarkdown(book, PLAIN).includes('Akapit 40 dedykacji dla <wszystkich> & "każdego" z osobna, kto czekał.'));
 });
+
+test("nagłówek strony po tekście wchodzi do spisu bez numeru przypisu, a przypis zostaje na stronie", () => {
+  const pages = sections({ title: "Książka", chapters: [{ title: "Raz", text: "Treść." }], afterword: "# Od tłumacza[^1]\n\nSłowo[^1].\n\n[^1]: Skąd ten tytuł.\n" }, PLAIN);
+  const page = pages.at(-1);
+  assert.equal(page?.heading, "Od tłumacza");
+  assert.equal(page?.blocks.at(-1)?.type, "footnotes");
+});

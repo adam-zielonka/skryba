@@ -14,6 +14,151 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.28.0 — 2026-12-24
+
+Edytor: uwagi na marginesie, przypisy, odnośniki między tekstami i obrazy w tekście.
+
+### Nowe
+
+Edytor:
+
+- **Uwaga na marginesie.** `%% sprawdzić nazwę portu %%` to notatka dla siebie w środku tekstu.
+  W edytorze stoi mniejszym, pochyłym pismem z kreskowanym podkreśleniem, a wiersz, który jest
+  uwagą cały, ma kreskę na marginesie. Do złożonego pliku i do podglądu książki uwaga nie trafia
+  i nie zostawia po sobie dziury: znika razem z odstępem, a wiersz z samą uwagą razem z wierszem.
+  Przycisk „Uwaga na marginesie” w pasku i skrót Ctrl/⌘ + / robią uwagę z zaznaczenia albo
+  wstawiają pustą; naciśnięte w uwadze zdejmują jej znaczniki. Uwaga kończy się w wierszu,
+  w którym się zaczęła, więc niedomknięta nigdy nie chowa reszty akapitu. Reguły typografii
+  i narzędzie „Styl” omijają uwagi tak jak kod.
+- **„Uwagi” w narzędziach tekstu** (gdy tekst ma choć jedną): lista uwag z początkiem akapitu,
+  przy którym stoją, i strzałki od jednej do następnej. Dobra do przejścia przed oddaniem tekstu.
+- **Słowa a uwagi.** Stopka edytora, dzienny cel i statystyki liczą wszystko, co napisałeś,
+  razem z uwagami. Okno składania liczy to, co naprawdę trafi do pliku, i mówi, ile uwag zostaje
+  w edytorze. Markdown pojedynczego tekstu to dalej jego treść znak w znak, razem z uwagami.
+- **Przypisy.** Odsyłacz `[^1]` w zdaniu i akapit `[^1]: treść przypisu`; etykietą może być też
+  słowo (`[^mapy]`). Przycisk „Przypis” wstawia odsyłacz z kolejnym wolnym numerem i stawia kursor
+  w nowej treści na końcu tekstu; naciśnięty w treści przypisu wraca do zdania, a w odsyłaczu
+  prowadzi do jego treści. Edytor pokazuje napisem odsyłacz bez treści, treść bez odsyłacza,
+  drugą treść o tej samej etykiecie i odsyłacz w treści innego przypisu (taki nie działa).
+- **Odnośnik do innego tekstu.** „Wstaw odnośnik do tekstu” w pasku i w menu tekstu otwiera
+  wybór po tytule; ostatnio zmieniane teksty są na górze. Zaznaczone słowa stają się tekstem
+  odnośnika, bez zaznaczenia jest nim tytuł. Odnośnik wskazuje tekst, nie jego tytuł, więc
+  przeżywa zmianę tytułu i przeniesienie do innego zbioru. Przejście: przycisk ze strzałką za
+  odnośnikiem (na telefonie dotknięcie), kliknięcie z Ctrl/⌘ albo Alt + Enter z kursorem
+  w odnośniku. Odnośnik do tekstu, który jest w koszu albo którego nie ma, jest podkreślony
+  falą i podpisany, a przejście mówi, co się stało, zamiast nie robić nic.
+- Adres odnośnika jest w edytorze schowany za wielokropkiem i pokazuje się, gdy stanie w nim
+  kursor. Backspace tuż za odnośnikiem zdejmuje sam odnośnik i zostawia jego słowa. „Znajdź
+  i zamień” nie zmienia adresów, a wyszukiwarka nie bierze ich za słowa tekstu.
+- **„Szczegóły tekstu” pokazują, skąd prowadzą tu odnośniki**: lista tekstów, które wskazują
+  ten tekst, z przejściem do każdego.
+- **Obrazy w tekście.** „Wstaw obraz” w pasku formatowania i w menu tekstu wybiera plik
+  z urządzenia; na telefonie „Wstaw zdjęcie z aparatu” otwiera aparat. Obraz staje własnym
+  akapitem pod wierszem z kursorem (nad nim, gdy kursor stoi na samym początku wiersza),
+  a kursor czeka między nawiasami `![ ]` na opis: w złożonym pliku jest on tekstem zastępczym.
+  W treści to znacznik `![opis](skryba:obraz/…)`; edytor pokazuje pod nim obraz, a długi
+  identyfikator pliku chowa za wielokropkiem, tak jak adres odnośnika. Kilka plików wybranych
+  naraz staje jeden pod drugim.
+- **Duże zdjęcia są zmniejszane na urządzeniu**, zanim pójdą na serwer: dłuższy bok ma najwyżej
+  2000 pikseli, proporcje zostają, a mały obraz nie rośnie. Zdjęcie jest zapisywane od nowa jako
+  JPEG, obrócone tak, jak je zrobiono, i bez danych aparatu o miejscu i czasie. Mały rysunek PNG
+  albo GIF idzie bez zmian.
+- **Obraz bez połączenia.** Obraz staje w tekście od razu, a plik czeka na urządzeniu; edytor
+  pisze pod nim „Czeka na wysłanie na serwer”. Wychodzi sam, gdy wróci sieć, także po zamknięciu
+  i ponownym otwarciu aplikacji. Gdy obrazu nie da się wczytać (brak sieci albo plik nie dotarł
+  jeszcze z innego urządzenia), w jego miejscu jest napis i przycisk „Spróbuj ponownie”.
+- **Własny obraz widać także bez sieci.** Po wysłaniu plik zostaje na urządzeniu, z którego go
+  wstawiono (ostatnie 40 obrazów), więc zdjęcie wstawione w podróży widać w tekście również
+  wtedy, gdy nie ma połączenia. Obraz wstawiony na innym urządzeniu potrzebuje sieci.
+- Ustawienia → To urządzenie pokazują, ile plików obrazów czeka jeszcze na wysłanie.
+- Obraz usuwa się w całości: Backspace albo Delete na brzegu znacznika zabiera cały znacznik,
+  a nie jego połowę z odsłoniętym identyfikatorem. Opis poprawia się jak zwykły tekst. „Znajdź
+  i zamień” nie zmienia identyfikatorów plików.
+- **Zdjęcia z Dziennika Apple widać w tekście.** Wpisy wgrane z Dziennika Apple miały po zdjęciach sam
+  adres; edytor, podgląd, lista wpisów i złożony plik pokazują je teraz jak obrazy wstawione w Skrybie.
+  Zdjęcia w formacie HEIC zobaczy tylko Safari: inne przeglądarki powiedzą, że nie umieją ich pokazać.
+- Przycisk, który w danym miejscu nic by nie zrobił (przypis, odnośnik albo obraz w kodzie), mówi
+  dlaczego.
+- **Pasek formatowania na telefonie ma dwa rzędy** zamiast przewijania w bok: w pierwszym
+  formatowanie oraz „Cofnij” i „Ponów”, w drugim uwaga, przypis, odnośnik i obraz. Na wąskim
+  ekranie widać więc wszystkie przyciski naraz.
+
+Składanie do pliku:
+
+- **Przypisy w każdym formacie.** W EPUB to przypisy połączone ze zdaniem w obie strony,
+  w pliku Worda prawdziwe przypisy dolne, w PDF i w podglądzie numerowana lista na końcu
+  rozdziału. Numery idą w kolejności odsyłaczy, od jedynki w każdym rozdziale; Word numeruje
+  sam przez cały dokument, a w jednym pliku Markdown numery idą przez całą książkę. Typografia
+  działa także w treści przypisu. Okno składania mówi przed pobraniem, ile odsyłaczy zostanie
+  w pliku dosłownie i ile przypisów do niego nie trafi.
+- Podgląd książki („Całość”) pokazuje przypisy pod rozdziałem; numer w zdaniu przenosi do
+  przypisu, a strzałka przy przypisie z powrotem. Oba mają pole dotyku większe niż sam znak.
+- Przypisy działają też w posłowiu, w nocie o autorze i w maszynopisie znormalizowanym.
+- Z odnośnika do tekstu zostaje w pliku sam jego tekst.
+- **Obrazy w złożonym pliku.** EPUB i plik Worda niosą obrazy w sobie, z opisem jako tekstem
+  zastępczym; „Drukuj / PDF” i pobierany HTML też. Plik Markdown obrazów nie niesie: zostaje
+  w nim znacznik, który rozumie tylko Skryba, i okno mówi o tym przy przyciskach. Okno składania
+  samo pobiera pliki obrazów z serwera, a przy więcej niż 24 obrazach najpierw pyta (to bywa
+  sporo danych na telefonie). Gdy któregoś obrazu nie da się pobrać, mówi o tym, zanim powstanie
+  plik: zostaje wtedy po nim sam opis.
+- Podgląd książki („Całość”) pokazuje obrazy tam, gdzie stoją w tekście.
+- Tekst, w którym jest tylko obraz, nie uchodzi już za pusty: trafia do złożonego pliku, a na
+  listach ma opis obrazu zamiast początku treści.
+
+Znaczniki w pozostałych narzędziach:
+
+- **Podział, wycięcie i dołączenie prowadzą przypisy.** Treść przypisu idzie do tego tekstu, w którym
+  jest jej odsyłacz, a gdy odsyłacze są w obu, zostaje w obu. Przy dołączaniu przypisy o tej samej
+  etykiecie i różnej treści dostają osobne numery.
+- **„Znajdź i zamień w książce”** szuka też w uwagach i w treści przypisów, ale etykiet przypisów,
+  adresów i identyfikatorów obrazów nie zmienia.
+- **Karty postaci i miejsc** liczą nazwę tylko tam, gdzie zobaczy ją czytelnik: nie w uwadze na
+  marginesie ani w adresie odnośnika.
+- **Czytanie na głos** pomija uwagi, numery przypisów, treść przypisów i obrazy. W widoku do czytania
+  przypisy stoją pod tekstem, a numery prowadzą tam i z powrotem.
+- **Ściąga** ma nową grupę „Uwagi, przypisy i odnośniki” oraz oba nowe skróty.
+
+Dziennik:
+
+- **Ilustracja przy wpisie.** Wpis, w którym jest obraz, ma na liście i w kalendarzu małą
+  miniaturę swojego pierwszego obrazu.
+
+Kopia biblioteki i prywatność:
+
+- **Kopia biblioteki nie zawiera plików obrazów.** W plikach tekstów są ich znaczniki z opisem,
+  a same pliki zostają na serwerze, tak jak zdjęcia i nagrania zapisków. Ustawienia mówią o tym
+  przy przycisku „Pobierz”, a komunikat po pobraniu podaje, ilu obrazów to dotyczy.
+- **Obrazy nie trafiają do Claude.** Narzędzia wysyłają tekst literami, więc z obrazu idzie tylko
+  to, co widać w edytorze: opis i identyfikator pliku. Mówi o tym „Prywatność” w Ustawieniach →
+  O projekcie.
+- **Uwagi na marginesie idą do Claude razem z tekstem.** Claude dostaje przy tym wyjaśnienie, że to
+  notatki autora: korekta ma ich nie poprawiać, a propozycja streszczenia ma ich nie brać za treść.
+- **„Miejsce na dysku”** zalicza obrazy wstawione do tekstów i do stron dodatkowych książki do plików
+  „w treści tekstu”.
+
+Wgrywanie plików:
+
+- **Przypisy z Worda.** Przypisy dolne i końcowe dokumentu `.docx` wchodzą jako `[^1]` z treścią
+  na końcu tekstu; dotąd przepadały.
+- **Odnośniki po wgraniu kopii biblioteki.** Wgrane teksty dostają nowe identyfikatory, więc
+  odnośniki między nimi są przepisywane na nowe po ostatnim pliku. Podsumowanie mówi, w ilu
+  tekstach. Wgrywanie przerwane i wznowione też to kończy.
+
+### Dla prowadzących serwer
+
+- Wydanie nie dodaje nowych zdarzeń ani pól, więc powrót do 0.27.0 jest bezpieczny. Uwagi,
+  przypisy, odnośniki i obrazy to zwykła treść tekstu; starsza wersja pokaże je jako znaki, które
+  autor wpisał. W serwerze zmieniły się polecenia dla Claude i sprawozdanie o miejscu na dysku.
+- Pliki obrazów leżą w tym samym składzie co kartki i nagrania zapisków (`POST /api/blobs`,
+  katalog `blobs` w danych serwera), więc kopia zapasowa katalogu danych obejmuje je bez zmian.
+  Tekst wskazuje plik skrótem jego treści: ten sam obraz wstawiony dwa razy to jeden plik.
+- Pliki w składzie nie są dziś usuwane nigdy: obraz wyjęty z tekstu i tekst wyrzucony do kosza
+  zostawiają plik na serwerze. Trwałe usuwanie plików to osobna decyzja, nie część tego wydania.
+- Poprawione odnośniki po wgraniu kopii to zwykłe wersje tekstu (`work.revised` z pochodzeniem
+  `import`), w historii podpisane „odnośniki między tekstami po wgraniu plików”.
+- Narzędzia, które dostają tekst, dostają go razem z uwagami i przypisami, tak jak są zapisane.
+  Obraz jest w takim tekście znacznikiem z opisem i identyfikatorem pliku; sam plik do Claude nie idzie.
+
 ## 0.27.0 — 2026-12-24
 
 Książka: nazwana migawka całego rękopisu oraz „Znajdź i zamień” we wszystkich rozdziałach naraz,

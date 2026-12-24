@@ -6,6 +6,7 @@
  * Tekst autora bywa dowolnie długi, a panel liczy go przy każdej przerwie w pisaniu, więc wszystkie
  * wyrażenia są tu liniowe (test z długimi ciągami odstępów i kropek w `style.test.ts`).
  */
+import { blankMarkup } from "./markup.ts";
 import { isStopword } from "./search/stopwords-pl.ts";
 import { eachWord, stemOf } from "./search/tokens.ts";
 import { fold } from "./text.ts";
@@ -137,8 +138,13 @@ const blank = (found: string) => {
   return " ".repeat(end) + found.slice(end);
 };
 
-/** Wiersz, w którym to, co nie jest prozą, zastąpiły spacje: położenia znaków zostają te same. */
-function prose(line: string): string {
+/**
+ * Wiersz, w którym to, co nie jest prozą, zastąpiły spacje: położenia znaków zostają te same.
+ * Uwaga na marginesie (`%% … %%`) to notatka autora dla siebie, nie zdanie tekstu; znacznik przypisu
+ * i adres odnośnika też nie są słowami. Treść przypisu i tekst odnośnika zostają: czytelnik je przeczyta.
+ */
+function prose(given: string): string {
+  const line = blankMarkup(given);
   if (!HAS_LITERAL.test(line)) return line;
   let out = line;
   let open = out.indexOf("<!--");

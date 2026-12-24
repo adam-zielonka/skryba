@@ -1,5 +1,6 @@
 import { cardKindOf } from "../cards.ts";
 import type { WorkRole, WorkStatus } from "../events.ts";
+import { blankAddresses, ownAddresses } from "../markup.ts";
 import type { Capture, Library, Work } from "../state.ts";
 import { dayKey } from "../stats.ts";
 import { fold } from "../text.ts";
@@ -41,6 +42,50 @@ export interface SearchOptions {
    * materiału do pytania zadanego zwykłym zdaniem; domyślnie („all”) muszą pasować wszystkie.
    */
   match?: "all" | "any";
+}
+
+/**
+ * Fragment treści bez adresów własnych odnośników Skryby (razem z ich nawiasami): w wynikach autor widzi
+ * swoje słowa, a nie identyfikator tekstu. Wyróżnienia przesuwają się o to, co wycięto przed nimi; w samym
+ * adresie wyróżnienia nie ma, bo wyszukiwarka adresów nie czyta.
+ */
+function withoutAddresses(text: string, addresses: readonly number[], from: number, to: number, marks: Range[]): { text: string; marks: Range[] } {
+  const pieces: string[] = [];
+  const cuts: number[] = [];
+  let copied = from;
+  for (let index = 0; index < addresses.length; index += 2) {
+    const start = Math.max(copied, (addresses[index] as number) - 1);
+    const stop = Math.min(to, (addresses[index + 1] as number) + 1);
+    if (stop <= start) continue;
+    if (start >= to) break;
+    pieces.push(text.slice(copied, start));
+    cuts.push(start - from, stop - start);
+    copied = stop;
+  }
+  if (cuts.length === 0) return { text: text.slice(from, to), marks };
+  pieces.push(text.slice(copied, to));
+  const moved = (position: number) => {
+    let result = position;
+    for (let index = 0; index < cuts.length; index += 2) {
+      const at = cuts[index] as number;
+      if (at >= position) break;
+      result -= Math.min(cuts[index + 1] as number, position - at);
+    }
+    return result;
+  };
+  return { text: pieces.join(""), marks: marks.map(([start, end]) => [moved(start), moved(end)] as Range) };
+}
+
+/** Ile znaków odcinka zajmują adresy własnych odnośników razem z nawiasami. */
+function hiddenIn(addresses: readonly number[], from: number, to: number): number {
+  let hidden = 0;
+  for (let index = 0; index < addresses.length; index += 2) {
+    const start = Math.max(from, (addresses[index] as number) - 1);
+    const stop = Math.min(to, (addresses[index + 1] as number) + 1);
+    if (start >= to) break;
+    if (stop > start) hidden += stop - start;
+  }
+  return hidden;
 }
 
 export interface Snippet {
@@ -396,7 +441,8 @@ export class SearchIndex {
     doc.textSource = text;
     doc.title = this.encode(title, false).ids;
     doc.extra = this.encode(extra, false).ids;
-    const body = this.encode(text, true);
+    // Adres własnego odnośnika (do tekstu, do obrazu) nie jest słowem autora: „tekst” nie ma pasować do każdego odnośnika.
+    const body = this.encode(blankAddresses(text), true);
     doc.text = body.ids;
     doc.starts = body.starts;
     doc.ends = body.ends;
@@ -725,6 +771,7 @@ export class SearchIndex {
     const text = (doc.ref as { text: string }).text;
     const hits = this.hitsIn(doc, plan);
     if (hits.length === 0) return [];
+    const addresses = ownAddresses(text);
     const clusters: { first: number; last: number; score: number }[] = [];
     for (let i = 0; i < hits.length; ) {
       let j = i;
@@ -743,8 +790,11 @@ export class SearchIndex {
       // się najdalszy koniec, nie koniec ostatniego trafienia.
       let end = 0;
       for (let i = cluster.first; i <= cluster.last; i++) end = Math.max(end, (hits[i] as { to: number }).to);
+      // Adres odnośnika w oknie fragmentu nie zabiera miejsca słowom: okno rośnie o to, co z niego zniknie.
       let from = Math.max(0, firstHit.from - SNIPPET_BEFORE);
+      from = Math.max(0, from - hiddenIn(addresses, from, firstHit.from));
       let to = Math.min(text.length, end + SNIPPET_AFTER);
+      to = Math.min(text.length, to + hiddenIn(addresses, end, to));
       // Fragment zaczyna się i kończy na granicy słowa.
       if (from > 0) {
         const space = text.slice(from, firstHit.from).search(/\s/);
@@ -762,7 +812,8 @@ export class SearchIndex {
         if (previous && hit.from - from <= previous[1]) previous[1] = Math.max(previous[1], hit.to - from);
         else marks.push([hit.from - from, hit.to - from]);
       }
-      return { text: text.slice(from, to).replace(/\s/g, " "), marks, at: firstHit.from, clippedStart: from > 0, clippedEnd: to < text.length };
+      const shown = withoutAddresses(text, addresses, from, to, marks);
+      return { text: shown.text.replace(/\s/g, " "), marks: shown.marks, at: firstHit.from, clippedStart: from > 0, clippedEnd: to < text.length };
     });
   }
 
@@ -933,7 +984,8 @@ export function matchRanges(text: string, highlighter: Highlighter): Range[] {
   const tokenStarts: number[] = [];
   const tokenEnds: number[] = [];
   const single: boolean[] = [];
-  eachWord(text, (word, start, end) => {
+  // Te same słowa, które zna indeks: bez adresów własnych odnośników.
+  eachWord(blankAddresses(text), (word, start, end) => {
     const form = formOf(word);
     tokenForms.push(form);
     tokenStarts.push(start);

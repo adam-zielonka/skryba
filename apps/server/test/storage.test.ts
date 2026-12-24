@@ -143,6 +143,22 @@ test("zdjęcie wstawione do treści tekstu przez import nie wygląda na niczyje,
   store.close();
 });
 
+test("obraz wstawiony w edytorze i na stronie książki ma swoje miejsce, także gdy pamięta go tylko migawka", () => {
+  const { report, store, send, blob, text } = setup();
+  const inText = blob("mapa.png", "image/png", 5000);
+  const onPage = blob("winieta.jpg", "image/jpeg", 700);
+  const loose = blob("niczyj.jpg", "image/jpeg", 30);
+  text("wpis", `Port o świcie.\n\n![Mapa zatoki](skryba:obraz/${inText.sha})`);
+  send([ev("shelf.set", { shelf: "Powieść", kind: "book", afterword: `Dziękuję.\n\n![Winieta](skryba:obraz/${onPage.sha})` })]);
+  assert.deepEqual(shares(report()), { "photo text": [2, 5700], "photo loose": [1, 30] });
+  // Posłowie bez winiety: plik jest potrzebny już tylko migawce.
+  send([ev("snapshot.taken", { snapshotId: "m1", shelf: "Powieść", name: "do redakcji", items: [], afterword: `Dziękuję.\n\n![Winieta](skryba:obraz/${onPage.sha})` })]);
+  send([ev("shelf.set", { shelf: "Powieść", afterword: "Dziękuję." })]);
+  assert.deepEqual(shares(report()), { "photo text": [2, 5700], "photo loose": [1, 30] });
+  assert.ok(loose.sha);
+  store.close();
+});
+
 test("okładka książki trzyma swój plik; zastąpiona albo zdjęta zostaje na dysku jako plik bez wskazania", () => {
   const { report, store, send, blob } = setup();
   const first = blob("okladka.jpg", "image/jpeg", 40_000);
@@ -184,6 +200,8 @@ test("odnośniki w treści: tylko pełny identyfikator pliku, także w bardzo d�
   assert.deepEqual(linkedBlobs(`/api/blobs/${sha.slice(0, 63)}`), [], "za krótki identyfikator to nie plik");
   assert.deepEqual(linkedBlobs(`/api/blobs/${sha.toUpperCase()}`), [], "identyfikator jest pisany małymi literami");
   assert.deepEqual(linkedBlobs(`/api/blobs//api/blobs/${sha}`), [sha]);
+  assert.deepEqual(linkedBlobs(`![mapa](skryba:obraz/${sha}) i ![Zdjęcie](/api/blobs/${"cd".repeat(32)})`), ["cd".repeat(32), sha], "obraz z edytora i zdjęcie z importu");
+  assert.deepEqual(linkedBlobs(`[tekst](skryba:tekst/${sha})`), [], "odnośnik do tekstu nie jest plikiem");
   const long = `${"/api/blobs/".repeat(200_000)}${sha}`;
   const started = performance.now();
   assert.deepEqual(linkedBlobs(long), [sha]);

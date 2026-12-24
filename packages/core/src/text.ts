@@ -1,4 +1,5 @@
 import type { LimitUnit, WorkLimit } from "./events.ts";
+import { readerText, shownImages } from "./markup.ts";
 
 const DIACRITICS = /[\u0300-\u036f]/g;
 
@@ -10,6 +11,14 @@ export function fold(text: string): string {
 export function countWords(text: string): number {
   const m = text.match(/[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+)*/gu);
   return m ? m.length : 0;
+}
+
+/**
+ * Słowa, które trafią do złożonego pliku: bez uwag na marginesie. Stopka edytora, cele i statystyki
+ * liczą wszystko, co autor napisał (`countWords`); to liczy okno składania.
+ */
+export function countReaderWords(text: string): number {
+  return countWords(readerText(text));
 }
 
 /** Strona znormalizowana maszynopisu: tyle znaków ze spacjami liczą wydawnictwa i konkursy. */
@@ -86,13 +95,28 @@ export function questionLine(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-/** Pierwsze zdanie lub dwa bez znaczników Markdown, do listy utworów. */
-export function excerpt(text: string, max = 140): string {
-  const plain = text
+const plainStart = (text: string) =>
+  text
     .replace(/^#{1,6}[ \t]+.*$/gm, "")
     .replace(/[*_`>#]/g, "")
     .replace(/\s+/g, " ")
     .trim();
+
+/** Początek tekstu, w którym są same obrazy: ich opisy, a gdy żaden opisu nie ma, samo to, że to obraz. */
+function imageStart(text: string): string {
+  const shown = shownImages(text);
+  if (shown.length === 0) return "";
+  const said = plainStart(shown.map((image) => image.alt).filter(Boolean).join(" · "));
+  return said || (shown.length === 1 ? "Obraz bez opisu" : "Obrazy bez opisu");
+}
+
+/**
+ * Pierwsze zdanie lub dwa bez znaczników Markdown, do listy utworów. Uwagi na marginesie nie należą
+ * do treści, więc początek ich nie pokazuje; tekst złożony z samych uwag pokazuje je, bo pusty nie jest.
+ * Obraz nie jest słowami, więc też go tu nie ma; tekst z samych obrazów pokazuje ich opisy, nie znaczniki.
+ */
+export function excerpt(text: string, max = 140): string {
+  const plain = plainStart(readerText(text)) || imageStart(text) || plainStart(text.replaceAll("%%", " "));
   return plain.length <= max ? plain : `${plain.slice(0, max).replace(/\s+\S*$/, "")}…`;
 }
 
