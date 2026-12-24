@@ -106,7 +106,7 @@ const tabLock = (tab: string) => `skryba.tab.${tab || "dawna"}`;
  * Wersja układu kopii na urządzeniu. Rośnie, gdy przybywa rodzaj zdarzenia albo pole liczone
  * z historii: starsza aplikacja takie zdarzenia pomijała, więc jej kopia czeka na świeżą migawkę.
  */
-const SNAPSHOT_SCHEMA = 5;
+const SNAPSHOT_SCHEMA = 6;
 
 /** Jak długo kolejne autozapisy tego samego tekstu sklejają się w kolejce w jedną wersję, licząc od pierwszego. */
 const COALESCE_MS = 5 * 60 * 1000;

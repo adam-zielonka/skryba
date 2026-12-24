@@ -45,6 +45,7 @@ const ORIGIN_LABEL: Record<Origin, string> = {
   capture: "z zapisku",
   ai: "poprawki Claude",
   restore: "przywrócenie",
+  move: "przeniesienie",
 };
 
 /**

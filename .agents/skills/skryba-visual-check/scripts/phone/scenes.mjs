@@ -441,6 +441,330 @@ await scene("tekst-do-kosza", "#/w/zegarmistrz", async (s) => {
   }
 });
 
+// --- Podział tekstu ------------------------------------------------------------------------------------------------
+/** Stawia kursor na początku wiersza z podanym napisem, tak jak dotknięcie go palcem i klawisz Home. */
+async function caretAt(s, text) {
+  await s.page.locator(".cm-line", { hasText: text }).first().tap({ position: { x: 6, y: 8 } });
+  await s.page.keyboard.press("Home");
+  await settle(s.page, 200);
+}
+await scene("tekst-podziel", "#/w/zimy", async (s) => {
+  await caretAt(s, "## Zima druga");
+  await s.tap("button", "Więcej działań");
+  await s.check("menu tekstu z podziałem", { end: true });
+  await s.tap("menuitem", "Podziel tekst w tym miejscu");
+  await s.check("okno podziału: nagłówek jako tytuł", { end: true });
+  await s.page.locator("#split-title").fill(LONG_TITLE);
+  await s.check("długi tytuł nowego tekstu", { end: true });
+  await s.page.locator("#split-title").fill(LONG_WORD);
+  await s.check("tytuł z jednego długiego słowa", { end: true });
+  await s.page.locator("#split-title").fill("Zima druga");
+  await s.tap("button", "Podziel");
+  await s.check("komunikat po podziale");
+  await s.tap("button", "Otwórz");
+  await s.check("nowy tekst z dalszym ciągiem");
+  await s.tap("button", "Historia");
+  await s.wait(600);
+  await s.check("historia nowego tekstu: skąd przyszedł", { end: true });
+});
+await scene("tekst-podziel-odmowa", "#/w/zimy", async (s) => {
+  await s.page.locator(".cm-content").tap();
+  await s.page.keyboard.press("Control+End");
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Podziel tekst w tym miejscu");
+  await s.check("kursor na końcu: nie ma czego dzielić");
+});
+await scene("tekst-podziel-rozdzial", "#/w/kp2", async (s) => {
+  await s.page.locator(".cm-line").nth(2).tap({ position: { x: 6, y: 8 } });
+  await s.page.keyboard.press("Home");
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Podziel tekst w tym miejscu");
+  await s.check("okno podziału rozdziału", { end: true });
+  await s.tap("button", "Podziel");
+  await s.check("rozdział po podziale: licznik rozdziałów");
+  await s.go(book);
+  await s.check("konspekt z nowym rozdziałem", { end: true });
+});
+
+// --- Wycięcie zaznaczenia ----------------------------------------------------------------------------------------
+/**
+ * Zaznacza całe wiersze edytora, od wiersza z napisem `first` do wiersza z napisem `last`. Na telefonie autor
+ * robi to przytrzymaniem palca; tutaj zaznaczenie staje wprost w dokumencie, a edytor je stamtąd odczytuje.
+ */
+async function selectLines(s, first, last = first) {
+  await s.page.locator(".cm-line", { hasText: first }).first().tap({ position: { x: 6, y: 8 } });
+  await s.page.evaluate(
+    ([a, b]) => {
+      const lines = [...document.querySelectorAll(".cm-content .cm-line")];
+      const from = lines.find((line) => line.textContent.includes(a));
+      const to = lines.find((line) => line.textContent.includes(b));
+      const range = document.createRange();
+      range.setStart(from, 0);
+      range.setEnd(to, to.childNodes.length);
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    },
+    [first, last],
+  );
+  await settle(s.page, 250);
+}
+await scene("tekst-wytnij", "#/w/zimy", async (s) => {
+  await selectLines(s, "Do młynarzowej", "Do szkoły");
+  await s.check("zaznaczone trzy pozycje listy");
+  await s.tap("button", "Więcej działań");
+  await s.check("menu tekstu z wycięciem", { end: true });
+  await s.tap("menuitem", "Wytnij do nowego tekstu");
+  await s.check("okno wycinania: tytuł z pierwszych słów", { end: true });
+  await s.page.locator("#cut-title").fill(LONG_TITLE);
+  await s.check("długi tytuł fragmentu", { end: true });
+  await s.page.locator("#cut-title").fill("Rozwożenie chleba");
+  await s.tap("button", "Wytnij");
+  await s.check("komunikat po wycięciu");
+  await s.tap("button", "Historia");
+  await s.wait(600);
+  await s.check("historia: dokąd poszedł fragment", { end: true });
+});
+await scene("tekst-wytnij-calosc", "#/w/zimy", async (s) => {
+  await s.page.locator(".cm-content").tap();
+  await s.page.keyboard.press("Control+a");
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Wytnij do nowego tekstu");
+  await s.check("zaznaczony cały tekst: nie ma czego zostawić");
+});
+await scene("tekst-wytnij-ksiazka", "#/w/kp2", async (s) => {
+  const line = await s.page.locator(".cm-line").nth(2).textContent();
+  await selectLines(s, line.slice(0, 30));
+  await s.tap("button", "Więcej działań");
+  await s.check("menu rozdziału: Wytnij do Odłożonych", { end: true });
+  await s.tap("menuitem", "Wytnij do Odłożonych");
+  await s.check("okno: fragment idzie do Odłożonych", { end: true });
+  await s.tap("button", "Wytnij");
+  await s.check("komunikat: fragment w Odłożonych");
+  await s.go(book);
+  await s.tap("tab", /Odłożone/);
+  await s.check("zakładka Odłożone z fragmentem", { end: true });
+});
+
+// --- Dołączenie innego tekstu ------------------------------------------------------------------------------------
+await scene("tekst-dolacz", "#/w/zegarmistrz", async (s) => {
+  // Tekst o długim tytule, żeby było widać, jak mieści się na liście i przy polu wyboru.
+  await s.page.getByRole("textbox", { name: "Tytuł tekstu" }).fill(LONG_TITLE);
+  await s.go("#/w/zimy");
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Dołącz tekst…");
+  await s.check("okno dołączania: nic nie wybrano", { end: true });
+  await s.tap("radio", /Opowieść o tym/);
+  await s.check("wybrany tekst o długim tytule", { end: true });
+  await s.page.getByRole("checkbox").tap();
+  await s.check("tytuł zostaje nagłówkiem", { end: true });
+  await s.tap("button", "Dołącz");
+  await s.check("komunikat po dołączeniu");
+  await s.tap("button", "Historia");
+  await s.wait(600);
+  await s.check("historia: co dołączono", { end: true });
+});
+await scene("tekst-dolacz-ksiazka", "#/w/kp2", async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Dołącz tekst…");
+  await s.check("okno dołączania w książce: rękopis, notatki, odłożone", { end: true });
+  await s.tap("radio", /Tramwaj numer sześć/);
+  await s.check("wybrany odłożony fragment", { end: true });
+  await s.tap("button", "Dołącz");
+  await s.check("odłożony fragment wrócił do rozdziału");
+});
+await scene("tekst-dolacz-dziennik", "#/w/ps-2", async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Dołącz tekst…");
+  await s.check("okno dołączania w dzienniku: długa lista", { end: true });
+  await s.page.locator("#join-filter").fill("listopada");
+  await s.check("lista zawężona po dacie wpisu", { end: true });
+  await s.page.locator("#join-filter").fill(LONG_WORD);
+  await s.check("nic nie pasuje do długiego słowa", { end: true });
+});
+await scene("tekst-dolacz-odmowa", "#/w/tesknota", async (s) => {
+  // Drugi tekst teczki idzie do kosza: nie ma już czego dołączyć.
+  await s.go("#/w/dni");
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Do kosza");
+  await s.go("#/w/tesknota");
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Dołącz tekst…");
+  await s.check("nie ma czego dołączyć");
+});
+
+// --- Drugi tekst obok --------------------------------------------------------------------------------------------
+await scene("tekst-obok", "#/w/zegarmistrz", async (s) => {
+  // Tekst o długim tytule, żeby było widać, jak mieści się na liście trafień i nad czytaną treścią.
+  await s.page.getByRole("textbox", { name: "Tytuł tekstu" }).fill(LONG_TITLE);
+  await s.go("#/w/kp2");
+  await s.tap("button", "Obok");
+  await s.check("wybór: streszczenie, sąsiednie rozdziały, notatki", { end: true });
+  await s.tap("button", /^Poprzedni rozdział/);
+  await s.check("poprzedni rozdział do czytania", { end: true });
+  await s.tap("button", "Zmień");
+  await s.check("powrót do wyboru: zaznaczone to, co stoi obok", { end: true });
+  await s.page.locator("#beside-find").fill(LONG_WORD);
+  await s.check("żaden tytuł nie pasuje do długiego słowa", { end: true });
+  await s.page.locator("#beside-find").fill("opowiesc");
+  await s.check("trafienie o długim tytule", { end: true });
+  await s.tap("button", /^Opowieść o tym/);
+  await s.check("tekst o długim tytule do czytania", { end: true });
+});
+await scene("tekst-obok-streszczenie", "#/w/kp2", async (s) => {
+  await s.tap("button", "Obok");
+  await s.tap("button", /^Streszczenie tego tekstu/);
+  await s.check("streszczenie tego tekstu");
+  await s.tap("button", "Zamknij panel");
+  await s.tap("button", "Obok");
+  await s.check("panel pamięta, co stało obok");
+});
+await scene("tekst-obok-teczka", "#/w/zimy", async (s) => {
+  await s.tap("button", "Obok");
+  await s.check("tekst z teczki: tylko szukanie po tytule");
+  await s.page.locator("#beside-find").fill("a");
+  await s.check("więcej trafień, niż mieści lista", { end: true });
+});
+await scene("tekst-obok-znikl", "#/w/tesknota", async (s) => {
+  await s.tap("button", "Obok");
+  await s.page.locator("#beside-find").fill("wypozyczalnia");
+  await s.tap("button", /^Wypożyczalnia dni/);
+  await s.check("tekst z tej samej teczki obok");
+  // Tekst, który stał obok, idzie do kosza: panel mówi, że go nie ma, i wraca do wyboru.
+  await s.go("#/w/dni");
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Do kosza");
+  await s.go("#/w/tesknota");
+  await s.tap("button", "Obok");
+  await s.check("tego, co stało obok, już nie ma");
+});
+
+// --- Widok do czytania i czytanie na głos ------------------------------------------------------------------------
+/**
+ * Synteza mowy na niby: przeglądarka bez ekranu nie ma żadnego głosu. `window.__glos.dalej()` kończy
+ * bieżącą wypowiedź, tak jakby głos ją doczytał.
+ */
+const fakeVoices = (voices) => {
+  let current = null;
+  const synth = {
+    speaking: false,
+    pending: false,
+    paused: false,
+    getVoices: () => voices.map((voice) => ({ name: voice.name, lang: "pl-PL", localService: voice.local, default: false, voiceURI: `voice:${voice.name}` })),
+    speak(utterance) {
+      current = utterance;
+      synth.speaking = true;
+    },
+    cancel() {
+      current = null;
+      synth.speaking = false;
+    },
+    pause() {},
+    resume() {},
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  Object.defineProperty(window, "speechSynthesis", { value: synth, configurable: true });
+  Object.defineProperty(window, "SpeechSynthesisUtterance", { value: class { constructor(text) { this.text = text; } }, configurable: true });
+  window.__glos = {
+    dalej() {
+      const utterance = current;
+      synth.speaking = false;
+      utterance?.onend?.({});
+    },
+  };
+};
+const ZOSIA = { name: "Zosia", local: true };
+const SIECIOWY = { name: "Microsoft Zofia Online (Natural) - Polish (Poland)", local: false };
+const openReading = async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Widok do czytania");
+};
+/** Głos doczytuje tyle wypowiedzi. */
+const heard = async (s, count = 1) => {
+  for (let i = 0; i < count; i++) await s.page.evaluate(() => window.__glos.dalej());
+  await s.wait(700);
+};
+
+await scene("tekst-czytanie", "#/w/pod1", async (s) => {
+  await openReading(s);
+  // Lista głosów przychodzi po chwili; ta przeglądarka nie ma żadnego.
+  await s.wait(1800);
+  await s.check("wpis z datą, godziną i miejscem; urządzenie bez polskiego głosu", { end: true });
+  await s.tap("button", "Wróć do pisania");
+  await s.check("powrót do edytora");
+});
+await scene("tekst-czytanie-na-glos", "#/w/zegarmistrz", async (s) => {
+  await s.page.getByRole("textbox", { name: "Tytuł tekstu" }).fill(LONG_TITLE);
+  await s.page.evaluate(fakeVoices, [ZOSIA]);
+  await openReading(s);
+  await s.check("pasek czytania: głos urządzenia i notka o prywatności", { end: true });
+  await s.tap("button", "Czytaj na głos");
+  await s.check("czytany długi tytuł");
+  await heard(s);
+  await s.check("czytany pierwszy akapit");
+  await s.tap("button", "Wstrzymaj");
+  await s.check("czytanie wstrzymane");
+  await s.tap("button", "Wznów");
+  await s.tap("radio", "tempo 1,5×");
+  await s.check("tempo 1,5×");
+  await s.tap("button", "Zatrzymaj");
+  await s.check("czytanie zatrzymane");
+});
+await scene("tekst-czytanie-glosy", "#/w/kp2", async (s) => {
+  await s.page.evaluate(fakeVoices, [SIECIOWY, ZOSIA]);
+  await openReading(s);
+  await s.check("dwa polskie głosy: wybór w pasku", { end: true });
+  await s.page.getByRole("combobox").tap();
+  await s.check("lista głosów");
+  await s.tap("option", /Microsoft Zofia/);
+  await s.check("głos o długiej nazwie, który może działać przez internet", { end: true });
+  // Tekst został przewinięty: czytanie zaczyna się od akapitu u góry ekranu, nie od tytułu.
+  await s.tap("button", "Czytaj na głos");
+  await heard(s, 1);
+  await s.check("czytany akapit w głębi tekstu: wyróżniony i przewinięty");
+});
+await scene("tekst-czytanie-pusty", "#/w/kp6", async (s) => {
+  await s.page.evaluate(fakeVoices, [ZOSIA]);
+  await openReading(s);
+  await s.check("pusty rozdział: nie ma czego czytać");
+});
+await scene("tekst-czytanie-sklad-maly", "#/w/kp1", async (s) => {
+  await s.page.evaluate(fakeVoices, [ZOSIA]);
+  await openReading(s);
+  await s.check("najmniejsze pismo z ustawień składu", { end: true });
+}, { storage: { "skryba.prefs": JSON.stringify({ size: 15, width: 32 }) } });
+await scene("tekst-czytanie-sklad-duzy", "#/w/kp1", async (s) => {
+  await s.page.evaluate(fakeVoices, [ZOSIA]);
+  await openReading(s);
+  await s.check("największe pismo maszynowe z ustawień składu");
+  await s.tap("button", "Czytaj na głos");
+  await heard(s, 2);
+  await s.check("czytany akapit przy największym piśmie");
+}, { storage: { "skryba.prefs": JSON.stringify({ size: 24, width: 60, leading: 2.1, font: "mono" }) } });
+
+// --- Ściąga Markdownu i skrótów ---------------------------------------------------------------------------------
+await scene("tekst-sciaga", "#/w/latarnik", async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.check("menu tekstu z pozycją ściągi", { end: true });
+  await s.tap("menuitem", "Ściąga Markdownu i skróty");
+  await s.check("ściąga: Markdown z przykładami", { end: true });
+  // Telefon nie ma klawiatury: zamiast listy skrótów stoi jedno zdanie i przycisk.
+  await s.tap("tab", "Skróty klawiszowe");
+  await s.check("skróty na telefonie: wyjaśnienie zamiast listy");
+  await s.tap("button", "Pokaż skróty");
+  await s.check("skróty pokazane na życzenie", { end: true });
+  await s.tap("button", "Zamknij");
+  await s.check("powrót do edytora po zamknięciu ściągi");
+});
+await scene("ustawienia-sciaga", "#/ustawienia/pisanie", async (s) => {
+  await s.check("Ustawienia → Pisanie: grupa „Pomoc”", { end: true });
+  await s.tap("button", "Otwórz ściągę");
+  await s.check("ściąga otwarta z Ustawień", { end: true });
+  await s.tap("button", "Zamknij");
+  await s.check("ustawienia po zamknięciu ściągi", { end: true });
+});
+
 // --- Formatowanie, pliki, składanie, oryginał -------------------------------------------------------------------
 /** Plik tekstowy do okna wgrywania. */
 const textFile = (name, body) => ({ name, mimeType: name.endsWith(".txt") ? "text/plain" : "text/markdown", buffer: Buffer.from(body, "utf8") });

@@ -60,6 +60,30 @@ const POMYSL_2 = `Bibliotekarka, która wypożycza ludziom cudze dni: wtorek ryb
 
 const MALE = `Stary zegarmistrz naprawiał tylko te zegarki, które się spieszyły. O spóźnialskich mówił, że mają rację.`;
 
+/** Dłuższe opowiadanie w dwóch częściach z nagłówkami: jest co podzielić, wyciąć i przeczytać w złożonej postaci. */
+const DWIE_ZIMY = `## Zima pierwsza
+
+Piekarz z naszej doliny wstawał o trzeciej, kiedy śnieg skrzypiał najgłośniej. Mówił, że chleb rośnie lepiej, gdy na dworze jest cicho, a cicho jest tylko wtedy, gdy mróz trzyma wszystko za gardło.
+
+Tamtej zimy zasypało drogę do wsi na jedenaście dni. Bochenki rozwoził saniami, które pożyczył od sąsiada razem z koniem i z obietnicą, że koń wróci najedzony.
+
+- Do młynarzowej dwa bochenki i drożdżówka dla małej.
+- Do leśniczówki cztery, bo tam zawsze ktoś nocuje.
+- Do szkoły tyle, ile udźwignie plecak nauczycielki.
+
+Wracał po ciemku. Koń znał drogę lepiej niż on, więc piekarz spał na saniach, a budził się dopiero wtedy, gdy płozy stawały na własnym podwórku.
+
+## Zima druga
+
+Rok później śnieg nie spadł wcale. Piekarz wstawał o trzeciej z przyzwyczajenia i długo stał w drzwiach, nasłuchując skrzypienia, którego nie było.
+
+Sanie oddał sąsiadowi jeszcze w listopadzie. Koń, który wtedy wrócił najedzony, poznawał go z daleka i szedł za nim aż do piekarni, jakby czekał na następną zaspę.
+
+> Zima, która nie przyszła, też się liczy — zapisał na marginesie zeszytu z przepisami.
+
+Wiosną upiekł chleb w kształcie sań. Nikt go nie kupił, więc zjedli go we dwóch: on i koń.
+`;
+
 /** Książka pokazowa: krótkie rozdziały, żeby było widać konspekt, części i etapy pracy. */
 const BOOK = "Kantor pamięci";
 
@@ -305,6 +329,7 @@ function seed(): AnyDraftEvent[] {
     event(ago(60 * 26), "iPhone", "work.revised", { workId: "latarnik", revisionId: "l3", baseRevisionId: "l2", text: LATARNIK_3.replace(" Postawił lampę na podłodze, usiadł na ostatnim, sto dwudziestym stopniu i postanowił, że tym razem nie zapyta o nic.", ""), origin: "editor", seconds: 560 }),
     event(ago(60 * 26 - 4), "iPhone", "work.revised", { workId: "latarnik", revisionId: "l4", baseRevisionId: "l3", text: LATARNIK_3, origin: "editor", seconds: 95 }),
     event(ago(DAY * 20), "Mac", "work.created", { workId: "zegarmistrz", revisionId: "z1", title: "Zegarmistrz", shelf: "Opowiadania", date: null, text: MALE, origin: "editor", status: "draft" }),
+    event(ago(DAY * 12), "Mac", "work.created", { workId: "zimy", revisionId: "zi1", title: "Dwie zimy", shelf: "Opowiadania", date: null, text: DWIE_ZIMY, origin: "editor", status: "draft" }),
     event(ago(DAY * 30), "Mac", "work.created", { workId: "tesknota", revisionId: "t1", title: "Latarnia tęsknoty", shelf: "Pomysły", date: null, text: POMYSL, origin: "editor", status: "idea" }),
     event(ago(DAY * 14), "iPhone", "work.created", { workId: "dni", revisionId: "d1", title: "Wypożyczalnia dni", shelf: "Pomysły", date: null, text: POMYSL_2, origin: "capture", note: "Z zapisku (tekst)", status: "idea" }),
   ];

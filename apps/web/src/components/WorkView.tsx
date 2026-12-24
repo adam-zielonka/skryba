@@ -2,11 +2,13 @@ import {
   ArrowLeft,
   AudioLines,
   BookOpen,
+  BookOpenText,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   CloudOff,
+  Columns2,
   Download,
   FileImage,
   FolderInput,
@@ -69,6 +71,7 @@ import { useHold } from "../lib/busy.ts";
 import { formatDay, formatRelative, plural, pluralForm } from "../lib/history.ts";
 import type { KeepTarget } from "../lib/keep.ts";
 import { ROLE_LABEL, formatNumber } from "../lib/meta.ts";
+import type { MoveSession } from "../lib/moves.ts";
 import { type Spot, rememberSpot, spotOf } from "../lib/place.ts";
 import { applePlatform, shortcut } from "../lib/platform.ts";
 import { type Route, currentRoute, go, href, replaceRoute } from "../lib/router.ts";
@@ -85,13 +88,17 @@ import { FormatBar } from "./FormatBar.tsx";
 import { HistoryPanel, RevisionDiff, useRevisions } from "./HistoryPanel.tsx";
 import { LIMIT_UNIT_LABEL, LimitMeter, limitText, parseLimit, sameLimit } from "./limit.tsx";
 import { ProposeBar, ProposedTags, ProposedText, useProposal } from "./Proposal.tsx";
+import { BesidePanel } from "./BesidePanel.tsx";
+import { Cheatsheet, CheatsheetMenuItem } from "./Cheatsheet.tsx";
+import { ReadingView } from "./ReadingView.tsx";
 import { SourcePanel } from "./SourcePanel.tsx";
 import { StylePanel } from "./StylePanel.tsx";
+import { MoveDialogs, type MoveKind, MoveMenuItems, moveRefusal } from "./TextMoves.tsx";
 import { StatusMenu } from "./bits.tsx";
 import { MoveDialog, ShelfMark } from "./shelf.tsx";
 import { Modal } from "./ui.tsx";
 
-type PanelName = "history" | "proofread" | "dictionary" | "coherence" | "ask" | "style" | "source";
+type PanelName = "history" | "proofread" | "dictionary" | "coherence" | "ask" | "style" | "source" | "beside";
 
 /** Po tylu milisekundach bez pisania powstaje nowa wersja. */
 const IDLE_SAVE_MS = 8_000;
@@ -112,6 +119,8 @@ const TOOLS: Tool[] = [
   { name: "ask", label: "Zapytaj", icon: MessageCircleQuestion },
   // Jedyne narzędzie liczone na urządzeniu: działa bez sieci i bez Claude.
   { name: "style", label: "Styl", icon: AudioLines },
+  // Drugi tekst do czytania przy pisaniu: też bez sieci i bez Claude.
+  { name: "beside", label: "Obok", icon: Columns2 },
 ];
 
 /** Narzędzie tylko dla tekstów, które powstały z kartki albo nagrania. */
@@ -187,6 +196,8 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
   const captureNote = useRef<string | null>(null);
   /** Czas pisania w tym tekście (`lib/writingtime.ts`). Każdy tekst ma własny widok (`key` w `App.tsx`), więc i własny licznik. */
   const typing = useRef<Typing>({ last: null, ms: 0 });
+  /** Opisy przeniesień (podział, wycięcie, dołączenie), które czekają na zapis: ich wersja nie jest pisaniem. */
+  const moveNotes = useRef<string[]>([]);
   const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const maxTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const workId = work.id;
@@ -207,9 +218,11 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
       if (text.length > MAX_TEXT) return false;
       if (text === refusedText.current && !asked) return false;
       const revisionId = newId();
-      const origin: Origin = captureNote.current ? "capture" : aiFixes.current > 0 ? "ai" : "editor";
-      // Czas niesie tylko wersja pisana w edytorze. Wersja z poprawkami Claude albo z treścią wstawioną z nagrania
-      // go nie dostaje, a to, co autor przed nimi napisał, czeka na następną wersję z edytora.
+      const moved = moveNotes.current.length > 0;
+      const origin: Origin = moved ? "move" : captureNote.current ? "capture" : aiFixes.current > 0 ? "ai" : "editor";
+      // Czas niesie tylko wersja pisana w edytorze. Wersja z poprawkami Claude, z treścią wstawioną z nagrania
+      // albo przeniesioną między tekstami go nie dostaje, a to, co autor przed nimi napisał, czeka na następną
+      // wersję z edytora.
       const seconds = origin === "editor" ? writtenSeconds(typing.current.ms) : 0;
       const reason = sync().dispatch("work.revised", {
         workId,
@@ -217,7 +230,13 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
         baseRevisionId: base.current,
         text,
         origin,
-        ...(captureNote.current ? { note: captureNote.current } : aiFixes.current > 0 ? { note: `Korekta: ${plural(aiFixes.current, "poprawka", "poprawki", "poprawek")}` } : {}),
+        ...(moved
+          ? { note: moveNotes.current.join("; ").slice(0, 2000) }
+          : captureNote.current
+            ? { note: captureNote.current }
+            : aiFixes.current > 0
+              ? { note: `Korekta: ${plural(aiFixes.current, "poprawka", "poprawki", "poprawek")}` }
+              : {}),
         ...(seconds > 0 ? { seconds } : {}),
       });
       if (reason) {
@@ -231,6 +250,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
       seen.current.add(revisionId);
       aiFixes.current = 0;
       captureNote.current = null;
+      moveNotes.current = [];
       refusedText.current = null;
       setRefused(false);
       setDirty(false);
@@ -332,6 +352,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
       // Poprawki Claude i odmowa serwera dotyczyły treści, której w edytorze już nie ma.
       aiFixes.current = 0;
       captureNote.current = null;
+      moveNotes.current = [];
       refusedText.current = null;
       setRefused(false);
       setTooLong(false);
@@ -612,6 +633,47 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
 
   const update = (patch: { date?: string | null }) => act("work.updated", { workId, ...patch });
 
+  /**
+   * Podział tekstu, wycięcie fragmentu i dołączenie innego tekstu (`lib/moves.ts`, okna w `TextMoves.tsx`).
+   * Ten widok daje im tylko to, co trzyma sam: treść edytora i jej zapis.
+   */
+  const [move, setMove] = useState<MoveKind | null>(null);
+  /** Treść otwarta w widoku do czytania: taka, jaka była w edytorze w chwili otwarcia. */
+  const [reading, setReading] = useState<string | null>(null);
+  /** Otwarta ściąga Markdownu i skrótów. */
+  const [cheatsheet, setCheatsheet] = useState(false);
+  const moveSession: MoveSession = {
+    workId,
+    editor,
+    text: () => latest.current,
+    settle: () => {
+      saveTitle(false);
+      // Tego, czego biblioteka nie przyjmie, nie ma co zapisywać przed podziałem: podział jest właśnie po to.
+      if (latest.current.length > MAX_TEXT || latest.current === refusedText.current) return true;
+      return commit();
+    },
+    rewrite: (text, note) => {
+      // Poza historią cofania: „cofnij” nie przywraca tu treści, która jest już w innym tekście.
+      editor.current?.setText(text);
+      latest.current = text;
+      moveNotes.current = [...moveNotes.current, note];
+      dropStyleMarks();
+      setWords(countWords(text));
+      setChars(countChars(text));
+      setTooLong(text.length > MAX_TEXT);
+      setDirty(text !== committed.current);
+      return commit(true);
+    },
+    blocked: incoming ? "Na innym urządzeniu zapisano nowszą wersję tego tekstu. Najpierw wybierz nad tekstem, która zostaje." : null,
+  };
+  const startMove = (kind: MoveKind) => {
+    // Przy porównaniu wersji edytor jest schowany: autor ma widzieć tekst, który dzieli.
+    setSelectedRevision(null);
+    const refusal = moveRefusal(kind, moveSession, shelf?.kind === "book");
+    if (refusal) sync().notify(refusal);
+    else setMove(kind);
+  };
+
   const takeIncoming = () => {
     if (latest.current === committed.current) return show(work.text, work.headRevisionId);
     // Najpierw treść z edytora staje się wersją — na wierzchu tamtej, bo autor właśnie rozstrzyga między
@@ -811,6 +873,15 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
                   <DropdownMenuItem onSelect={enterFocus}>
                     <Maximize2 /> Tryb skupienia
                   </DropdownMenuItem>
+                  {/* Złożona proza bez narzędzi edytora i czytanie na głos; widok dostaje to, co jest w edytorze. */}
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      saveTitle(false);
+                      setReading(editor.current?.getText() ?? latest.current);
+                    }}
+                  >
+                    <BookOpenText /> Widok do czytania
+                  </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     onSelect={() => {
@@ -846,6 +917,10 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
                   >
                     <Download /> Pobierz jako plik
                   </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <MoveMenuItems editor={editor} book={shelf?.kind === "book"} onPick={startMove} />
+                  <DropdownMenuSeparator />
+                  <CheatsheetMenuItem onSelect={() => setCheatsheet(true)} />
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onSelect={trash}>
                     <Trash2 /> Do kosza
@@ -987,6 +1062,9 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
             <span>
               Ten tekst jest za długi, żeby go zapisać: ma ponad {formatNumber(MAX_TEXT)} znaków. Podziel go na mniejsze teksty — dopóki tego nie zrobisz, zmiany zostają tylko w tym oknie.
             </span>
+            <button type="button" className="btn" onClick={() => startMove("split")}>
+              Podziel w miejscu kursora
+            </button>
           </Banner>
         )}
 
@@ -1107,6 +1185,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
         />
       )}
       {panel === "source" && sources.length > 0 && <SourcePanel sources={sources} editor={editor} onClose={() => setPanel(null)} />}
+      {panel === "beside" && <BesidePanel work={work} shelf={shelf} neighbours={place} onClose={() => setPanel(null)} />}
 
       {dictating && (
         <CaptureSheet
@@ -1120,6 +1199,9 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
           }}
         />
       )}
+      {move && <MoveDialogs kind={move} session={moveSession} work={work} shelf={shelf} onClose={() => setMove(null)} />}
+      {reading !== null && <ReadingView work={work} text={reading} onClose={() => setReading(null)} />}
+      {cheatsheet && <Cheatsheet onClose={() => setCheatsheet(false)} />}
       {dialog === "details" && <DetailsDialog work={work} shelf={shelf} currentText={readLatest} onClose={() => setDialog(null)} />}
       {dialog === "download" && <CompileDialog target={{ kind: "work", work, text: latest.current, ...(shelf?.meta?.author ? { author: shelf.meta.author } : {}) }} onClose={() => setDialog(null)} />}
       {naming && (

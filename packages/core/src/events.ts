@@ -9,8 +9,12 @@
 
 import type { AiPrefs } from "./assistant.ts";
 
-/** Skąd wzięła się dana wersja tekstu. */
-export type Origin = "editor" | "import" | "capture" | "ai" | "restore";
+/**
+ * Skąd wzięła się dana wersja tekstu. `move` to treść przeniesiona między tekstami (podział tekstu,
+ * wycięty fragment, dołączony tekst): słowa zmieniły miejsce, nikt ich nie napisał, więc statystyki
+ * ich nie liczą, tak jak przywrócenia starej wersji.
+ */
+export type Origin = "editor" | "import" | "capture" | "ai" | "restore" | "move";
 
 export type CaptureKind = "text" | "photo" | "audio";
 

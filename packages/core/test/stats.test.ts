@@ -20,10 +20,10 @@ function fold(events: AnyDraftEvent[]): Library {
 }
 
 const words = (count: number) => Array.from({ length: count }, (_, i) => `słowo${i}`).join(" ");
-const created = (id: string, shelf: string, count: number, at: string, extra: { device?: string; origin?: "editor" | "import" | "capture" | "ai"; date?: string } = {}) =>
+const created = (id: string, shelf: string, count: number, at: string, extra: { device?: string; origin?: "editor" | "import" | "capture" | "ai" | "move"; date?: string } = {}) =>
   ev("work.created", { workId: id, revisionId: `${id}-1`, title: id, shelf, date: extra.date ?? null, text: words(count), origin: extra.origin ?? "editor" }, at, extra.device);
 let rev = 0;
-const revised = (id: string, count: number, at: string, extra: { device?: string; origin?: "editor" | "restore" | "capture" | "ai" } = {}) =>
+const revised = (id: string, count: number, at: string, extra: { device?: string; origin?: "editor" | "restore" | "capture" | "ai" | "move" } = {}) =>
   ev("work.revised", { workId: id, revisionId: `${id}-r${++rev}`, baseRevisionId: null, text: words(count), origin: extra.origin ?? "editor" }, at, extra.device);
 
 test("ślad pisania: przyrosty i skreślenia trafiają do godziny, tekstu i urządzenia", () => {
@@ -86,6 +86,34 @@ test("napisane słowa to przyrost netto na dzień i tekst; przywrócenie wersji 
   const onlyPhone = writingStats(lib, { from: "2026-03-01", to: "2026-03-07", device: "Telefon" });
   assert.equal(onlyPhone.total, 110);
   assert.deepEqual(writingDevices(lib), ["Komputer", "Telefon"]);
+});
+
+test("treść przeniesiona między tekstami nie liczy się jako napisana", () => {
+  const lib = fold([
+    created("a", "Teczka", 300, "2026-03-02T09:00:00.000Z"),
+    // Następnego dnia autor dopisuje sto słów, po czym dzieli tekst: 150 słów odchodzi do nowego.
+    revised("a", 400, "2026-03-03T09:00:00.000Z"),
+    created("b", "Teczka", 150, "2026-03-03T09:30:00.000Z", { origin: "move" }),
+    revised("a", 250, "2026-03-03T09:30:00.000Z", { origin: "move" }),
+    // Pisanie po podziale liczy się jak zawsze: w nowym tekście przybywa, w starym ubywa.
+    revised("b", 170, "2026-03-03T10:00:00.000Z"),
+    revised("a", 240, "2026-03-03T10:10:00.000Z"),
+    // Trzeciego dnia tylko dołączenie: drugi tekst wraca do pierwszego.
+    revised("a", 410, "2026-03-04T09:00:00.000Z", { origin: "move", device: "Telefon" }),
+  ]);
+  const stats = writingStats(lib, { from: "2026-03-02", to: "2026-03-04" });
+  assert.deepEqual(stats.days.map((day) => day.words), [300, 110, 0]);
+  assert.equal(stats.total, 410);
+  assert.deepEqual(stats.bySource, { editor: 410, capture: 0, import: 0, ai: 0 });
+  assert.deepEqual(stats.works.map((work) => [work.workId, work.words]), [["a", 390], ["b", 20]]);
+  // Dzień samego przenoszenia nie jest dniem pisania, a urządzenie, które tylko przenosiło, nic nie napisało.
+  assert.equal(stats.activeDays, 2);
+  assert.deepEqual(stats.devices, [{ device: "Komputer", words: 410 }]);
+  assert.deepEqual([...dailyWords(lib)], [["2026-03-02", 300], ["2026-03-03", 110]]);
+  assert.equal(streaks(lib, "2026-03-04").current, 2);
+  // Ślad pamięta przeniesienie pod własnym pochodzeniem: nie miesza się z pisaniem tej samej godziny.
+  const moved = Object.values(lib.activity["2026-03"] ?? {}).filter((entry) => entry.origin === "move");
+  assert.deepEqual(moved.map((entry) => [entry.workId, entry.added, entry.removed]).sort(), [["a", 0, 150], ["a", 170, 0], ["b", 150, 0]]);
 });
 
 test("serie: dni pisania z rzędu, także gdy dziś jeszcze nic nie powstało", () => {

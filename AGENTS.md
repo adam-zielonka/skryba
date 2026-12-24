@@ -388,6 +388,45 @@ Interfejs i komunikaty są po polsku.
 - Edytor ma własny kontekst warstw (`isolate` na jego pojemniku w `components/Editor.tsx`): pasek
   „znajdź i zamień” ma w CodeMirror wysoki `z-index` i bez tego wychodzi na wierzch narzędzia, które
   na telefonie zakrywa cały ekran.
+- Podział, wycięcie i dołączenie (`packages/core/src/moves.ts` liczy miejsca cięcia, tytuły i konspekt;
+  `apps/web/src/lib/moves.ts` układa z tego zdarzenia; okna i pozycje menu są w `components/TextMoves.tsx`)
+  przenoszą treść między tekstami zwykłymi `work.created` i `work.revised` o pochodzeniu `move`. Kolejność
+  jest zawsze ta sama: najpierw powstaje miejsce, do którego treść idzie, potem znika stamtąd, gdzie była,
+  więc odmowa albo przerwa w połowie zostawia treść dwa razy, nigdy zero. Statystyki pomijają `move` tak jak
+  `restore` (`sourceOf` w `stats.ts`): przeniesione słowa nie są napisane. Starszy serwer, który go nie zna,
+  odmawia tego pochodzenia, a odrzucona treść wraca jako zapisek. `WorkView` daje tym działaniom tylko `MoveSession`
+  (treść edytora, jej zapis, zakres zaznaczenia z `EditorHandle.range`); to, co autor dopisał przed
+  działaniem, idzie najpierw zwykłą wersją. Przy dołączaniu etykiety idą za treścią, tamten tekst trafia do
+  kosza, a tekstu z dwiema wersjami (`conflict`) dołączyć się nie da: druga wersja zostałaby tylko w historii
+  tekstu z kosza.
+- „Obok” (`components/BesidePanel.tsx`) pokazuje przy edytorze drugi tekst albo streszczenie, tylko do
+  czytania, złożone jak plik (`parseBlocks`, `typesetBlocks`, `Blocks`). Co stało obok którego tekstu, pamięta
+  urządzenie (`lib/beside.ts`, klucz `skryba.beside`, ostatnie 80 par); para, której tekst zniknął, jest
+  zapominana, a panel mówi dlaczego. Panel nie otwiera się sam.
+- Widok do czytania (`components/ReadingView.tsx`) to warstwa nad edytorem ze stanem w `WorkView`, bez adresu:
+  dostaje treść edytora z chwili otwarcia, nagłówek i wiersz godziny z miejscem bierze z `workSource`
+  (`views/Compile.tsx`), a skład z ustawień urządzenia. Każdy blok ma własną ramkę z `data-read` i własne
+  `<Blocks blocks={[block]}>`, żeby dało się wyróżnić czytany akapit; gdy `Blocks` zacznie zależeć od całej
+  listy bloków (numery przypisów), trzeba mu podać całość i wskazać blok inaczej.
+- Czytanie na głos. Co i w jakich kawałkach idzie do głosu, liczy `packages/core/src/speech.ts` (bez znaczników,
+  adres jako „odnośnik”, kawałki do `SPEECH_PIECE` znaków, wyrażenia liniowe). Głosem steruje `createReader`
+  z `apps/web/src/lib/speech.ts` i używa tylko `speak` i `cancel`: wstrzymanie to `cancel` z zapamiętanym
+  miejscem, bo `pause` i `resume` przeglądarek zawodzą. Jedna wypowiedź naraz, następna z `onend`; pierwsze
+  `speak` musi paść wprost z naciśnięcia (iPhone), a po `cancel` nowa wypowiedź rusza po `RESTART_MS` (Safari).
+  Lista głosów przychodzi z opóźnieniem (`watchVoices`); głos urządzenia wygrywa z sieciowym, a sieciowy jest
+  podpisany „przez internet”, bo przeglądarka może wysyłać czytany tekst jego dostawcy. Przeglądarka bez
+  ekranu nie ma głosów: testy biorą `test/fake-speech.ts`, a sceny `fakeVoices` w `scenes.mjs`.
+- Ściąga Markdownu i skrótów (`components/Cheatsheet.tsx`) pokazuje dane z `apps/web/src/lib/cheatsheet.ts`:
+  nowa składnia to nowy wiersz w `MARKDOWN`, nowy skrót to wiersz w `SHORTCUTS`. Przykład wiersza okno składa
+  prawdziwym parserem, a `test/cheatsheet.test.tsx` pilnuje, żeby dał blok, który wiersz zapowiada (`makes`),
+  i żeby każdy skrót miał tam sprawdzenie w aplikacji (`PROOFS`) albo wskazane sprawdzenie w przeglądarce
+  (`ELSEWHERE`). Klawisze zapisuje `keysLabel` (⌘, ⇧, ⌥ na komputerach Apple). Na urządzeniu obsługiwanym
+  tylko palcem lista skrótów czeka na życzenie autora.
+- `safe-top` i `safe-bottom` ustawiają cały odstęp po swojej stronie, więc wygrywają z `py-*` na tym samym
+  elemencie: własny odstęp paska idzie na element w środku (nagłówek i stopka `ReadingView`).
+- Ustawienia urządzenia (`apps/web/src/lib/prefs.ts`) odczytują się przy wczytaniu modułu: to, czego `read`
+  wtedy potrzebuje, musi być deklaracją funkcji albo stać wyżej. Stała zadeklarowana niżej kończyła odczyt
+  błędem i urządzenie co start wracało do ustawień domyślnych (`test/prefs.test.ts`).
 - Składanie do pliku (`views/Compile.tsx`) ma cztery cele (`CompileTarget`): książkę z konspektu,
   dziennik z okresu, teczkę i jeden tekst. Każdy cel buduje `BookSource`, a pliki robi ten sam
   `manuscript.ts`. To, co program dopisuje do treści autora, idzie osobnym polem rozdziału, nie

@@ -66,6 +66,7 @@ import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
+import { CHEATSHEET_LABEL, Cheatsheet } from "../components/Cheatsheet.tsx";
 import { Crumb, Overlay, OverlayHeader } from "../components/Overlay.tsx";
 import { budgetStanding } from "../components/budget.tsx";
 import { formatCount } from "../components/charts.tsx";
@@ -96,7 +97,7 @@ interface SectionMeta {
 
 const SECTIONS: SectionMeta[] = [
   { id: "wyglad", label: "Wygląd", icon: PaletteIcon, group: "Aplikacja", keywords: "motyw jasny ciemny papier przy świecy paleta kolor akcent" },
-  { id: "pisanie", label: "Pisanie", icon: Type, group: "Aplikacja", keywords: "krój pisma czcionka font rozmiar tekstu szerokość kolumny interlinia pisownia typografia cudzysłowy myślnik pauza wielokropek dzienny tygodniowy miesięczny cel słów dni wolne weekend seria" },
+  { id: "pisanie", label: "Pisanie", icon: Type, group: "Aplikacja", keywords: "krój pisma czcionka font rozmiar tekstu szerokość kolumny interlinia pisownia typografia cudzysłowy myślnik pauza wielokropek dzienny tygodniowy miesięczny cel słów dni wolne weekend seria ściąga markdown skróty klawiszowe klawiatura pomoc nagłówek kursywa pogrubienie lista cytat" },
   { id: "urzadzenie", label: "To urządzenie", icon: MonitorSmartphone, group: "Aplikacja", keywords: "nazwa urządzenia synchronizacja połączenie niewysłane zmiany offline" },
   { id: "biblioteka", label: "Biblioteka", icon: LibraryBig, group: "Warsztat", keywords: "zbiory książki dzienniki teczki liczba tekstów słów rodzaj zbioru kopia zapasowa pobierz bibliotekę eksport import wgraj pliki archiwum zip markdown word docx" },
   { id: "claude", label: "Claude i dyktowanie", icon: Sparkles, group: "Warsztat", keywords: "claude api klucz model rozumowanie namysł haiku sonnet opus fable korekta słownik spójność zdjęcia przepisywanie nagrań whisper zużycie koszt próg wydatków budżet limit kosztów dolary ostrzeżenie logowanie konto" },
@@ -498,6 +499,7 @@ function Reminder({ time, freeDays }: { time: string; freeDays: readonly number[
 function Writing({ library }: { library: Library }) {
   const prefs = usePrefs();
   const changed = (["font", "size", "width", "leading", "spellcheck", "typography"] as const).some((key) => prefs[key] !== DEFAULT_PREFS[key]);
+  const [cheatsheet, setCheatsheet] = useState(false);
   const chars = Math.round((prefs.width * 16) / (prefs.size * (prefs.font === "mono" ? 0.6 : 0.47)));
 
   return (
@@ -576,6 +578,16 @@ function Writing({ library }: { library: Library }) {
         </Row>
         <Row title="Cel książki" hint="Liczbę słów i termin każdej książki ustawiasz w jej „Ustawieniach zbioru”." />
       </Group>
+
+      {/* To samo okno otwiera menu tekstu w edytorze. */}
+      <Group title="Pomoc">
+        <Row title={CHEATSHEET_LABEL} hint="Jak zapisać nagłówek, wyróżnienie, listę, cytat i przerwę między scenami, co robi z nimi składanie do pliku i które skróty klawiszowe działają.">
+          <Button variant="outline" size="sm" className="pointer-coarse:h-10" onClick={() => setCheatsheet(true)}>
+            Otwórz ściągę
+          </Button>
+        </Row>
+      </Group>
+      {cheatsheet && <Cheatsheet onClose={() => setCheatsheet(false)} />}
     </>
   );
 }
@@ -1101,6 +1113,11 @@ function About() {
         <Row
           title="Wyszukiwanie"
           hint="Pytanie do całej biblioteki wysyła samo pytanie i fragmenty tekstów, które znalazła do niego wyszukiwarka. Dopytanie niesie też wcześniejsze pytania i odpowiedzi z tej rozmowy oraz fragmenty, na które wskazała poprzednia odpowiedź. Zwykłe wyszukiwanie nie wysyła niczego."
+        />
+        {/* Synteza mowy należy do przeglądarki i systemu, nie do Skryby: o głosie sieciowym mówi też pasek w widoku do czytania. */}
+        <Row
+          title="Czytanie na głos"
+          hint="Tekst czyta głos urządzenia: nic nie trafia do Claude ani na serwer. Głos oznaczony „przez internet” należy do dostawcy przeglądarki albo systemu i może wysyłać mu czytany tekst. „Obok”, widok do czytania i ściąga niczego nie wysyłają."
         />
       </Group>
 

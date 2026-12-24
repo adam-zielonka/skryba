@@ -9,7 +9,8 @@ import { isClockTime, isIsoDate } from "./text.ts";
  * „Napisane słowa” to przyrost netto: dla każdego tekstu i każdego dnia liczy się,
  * o ile słów tekst urósł — skreślenia z tego samego dnia pomniejszają wynik, a dzień,
  * w którym tekst się skurczył, daje zero. Dzięki temu wycinanie i wklejanie akapitów
- * nie pompuje licznika. Przywrócenie starej wersji nie jest pisaniem i się nie liczy.
+ * nie pompuje licznika. Przywrócenie starej wersji nie jest pisaniem i się nie liczy; tak samo
+ * treść przeniesiona między tekstami (podział, wycięty fragment, dołączony tekst).
  *
  * Dni i godziny są lokalne: ślad trzyma godziny w czasie uniwersalnym, a tutaj
  * przelicza je strefa urządzenia, na którym oglądasz statystyki.
@@ -193,7 +194,8 @@ export function wordsPerHour(words: number, seconds: number): number | null {
   return seconds >= MIN_TEMPO_SECONDS ? Math.round((words / seconds) * 3600) : null;
 }
 
-const sourceOf = (entry: ActivityEntry): WordSource | null => (entry.origin === "restore" ? null : entry.origin);
+/** Przywrócona wersja i treść przeniesiona między tekstami nie są pisaniem: nie mają źródła i nigdzie się nie liczą. */
+const sourceOf = (entry: ActivityEntry): WordSource | null => (entry.origin === "restore" || entry.origin === "move" ? null : entry.origin);
 
 /** Zawężenie do jednego zbioru i jednego urządzenia. */
 export type StatsScope = Pick<StatsFilter, "shelf" | "device">;

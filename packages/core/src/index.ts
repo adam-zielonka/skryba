@@ -2,6 +2,8 @@ export * from "./events.ts";
 export * from "./state.ts";
 export * from "./shelves.ts";
 export * from "./text.ts";
+export * from "./moves.ts";
+export * from "./speech.ts";
 export * from "./manuscript.ts";
 export * from "./typography.ts";
 export * from "./portable.ts";

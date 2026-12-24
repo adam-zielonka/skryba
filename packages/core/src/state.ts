@@ -207,7 +207,7 @@ export const MAX_AI_BUDGET = 100_000;
 const KINDS: readonly string[] = ["book", "journal", "collection"];
 const STATUSES: readonly string[] = ["idea", "draft", "revision", "done"];
 const ROLES: readonly string[] = ["manuscript", "note", "cut"];
-const ORIGINS: readonly string[] = ["editor", "import", "capture", "ai", "restore"];
+const ORIGINS: readonly string[] = ["editor", "import", "capture", "ai", "restore", "move"];
 
 function shelfExists(lib: Library, name: string): boolean {
   return Boolean(entryOf(lib.shelves, name)) || Object.values(lib.works).some((w) => w.shelf === name);

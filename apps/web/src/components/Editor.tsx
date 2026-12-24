@@ -59,6 +59,8 @@ export interface EditorHandle {
   cursor(): number;
   /** To, co autor naprawdę zaznaczył; bez zaznaczenia pusty napis. */
   selected(): string;
+  /** Granice zaznaczenia w treści; bez zaznaczenia obie są miejscem kursora. */
+  range(): { from: number; to: number };
   /** Pogrubienie, kursywa, nagłówek, cytat, lista albo przerwa między scenami dla bieżącego zaznaczenia. */
   format(kind: FormatKind): void;
   undo(): void;
@@ -583,6 +585,10 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText, in
         if (!editor) return "";
         const { from, to } = editor.state.selection.main;
         return editor.state.sliceDoc(from, to);
+      },
+      range() {
+        const main = view.current?.state.selection.main;
+        return { from: main?.from ?? 0, to: main?.to ?? 0 };
       },
       format(kind) {
         const editor = view.current;

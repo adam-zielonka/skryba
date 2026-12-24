@@ -25,7 +25,7 @@ type Server = ReturnType<typeof fakeServer>;
 /** Serwer zna już pusty tekst „Brzeg”, założony na innym urządzeniu. */
 const seed = (server: Server) => server.accept([foreignEvent("e0", "work.created", created("w1", "Brzeg", ""))]);
 const rescueOf = (sync: Sync) => JSON.parse(localStorage.getItem(`skryba.rescue.${tabOf(sync)}`) ?? "null") as { order: string[]; tail: unknown[]; dropped: string[] } | null;
-const snapshotOnDisk = (server: Server) => disk.data.set("skryba.snapshot", { library: server.library(), seq: 0, schema: 5 });
+const snapshotOnDisk = (server: Server) => disk.data.set("skryba.snapshot", { library: server.library(), seq: 0, schema: 6 });
 
 /** Kanał na żywo i wysyłka wymieniają się do skutku: połączenie, a potem doręczenia, aż kolejka karty będzie pusta. */
 async function exchange(sync: Sync, link: ReturnType<Server["client"]>): Promise<void> {

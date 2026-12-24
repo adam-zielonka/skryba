@@ -14,6 +14,88 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.22.0 — 2026-12-24
+
+Edytor: dzielenie, wycinanie i łączenie tekstów, drugi tekst obok do czytania, widok do czytania
+z czytaniem na głos oraz ściąga Markdownu i skrótów.
+
+### Nowe
+
+Dzielenie i łączenie (menu tekstu „Więcej działań”):
+
+- **„Podziel tekst w tym miejscu”.** To, co stoi przed kursorem, zostaje, a dalszy ciąg staje
+  się osobnym tekstem: w książce nowym rozdziałem zaraz po tym, w tej samej części (notatka
+  zostaje notatką, tekst odłożony odłożonym), w dzienniku wpisem z tą samą datą, godziną
+  i miejscem, w teczce tekstem tego samego zbioru. Okno pokazuje, jak zaczyna się dalszy ciąg
+  i ile słów zostaje po każdej stronie. Tytuł można wpisać własny; nagłówek stojący na początku
+  dalszego ciągu staje się tytułem. Podział w środku listy albo bloku kodu zostawia obie części
+  czytelne. Tekst za długi, żeby go zapisać, da się tak rozłożyć na części.
+- **„Wytnij do Odłożonych” i „Wytnij do nowego tekstu”** pojawiają się, gdy w tekście jest
+  zaznaczenie. Fragment znika z tekstu i staje się osobnym tekstem: w książce trafia do
+  Odłożonych (zakładka „Odłożone”), poza książką do tego samego zbioru. Zdanie, z którego
+  wycięto słowa, zrasta się bez podwójnych odstępów.
+- **„Dołącz tekst…”** dopisuje na końcu otwartego tekstu treść innego tekstu z tego samego
+  zbioru i odkłada tamten do kosza razem z jego historią (przywrócisz go w Ustawieniach → Kosz).
+  Lista idzie tak, jak szukasz: w książce rozdziały według konspektu, potem notatki i odłożone;
+  w dzienniku najpierw wpisy z tego samego dnia. Dłuższą listę zawęża pole nad nią, po tytule
+  i początku treści. Tytuł dołączanego tekstu może zostać nagłówkiem nad jego treścią, a jego
+  etykiety przechodzą na tekst, do którego trafił. Tekstu zapisanego równolegle na dwóch
+  urządzeniach nie da się dołączyć, dopóki nie wybierzesz jego wersji.
+- Każde z tych działań zostawia ślad w historii obu tekstów („Wydzielono z…”, „Dalszy ciąg
+  przeniesiono do…”, „Wycięto fragment do…”, „Dołączono tekst…”), więc da się je cofnąć,
+  przywracając wcześniejszą wersję. To, co dopisałeś tuż przed działaniem, zapisuje się najpierw
+  zwykłą wersją. Wszystko działa też bez sieci: zmiany czekają w kolejce urządzenia.
+- **Statystyki nie liczą przeniesionych słów jako napisanych.** Podział, wycięcie i dołączenie
+  nie zmieniają dziennego wyniku ani serii: słowa tylko zmieniają tekst, w którym stoją.
+  W historii taka wersja ma pochodzenie „przeniesienie”.
+
+Czytanie:
+
+- **Narzędzie „Obok”** otwiera przy edytorze drugi tekst, tylko do czytania: streszczenie tego
+  tekstu, poprzedni albo następny rozdział (w dzienniku wcześniejszy albo późniejszy wpis),
+  notatkę tej samej książki albo dowolny tekst znaleziony po tytule, także bez polskich znaków.
+  Tekst jest złożony jak w pliku, z polską typografią. Na szerszym ekranie stoi obok edytora,
+  na telefonie zakrywa ekran. Urządzenie pamięta, co stało obok którego tekstu; gdy tamten
+  tekst trafi do kosza albo streszczenie zniknie, panel mówi o tym i daje wybrać coś innego.
+- **„Widok do czytania”** w menu tekstu pokazuje sam tekst, złożony jak w pliku: z polską
+  typografią, tytułem (wpis dziennika z datą, godziną i miejscem), bez narzędzi edytora.
+  Krój, rozmiar pisma, szerokość kolumny i interlinia są z ustawień urządzenia. Widok pokazuje
+  to, co jest w edytorze w chwili otwarcia, także jeszcze niezapisane.
+- **„Czytaj na głos”** w widoku do czytania, gdy urządzenie ma polski głos: start, wstrzymanie
+  i wznowienie (od słowa, na którym głos stanął, a gdy głos nie podaje słów — od początku
+  czytanego fragmentu), zatrzymanie, tempo od 0,75× do 2×, a gdy głosów jest kilka — wybór
+  głosu. Czytany akapit jest wyróżniony i przewija się na środek ekranu; czytanie zaczyna się
+  od akapitu u góry ekranu. Znaczniki Markdownu nie są czytane, adres strony brzmi
+  „odnośnik”. Czyta głos urządzenia i nic nie trafia do Claude ani na serwer; głos oznaczony
+  „przez internet” może wysyłać czytany tekst swojemu dostawcy i pasek mówi o tym wprost.
+  Tempo i głos zostają na urządzeniu. Bez syntezy mowy albo bez polskiego głosu w miejscu
+  przycisku stoi jedno zdanie wyjaśnienia.
+
+Pomoc:
+
+- **„Ściąga Markdownu i skróty”** w menu tekstu i w Ustawieniach → Pisanie. Pierwsza zakładka
+  pokazuje znaki, które Skryba rozumie (akapit i nowy wiersz, nagłówek, kursywa i pogrubienie,
+  cytat, listy, przerwa między scenami, kod): co wpisać, co z tego wychodzi i co robi z tym
+  składanie do pliku. Druga to skróty klawiszowe, które naprawdę działają, zapisane tak, jak
+  wyglądają na Twojej klawiaturze (⌘ na komputerach Apple, Ctrl na pozostałych). Telefon nie
+  udaje, że ma klawiaturę: lista skrótów pokazuje się tam dopiero na życzenie.
+
+### Dla prowadzących serwer
+
+- Wersja tekstu może mieć nowe pochodzenie `move` (pole `origin` w `work.created`
+  i `work.revised`): tak zapisuje się podział, wycięcie i dołączenie. Nowych typów zdarzeń ani
+  pól nie ma. Urządzenia pobiorą po aktualizacji świeżą kopię biblioteki, żeby ślad pisania
+  nie liczył przeniesień policzonych jeszcze przez starszą aplikację.
+- Powrót do wcześniejszego wydania po tym, jak ktoś dzielił albo łączył teksty: dziennik odtwarza się
+  poprawnie i żaden tekst nie ginie, ale statystyki starszego wydania policzą przeniesione
+  słowa jako napisane w dniu przeniesienia. Zmiany z pochodzeniem `move`, które czekają jeszcze
+  w kolejkach urządzeń, starszy serwer odrzuci („Nieznane pochodzenie wersji.”): ich treść
+  wróci wtedy jako zapiski w Zebranych, a tekst na serwerze zostanie taki, jaki był. Tekst
+  odłożony do kosza przy dołączaniu przywraca się w Ustawieniach → Kosz.
+- Czytanie na głos, „Obok”, widok do czytania i ściąga działają w przeglądarce: serwer nic
+  o nich nie wie, a Claude nie dostaje żadnego nowego wywołania. Notka o prywatności
+  w Ustawieniach → O projekcie ma nowy wiersz o czytaniu na głos.
+
 ## 0.21.0 — 2026-12-24
 
 Claude jako rozmówca i pomocnik przy porządkach: po odpowiedzi można dopytać, odpowiedź zachować
