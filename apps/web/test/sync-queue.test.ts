@@ -1,9 +1,9 @@
 import { beforeEach, expect, test, vi } from "vitest";
-import { type AnyDraftEvent, apply, emptyLibrary } from "@skryba/core";
+import { type AnyDraftEvent, apply, emptyLibrary, snapshotChapters, snapshotItems } from "@skryba/core";
 import { BackendError } from "../src/backend/types.ts";
 import { saveFile } from "../src/lib/download.ts";
 import { Sync } from "../src/sync.ts";
-import { type FakeDisk, adopt, clearDisk, created, drained, endTimersWithTest, fakeLocks, fakeServer, foreignEvent, headOf, note, revised, serverEvent, settle, tabOf, until } from "./sync-fakes.ts";
+import { type FakeDisk, adopt, brief, clearDisk, created, drained, endTimersWithTest, fakeLocks, fakeServer, foreignEvent, headOf, note, revised, serverEvent, settle, tabOf, until } from "./sync-fakes.ts";
 
 const disk = vi.hoisted((): FakeDisk => ({ data: new Map<string, unknown>(), stuck: new Set<string>(), unreadable: new Set<string>(), broken: "" }));
 
@@ -167,6 +167,62 @@ test("sklejone autozapisy sumują czas pisania, a wersja, która nie ustąpiła,
   expect(server.refusals).toEqual([]);
   expect(measured(server.library())).toBe(55 + 12 + 86_400);
   expect(measured(sync.getState().library)).toBe(55 + 12 + 86_400);
+});
+
+test("migawka książki zrobiona bez sieci chroni wersje, które wskazuje: dalsze pisanie staje za nią i obie wersje docierają", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2026-03-01T08:00:00.000Z"));
+    const server = fakeServer();
+    const link = server.client();
+    const sync = new Sync(link.backend);
+    await sync.start();
+    const queue = () => brief((sync as unknown as { pending: AnyDraftEvent[] }).pending);
+    const write = (workId: string, revisionId: string, text: string) => expect(sync.dispatch("work.revised", revised(workId, revisionId, headOf(sync, workId), text))).toBeNull();
+
+    expect(sync.dispatch("shelf.set", { shelf: "Opowiadania", kind: "book" })).toBeNull();
+    sync.dispatch("work.created", created("w1", "Brzeg", ""));
+    sync.dispatch("work.created", created("w2", "Latarnia", "Światło."));
+    write("w1", "r1", "Raz.");
+    write("w1", "r2", "Raz. Dwa.");
+    expect(queue()).toEqual(["shelf.set", "nowy w1", "nowy w2", "r2<w1-r0"]);
+
+    // Migawka wskazuje autozapis, który jeszcze nie wyszedł, i wersję, z którą drugi rozdział powstał.
+    const items = snapshotItems(sync.getState().library, "Opowiadania");
+    expect(items.map((item) => ("work" in item ? item.revision : item.part))).toEqual(["r2", "w2-r0"]);
+    expect(sync.dispatch("snapshot.taken", { snapshotId: "m1", shelf: "Opowiadania", name: "wysłane do redakcji", items })).toBeNull();
+
+    // Autor pisze dalej w obu rozdziałach, w tej samej minucie: bez migawki „r3” zastąpiłoby „r2”.
+    write("w1", "r3", "Raz. Dwa. Trzy.");
+    write("w1", "r4", "Raz. Dwa. Trzy. Cztery.");
+    write("w2", "l1", "Światło. Cień.");
+    expect(queue()).toEqual(["shelf.set", "nowy w1", "nowy w2", "r2<w1-r0", "snapshot.taken", "r4<r2", "l1<w2-r0"]);
+    // Sama zmiana nazwy migawki też nie otwiera drogi do sklejenia z wersją sprzed niej.
+    expect(sync.dispatch("snapshot.updated", { snapshotId: "m1", name: "wysłane do redakcji, 1 marca" })).toBeNull();
+    write("w2", "l2", "Światło. Cień. Mgła.");
+    expect(queue().slice(-3)).toEqual(["l1<w2-r0", "snapshot.updated", "l2<l1"]);
+
+    vi.useRealTimers();
+    link.hello();
+    await drained(sync, link);
+    expect(server.refusals).toEqual([]);
+    expect(server.types()).toEqual(["shelf.set", "work.created", "work.created", "work.revised", "snapshot.taken", "work.revised", "work.revised", "snapshot.updated", "work.revised"]);
+    // Na serwerze jest każda wersja, którą migawka wskazuje, a po niej nowsza treść rozdziału.
+    const stored = server.backup().events;
+    const revisions = new Set(stored.flatMap((event) => (event.type === "work.created" || event.type === "work.revised" ? [event.payload.revisionId] : [])));
+    const snapshot = server.library().snapshots.m1;
+    expect(snapshot?.name).toBe("wysłane do redakcji, 1 marca");
+    expect(snapshotChapters(snapshot ?? expect.fail("brak migawki")).map((place) => [place.item.revision, revisions.has(place.item.revision)])).toEqual([
+      ["r2", true],
+      ["w2-r0", true],
+    ]);
+    expect(stored.find((event) => event.type === "work.revised" && event.payload.revisionId === "r2")?.payload).toMatchObject({ text: "Raz. Dwa." });
+    expect(server.library().works.w1).toMatchObject({ text: "Raz. Dwa. Trzy. Cztery.", headRevisionId: "r4" });
+    expect(server.library().works.w1?.conflict).toBeUndefined();
+    expect(sync.getState().library.snapshots.m1?.words).toBe(3);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test("plik, który chwilowo nie doszedł, zatrzymuje tylko swój zapisek: reszta kolejki idzie, a dopisek czeka na swoją kolej", async () => {
@@ -1047,7 +1103,7 @@ test("kopia zapisana przez starszą wersję aplikacji działa od razu, a po poł
   expect(server.state.snapshots).toBe(1);
   expect(sync.getState().library.captures.c1?.status).toBe("ready");
   await sync.saved();
-  expect(disk.data.get("skryba.snapshot")).toMatchObject({ seq: 3, schema: 9 });
+  expect(disk.data.get("skryba.snapshot")).toMatchObject({ seq: 3, schema: 10 });
 
   // kopia w bieżącym układzie nie prosi o migawkę przy każdym otwarciu
   const again = server.client(false);

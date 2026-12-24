@@ -1,7 +1,7 @@
 import { DndContext, type DragEndEvent, KeyboardSensor, type Modifier, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, type SortingStrategy, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ArrowDown, ArrowUp, BookOpenText, FileDown, FolderInput, GripVertical, Hourglass, LayoutGrid, List, MoreHorizontal, NotebookPen, Plus, Scissors, ScrollText, Trash2, Undo2 } from "lucide-react";
+import { Aperture, ArrowDown, ArrowUp, BookOpenText, FileDown, FolderInput, GripVertical, Hourglass, LayoutGrid, List, MoreHorizontal, NotebookPen, Plus, ReplaceAll, Scissors, ScrollText, Trash2, Undo2 } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Cast,
@@ -46,6 +46,8 @@ import { BookNotes, ChapterCast } from "./BookNotes.tsx";
 import { BookTimeline } from "./BookTimeline.tsx";
 import { CompileDialog } from "./Compile.tsx";
 import { ShelfActions } from "./ShelfActions.tsx";
+import { ReplaceWindow } from "./BookReplace.tsx";
+import { SnapshotsWindow } from "./Snapshots.tsx";
 
 type View = "outline" | "cards" | "read" | "timeline";
 type Tab = "manuscript" | "notes" | "cut";
@@ -612,6 +614,8 @@ export function BookView({ shelf, library }: { shelf: ShelfView; library: Librar
     return stored === "cards" || stored === "read" || stored === "timeline" ? stored : "outline";
   });
   const [compiling, setCompiling] = useState(false);
+  const [snapshots, setSnapshots] = useState(false);
+  const [replacing, setReplacing] = useState(false);
   const setView = (next: View) => {
     setViewState(next);
     localStorage.setItem(VIEW_KEY, next);
@@ -637,6 +641,12 @@ export function BookView({ shelf, library }: { shelf: ShelfView; library: Librar
             <ShelfActions shelf={shelf}>
               <DropdownMenuItem className="sm:hidden" onSelect={() => setCompiling(true)}>
                 <FileDown /> Złóż książkę
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setSnapshots(true)}>
+                <Aperture /> Migawki książki
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setReplacing(true)}>
+                <ReplaceAll /> Znajdź i zamień w książce
               </DropdownMenuItem>
             </ShelfActions>
           </>
@@ -690,6 +700,8 @@ export function BookView({ shelf, library }: { shelf: ShelfView; library: Librar
       </Tabs>
 
       {compiling && <CompileDialog target={{ kind: "book", shelf, book }} onClose={() => setCompiling(false)} />}
+      {snapshots && <SnapshotsWindow shelf={shelf} library={library} onClose={() => setSnapshots(false)} />}
+      {replacing && <ReplaceWindow shelf={shelf} library={library} onClose={() => setReplacing(false)} />}
     </Page>
   );
 }

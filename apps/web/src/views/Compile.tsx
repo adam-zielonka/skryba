@@ -2,6 +2,7 @@ import { Download, Printer } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import {
   type BookChapter,
+  type BookSnapshot,
   type BookSource,
   type CompileOptions,
   DEFAULT_COMPILE,
@@ -25,6 +26,7 @@ import {
   manuscriptDocxFiles,
   noteLine,
   parseBlocks,
+  snapshotFront,
   wordsOf,
 } from "@skryba/core";
 import { Button } from "@/components/ui/button";
@@ -238,7 +240,25 @@ export function workSource(work: Work, text: string, author?: string): BookSourc
   return { title: title || "Bez tytułu", ...(author ? { author } : {}), chapters: [{ title, text, headless: true, ...(facts ? { note: facts } : {}) }] };
 }
 
-/** Co składamy: książkę z konspektu, dziennik z okresu, teczkę albo jeden tekst. */
+/**
+ * Migawka książki jako pozycje do złożenia: tamte rozdziały w tamtej kolejności i pod tamtymi tytułami, każdy
+ * z treścią wersji, którą migawka wskazuje (`texts`, według identyfikatora tekstu). Puste są pomijane, jak
+ * przy składaniu książki.
+ */
+export function snapshotPieces(snapshot: BookSnapshot, texts: ReadonlyMap<string, string>): Piece[] {
+  const pieces: Piece[] = [];
+  for (const item of snapshot.items) {
+    if (!("work" in item)) {
+      pieces.push({ type: "part", title: item.part });
+      continue;
+    }
+    const text = texts.get(item.work) ?? "";
+    if (text.trim()) pieces.push({ type: "text", id: item.work, label: item.title.trim() || "Bez tytułu", words: countWords(text), chapter: { title: item.title, text } });
+  }
+  return pieces;
+}
+
+/** Co składamy: książkę z konspektu, dziennik z okresu, teczkę, jeden tekst albo migawkę książki. */
 export type CompileTarget =
   | { kind: "book"; shelf: ShelfView; book: Manuscript }
   | {
@@ -250,7 +270,9 @@ export type CompileTarget =
       mixed?: boolean;
     }
   | { kind: "collection"; shelf: ShelfView }
-  | { kind: "work"; work: Work; /** Treść z edytora: może być nowsza niż w bibliotece. */ text: string; author?: string };
+  | { kind: "work"; work: Work; /** Treść z edytora: może być nowsza niż w bibliotece. */ text: string; author?: string }
+  /** Migawka książki; `texts` to treść wskazanych przez nią wersji, pobrana z historii (`useSnapshotTexts`). */
+  | { kind: "snapshot"; shelf: ShelfView; snapshot: BookSnapshot; texts: ReadonlyMap<string, string> };
 
 const NUMBERING: { value: Numbering; label: string }[] = [
   { value: "arabic", label: "Rozdział 1, Rozdział 2…" },
@@ -324,6 +346,20 @@ const COPY = {
     unpicked: "",
     preview: "Podgląd tekstu",
   },
+  snapshot: {
+    title: "Złóż migawkę",
+    description:
+      "Książka taka, jaka była w chwili migawki: tamte wersje rozdziałów, w tamtej kolejności, pod tamtymi tytułami, z ówczesną stroną tytułową, stronami dodatkowymi i okładką. Puste rozdziały są pomijane.",
+    unit: ["rozdział", "rozdziały", "rozdziałów"],
+    of: ["rozdziału", "rozdziałów"],
+    choice: "Rozdziały w pliku",
+    pages: "Każdy rozdział od nowej strony",
+    fresh: ", każdy rozdział od nowej strony",
+    heading: "Nagłówki rozdziałów",
+    empty: "Nie ma czego składać: w tej migawce nie ma rozdziału z treścią.",
+    unpicked: "Żaden rozdział nie jest zaznaczony. Zaznacz na liście choć jeden, żeby złożyć plik.",
+    preview: "Podgląd migawki",
+  },
 } as const;
 
 /**
@@ -348,7 +384,7 @@ export function volumeOf(chars: number): string {
 
 /** Ustawienia, od których zaczyna okno: dziennik i teczka nie numerują tekstów, a wpisy idą jeden pod drugim. */
 function initialOptions(kind: CompileTarget["kind"]): CompileOptions {
-  if (kind === "book") return DEFAULT_COMPILE;
+  if (kind === "book" || kind === "snapshot") return DEFAULT_COMPILE;
   if (kind === "work") return { ...DEFAULT_COMPILE, titlePage: false, toc: false, numbering: "none" };
   return { ...DEFAULT_COMPILE, numbering: "none", pageBreaks: kind === "collection" };
 }
@@ -369,15 +405,17 @@ export function CompileDialog({ target, onClose }: { target: CompileTarget; onCl
       details: entries.some((work) => work.time || work.place),
     };
   });
-  // Wspólny zbiór z przeglądu wszystkich dzienników nie istnieje w bibliotece: wybór tekstów zostaje w oknie,
-  // bo zapamiętany pod jego umowną nazwą trafiłby do zbioru, który naprawdę się tak nazywa.
-  const shelf = target.kind === "work" || (target.kind === "journal" && target.mixed) ? null : target.shelf;
+  // Wybór tekstów jest pamiętany pod nazwą zbioru, więc dwa cele mają tylko chwilowy. Migawka: to, co autor
+  // odznaczy w niej, nie staje się wyborem dla książki. Wspólny zbiór z przeglądu wszystkich dzienników nie
+  // istnieje w bibliotece, a wybór zapamiętany pod jego umowną nazwą trafiłby do zbioru, który naprawdę się
+  // tak nazywa.
+  const shelf = target.kind === "work" || target.kind === "snapshot" || (target.kind === "journal" && target.mixed) ? null : target.shelf;
   // To, co autor odznaczył poprzednim razem w tym zbiorze, zostaje odznaczone; nowe teksty wchodzą do pliku same.
   const [skipped, setSkipped] = useState<ReadonlySet<string>>(() => new Set(shelf ? skippedIn(shelf.name) : []));
   const [forgotten, setForgotten] = useState<Forgotten | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
-  // Okładkę ma tylko książka i tylko jej plik EPUB.
-  const bookCover = target.kind === "book" ? (target.shelf.meta?.cover ?? null) : null;
+  // Okładkę ma tylko książka i tylko jej plik EPUB; migawka niesie tę, którą książka miała w tamtej chwili.
+  const bookCover = target.kind === "book" ? (target.shelf.meta?.cover ?? null) : target.kind === "snapshot" ? (target.snapshot.cover ?? null) : null;
   const coverFile = useCoverFile(bookCover);
 
   const pieces = useMemo(() => {
@@ -390,10 +428,15 @@ export function CompileDialog({ target, onClose }: { target: CompileTarget; onCl
         return collectionPieces(target.shelf, order);
       case "work":
         return [];
+      case "snapshot":
+        return snapshotPieces(target.snapshot, target.texts);
     }
   }, [target, journal, order]);
   const source = useMemo(
-    () => (target.kind === "work" ? workSource(target.work, target.text, target.author) : { ...cover(target.shelf), chapters: chaptersOf(pieces, skipped) }),
+    () =>
+      target.kind === "work"
+        ? workSource(target.work, target.text, target.author)
+        : { ...(target.kind === "snapshot" ? snapshotFront(target.snapshot) : cover(target.shelf)), chapters: chaptersOf(pieces, skipped) },
     [target, pieces, skipped],
   );
   const html = useMemo(() => compileHtml(source, options), [source, options]);
@@ -407,7 +450,13 @@ export function CompileDialog({ target, onClose }: { target: CompileTarget; onCl
     () => source.chapters.reduce((sum, chapter) => sum + countChars(chapter.text), 0) + [source.dedication, source.motto, source.mottoSource, source.afterword, source.aboutAuthor].reduce((sum, page) => sum + countChars(page ?? ""), 0),
     [source],
   );
-  const name = target.kind === "work" ? fileName(source.title, "tekst") : fileName(target.shelf.name, kind === "book" ? "ksiazka" : kind === "journal" ? "dziennik" : "teczka");
+  const name =
+    target.kind === "work"
+      ? fileName(source.title, "tekst")
+      : target.kind === "snapshot"
+        ? // Plik migawki nosi jej nazwę obok tytułu książki: inaczej nadpisałby na dysku plik złożony z bieżącego rękopisu.
+          fileName(`${source.title} ${target.snapshot.name}`, "migawka")
+        : fileName(target.shelf.name, kind === "book" ? "ksiazka" : kind === "journal" ? "dziennik" : "teczka");
   const set = (patch: Partial<CompileOptions>) => setOptions((current) => ({ ...current, ...patch }));
   const choose = (next: ReadonlySet<string>) => {
     setSkipped(next);
@@ -593,7 +642,7 @@ export function CompileDialog({ target, onClose }: { target: CompileTarget; onCl
                 Maszynopis to plik Worda w układzie, o który proszą wydawnictwa i konkursy: pismo maszynowe, podwójny odstęp, szerokie marginesy{copy.fresh}, a u góry strony {source.author ? "autor, tytuł i numer" : "tytuł i numer"}. Objętość: {volumeOf(chars)}.
               </p>
               <p>{PRINT_NOTE}</p>
-              {kind === "book" && <CoverNote file={coverFile} />}
+              {(kind === "book" || kind === "snapshot") && <CoverNote file={coverFile} />}
             </div>
           </div>
         )}

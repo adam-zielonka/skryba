@@ -162,6 +162,21 @@ test("okładka książki trzyma swój plik; zastąpiona albo zdjęta zostaje na 
   store.close();
 });
 
+test("okładka, którą pamięta migawka książki, dalej jest okładką, choć książka ma już inną albo żadnej", () => {
+  const { report, store, send, blob } = setup();
+  const first = { ...blob("okladka.jpg", "image/jpeg", 40_000), width: 1600, height: 2400 };
+  const second = { ...blob("okladka-druga.png", "image/png", 60_000), width: 1600, height: 2400 };
+  send([ev("shelf.set", { shelf: "Powieść", kind: "book", cover: first })]);
+  send([ev("snapshot.taken", { snapshotId: "m1", shelf: "Powieść", name: "wysłane do redakcji", items: [], cover: first })]);
+  // Książka dostaje nową okładkę: plik pierwszej jest dalej potrzebny do pliku złożonego z migawki.
+  send([ev("shelf.set", { shelf: "Powieść", cover: second })]);
+  assert.deepEqual(shares(report()), { "photo cover": [2, 100_000] });
+  // Migawka zdjęta z listy zostaje w bibliotece i da się ją przywrócić, więc dalej trzyma swój plik.
+  send([ev("snapshot.updated", { snapshotId: "m1", removed: true }), ev("shelf.set", { shelf: "Powieść", cover: null })]);
+  assert.deepEqual(shares(report()), { "photo cover": [1, 40_000], "photo loose": [1, 60_000] });
+  store.close();
+});
+
 test("odnośniki w treści: tylko pełny identyfikator pliku, także w bardzo długim tekście", () => {
   const sha = "ab".repeat(32);
   assert.deepEqual(linkedBlobs("bez odnośników"), []);
@@ -239,7 +254,7 @@ test("tysiące załączników i tekstów: odpowiedź nie czyta treści dziennika
     const status = i % 3 === 0 ? "ready" : i % 3 === 1 ? "filed" : "discarded";
     captures[`k${i}`] = { id: `k${i}`, kind: i % 4 === 0 ? "audio" : "photo", text: "", blobs: [refs[i] as BlobRef], status, ...(status === "filed" ? { workId: `t${i % WORKS}` } : {}) } as Capture;
   }
-  const report = storageReporter({ state: { works, captures, shelves: {} } } as unknown as Engine, store);
+  const report = storageReporter({ state: { works, captures, shelves: {}, snapshots: {} } } as unknown as Engine, store);
 
   // Co serwer pyta bazę przy sprawozdaniu: treść zdarzeń (`payload`) nie może się w tym znaleźć.
   const asked: string[] = [];

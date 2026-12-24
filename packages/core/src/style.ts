@@ -230,6 +230,15 @@ function sentencesOf(line: string, start: number): [number, number][] {
   return spans;
 }
 
+/**
+ * Zdania jednego wiersza (akapitu autora) jako położenia w nim. Dla miejsc, które pokazują słowo w jego
+ * zdaniu poza panelem stylu: te same reguły końca zdania, z pominięciem znaczników listy i cytatu.
+ */
+export function lineSentences(line: string): [number, number][] {
+  const start = (PREFIX.exec(line) as RegExpExecArray)[0].length;
+  return start >= line.length ? [] : sentencesOf(prose(line), start);
+}
+
 /** Znak przed słowem (z pominięciem odstępów i znaczników wyróżnienia) należy do toku zdania. */
 function midSentence(line: string, from: number): boolean {
   let at = from - 1;

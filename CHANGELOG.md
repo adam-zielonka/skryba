@@ -14,6 +14,100 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.27.0 — 2026-12-24
+
+Książka: nazwana migawka całego rękopisu oraz „Znajdź i zamień” we wszystkich rozdziałach naraz,
+razem z odmianą słowa.
+
+### Nowe
+
+Książka:
+
+- **Migawki książki.** „Migawki książki” w menu książki (trzy kropki obok „Złóż książkę”)
+  zapamiętują pod nazwą, z których wersji rozdziałów składa się rękopis w tej chwili, w jakiej
+  kolejności i pod jakimi nagłówkami części, razem z datą i liczbą słów — na przykład „wysłane do
+  redakcji”. Do migawki wchodzi rękopis; notatki i teksty odłożone nie. Jeśli właśnie piszesz,
+  migawka obejmuje też ostatnie słowa. Nazwę można potem zmienić, a migawkę usunąć z listy
+  („Cofnij” w komunikacie ją przywraca); z historii rozdziałów nic przy tym nie znika.
+- **Książka taka, jaka była.** Otwarta migawka pokazuje rękopis do czytania w tamtych wersjach,
+  w tamtej kolejności i pod tamtymi tytułami. Rozdział, który później trafił do kosza, dostał inny
+  tytuł albo przeszedł do innego zbioru, czyta się w migawce tak jak wtedy.
+- **Co się zmieniło od migawki.** Druga zakładka wylicza rozdziały o zmienionej treści (ze zmianą
+  liczby słów), nowe, takie, których w rękopisie już nie ma (i gdzie są dziś), przestawione
+  i przemianowane, a także zmiany nagłówków części. „Porównaj” przy zmienionym rozdziale otwiera
+  to samo porównanie wersji, które zna historia w edytorze, razem z przywróceniem tamtej treści
+  jako nowej wersji.
+- **Migawka do pliku.** „Złóż do pliku” w otwartej migawce składa książkę dokładnie taką, jaka
+  wtedy była, w tych samych formatach i z tymi samymi ustawieniami co „Złóż książkę”: z ówczesną
+  stroną tytułową, stronami dodatkowymi (dedykacja, motto, posłowie, nota o autorze) i okładką,
+  także gdy książka ma dziś inne. Rozdziały do pliku można wybrać jak przy książce; wybór z migawki
+  jest chwilowy i nie zmienia tego, co urządzenie pamięta dla książki. Nazwa migawki trafia do
+  nazwy pliku.
+- **Bez połączenia** migawkę można zrobić (dotrze na serwer razem z resztą zmian) i sprawdzić, co
+  się od niej zmieniło. Dawne wersje rozdziałów leżą w historii na serwerze; bez połączenia okno
+  pokazuje rozdziały, które od migawki się nie zmieniły, i te, których tamtą wersję urządzenie
+  zachowało (historia tekstów otwieranych na tym urządzeniu zostaje na nim). Gdy to komplet,
+  migawkę da się wtedy czytać, porównywać z bieżącą treścią, przywracać z niej rozdział i składać
+  do pliku; gdy czegoś brakuje, okno mówi wprost, ile rozdziałów się wczytało, zamiast pokazywać
+  pustą stronę.
+- **Znajdź i zamień w książce.** Nowa pozycja w tym samym menu książki. Wpisujesz słowo, na
+  przykład imię bohaterki, a okno wylicza wszystkie jego formy, które padają w książce („Marta”,
+  „Marty”, „Martę”, „Marto”…), z liczbą miejsc. Każda forma ma własny zamiennik i przełącznik.
+  Kilka słów naraz to fraza: jest szukana dosłownie, bez odmiany.
+- **Propozycje form są tylko propozycjami.** Tam, gdzie końcówkę da się przenieść bez zgadywania
+  („Marta” → „Anna”, więc „Martę” → „Annę”), zamiennik jest podsunięty i oznaczony jako
+  propozycja; tam, gdzie pisownia mogłaby wyjść zła („Marcie”, „Pawła”), pole jest puste i formę
+  wpisujesz sam. Forma bez zamiennika i forma wyłączona zostają w tekście bez zmian. Forma, która
+  może być też innym słowem („Marcie”, ale i „w marcie”), jest oznaczona i wyłączona, dopóki jej
+  nie włączysz.
+- **Najpierw podgląd.** Zanim cokolwiek się zmieni, widzisz każde miejsce w jego zdaniu, z tym, co
+  jest, i tym, co będzie, pogrupowane po rozdziałach, każde z własnym polem wyboru. Zamieniane są
+  tylko całe słowa („kot” nie rusza „kotary”), wielkość liter zostaje taka, jaka była w danym
+  miejscu (marta → maria, Marta → Maria, MARTA → MARIA; można też kazać rozróżniać wielkie i małe
+  litery), a kod i adresy odnośników są pomijane. Domyślnie zamiana obejmuje rozdziały rękopisu;
+  notatki i teksty odłożone włącza się przełącznikami. Tytuły i streszczenia są na osobnej liście
+  i zmieniają się tylko po zaznaczeniu. Nagłówków części narzędzie nie rusza — mówi tylko, że
+  słowo w nich pada.
+- **Okno pamięta, na czym skończyłeś.** Zamknięte w połowie — także przypadkiem, klawiszem Esc albo
+  kliknięciem obok — otwiera się z tym samym słowem, tymi samymi zamiennikami i tym samym
+  zaznaczeniem miejsc, dopóki zamiana nie zostanie zrobiona albo aplikacja przeładowana. Miejsce
+  odznaczone w podglądzie zostaje odznaczone także wtedy, gdy wrócisz do form poprawić zamiennik.
+- **Każdy zmieniony tekst dostaje nową wersję** z opisem, na przykład „Zamiana w książce: „Marta”
+  → „Anna” · 12 miejsc”; poprzednia treść zostaje w historii. Tekst, który zmienił się między
+  podglądem a zamianą (na przykład na drugim urządzeniu), zostaje nietknięty, a okno mówi który;
+  tak samo tekst, który po zamianie byłby za długi.
+- **„Cofnij”** w komunikacie po zamianie przywraca poprzednią treść każdego zmienionego tekstu
+  jako kolejną wersję. Okno zamiany pamięta ostatnią zamianę w książce i pozwala ją cofnąć także
+  później, dopóki aplikacja nie zostanie przeładowana. Tekstu, w którym od zamiany dopisałeś coś
+  jeszcze, cofnięcie nie rusza i mówi, który to — jego treść sprzed zamiany jest w historii zmian.
+  Tytuły i streszczenia nie mają historii, więc zamianę w nich cofa tylko ten przycisk.
+- Zamiana działa bez połączenia: to zwykłe zmiany, które dotrą na serwer razem z resztą.
+
+### Dla prowadzących serwer
+
+- Dwa nowe zdarzenia w dzienniku: `snapshot.taken` (migawka: nazwa, książka, nagłówki części
+  i rozdziały z identyfikatorem wersji, tytułem, liczbą słów i odciskiem treści, a do tego
+  podtytuł, autor, strony dodatkowe książki i wskazanie pliku okładki z tamtej chwili) oraz
+  `snapshot.updated` (zmiana nazwy, zdjęcie z listy, przywrócenie). Migawka nie kopiuje treści
+  rozdziałów: wskazuje wersje, które i tak są w historii. Strony dodatkowe kopiuje, bo te nie
+  mają historii wersji. Zdjęta z listy zostaje w dzienniku i w bibliotece.
+- „Miejsce na dysku” liczy plik okładki, którą pamięta migawka, jako okładkę książki, także gdy
+  książka ma już inną albo żadnej: jest potrzebny do pliku złożonego z migawki.
+- **Nie cofaj serwera poniżej 0.27.0**, gdy ktoś zrobił już migawkę. Sprawdzone na 0.15.3
+  (wcześniejsze wydania zachowują się tak samo): starszy serwer odrzuca oba zdarzenia wysłane
+  z przeglądarki („Zdarzenia „snapshot.taken” nie można wysłać z przeglądarki.”), a odmowa jest
+  ostateczna — urządzenie zdejmuje migawkę z kolejki i mówi o tym autorowi. Teksty i ich wersje
+  zostają nietknięte, ginie tylko sama migawka. Migawki zapisane wcześniej w dzienniku starszy
+  serwer pomija przy odtwarzaniu, więc książki nie pokazują żadnej; wracają po ponownym
+  podniesieniu wersji.
+- Karta przeglądarki ze starszą wersją aplikacji pomija nowe zdarzenia i po prostu nie pokazuje
+  migawek. Po wejściu nowej wersji każde urządzenie raz pobiera świeżą kopię biblioteki.
+- Kopia biblioteki do pliku (katalogi ze spisem `skryba.json`) nie niesie historii wersji, więc nie
+  niesie też migawek; okno migawek mówi o tym autorowi. Kopia bazy serwera niesie wszystko.
+- „Znajdź i zamień w książce” nie dodaje zdarzeń ani pól: zapisuje zwykłe `work.revised`
+  (pochodzenie `editor`, z opisem w `note`) i `work.updated`. Wszystko liczy się w przeglądarce;
+  nic z tego nie trafia do Claude.
+
 ## 0.26.0 — 2026-12-24
 
 Dziennik: lista miejsc, losowy wpis, przegląd miesiąca i roku, szablony wpisu i pytanie na dziś.

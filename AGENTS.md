@@ -67,6 +67,62 @@ Interfejs i komunikaty są po polsku.
   konspekt i fiszki przestawiają się tym samym kodem (`useListOrder`), a wiersz w ręku nie wychodzi poza
   listę i przewija ją spokojnie (`withinList`, `CALM_SCROLL`) na wszystkich trzech: pilnują tego sceny
   `ksiazka-os-czasu-palcem` i `ksiazka-konspekt-palcem` w skillu wyglądu.
+- Migawka książki (`BookSnapshot` w `state.ts`; `Snapshot` to co innego: kopia biblioteki dla urządzenia)
+  powstaje zdarzeniem `snapshot.taken`: nazwa i pozycje rękopisu z tamtej chwili, czyli nagłówki części
+  i rozdziały z identyfikatorem wersji, tytułem, liczbą słów i odciskiem treści (`textDigest`
+  w `packages/core/src/snapshots.ts`; jego wyniki leżą w dzienniku, więc sposobu liczenia nie wolno zmienić).
+  Treści rozdziałów migawka nie niesie. Rozdział, który ma dziś tę samą wersję albo tę samą treść, bierze się
+  z kopii na urządzeniu (`snapshotTextHere`), wersję, która jeszcze czeka w kolejce, z kolejki
+  (`Sync.queuedRevisions`), a każdą inną z historii: tej zachowanej na urządzeniu, przy połączeniu z serwera
+  (`Sync.history.text`, jak panel historii). Bez połączenia migawka czyta się więc w całości tylko wtedy, gdy
+  urządzenie ma wszystkie jej wersje; okno mówi, ile rozdziałów wczytało. Dzięki temu rozdział wyrzucony
+  potem do kosza, przemianowany albo przeniesiony do innego zbioru czyta się w migawce jak dawniej.
+  Strony dodatkowe książki i jej okładkę zdarzenie niesie za to w całości (pola jak w `shelf.set`, te same
+  granice): stron nikt nie wersjonuje, a plik z migawki ma być książką z tamtej chwili (`snapshotFront`).
+  Nowe pole książki, które trafia do złożonego pliku, dopisuj też do `snapshot.taken` i do `takeSnapshot`.
+  `shelf.renamed` zabiera migawki ze zbiorem, a `title` migawki zostaje tytułem książki z tamtej chwili.
+  `snapshot.updated` zmienia nazwę albo zdejmuje migawkę z listy (`removed`, `false` przywraca); migawka
+  zostaje w `Library.snapshots`. `validate` nie sprawdza, czy zbiór i wersje istnieją: migawka zrobiona bez
+  sieci dociera po czasie, a odmowa jest ostateczna.
+  `takeSnapshot` (`apps/web/src/lib/snapshots.ts`) najpierw woła `saveOpenWork`, dopiero potem czyta
+  bibliotekę. Wersji, którą migawka wskazuje, kolejka nie sklei z późniejszym autozapisem, bo `dispatch`
+  zastępuje tylko ostatnią zmianę w kolejce, a każda inna zmiana, także migawka, kończy sklejanie.
+  Pilnuje tego test w `sync-queue.test.ts`: kto zmienia sklejanie, nie może pozwolić mu sięgać za migawkę.
+  Okno (`views/Snapshots.tsx`) liczy „co się zmieniło” na urządzeniu (`snapshotChanges`), rozdział porównuje
+  tym samym `RevisionDiff` co historia w edytorze, a do pliku składa przez cel `snapshot` w `Compile.tsx`
+  (`snapshotPieces`, `snapshotFront`), dopiero gdy ma wszystkie dawne wersje. Wybór rozdziałów w oknie
+  składania migawki jest chwilowy: nie zaczyna od wyboru zapamiętanego dla książki i go nie zapisuje.
+  Kopia biblioteki do pliku nie niesie historii wersji, więc nie niesie migawek; mówi o tym lista migawek.
+- „Znajdź i zamień w książce” (`views/BookReplace.tsx`, `lib/replace.ts`; czysta część w
+  `packages/core/src/replace.ts`) nie ma własnych zdarzeń: zapisuje zwykłe `work.revised` i `work.updated`.
+  Jedno słowo to rodzina form (`scanReplace` na `stemsOf`): ten sam rdzeń główny to forma pewna, a rdzeń
+  dodatkowy albo ruchome „e” („Marcie”, „Pawła”) forma niepewna (`maybe`), wyłączona, dopóki autor jej nie
+  włączy; `marksOf` rozdziela słowa różne tylko polskim znakiem. Kilka słów to fraza szukana dosłownie.
+  Kod, adresy i znaczniki HTML zasłania `maskLiterals`: kopia tekstu tej samej długości, więc położenia
+  z kopii są położeniami w tekście. Wszystko tam jest liniowe (pętle zamiast wyrażeń, które by się cofały);
+  pilnuje tego test z długą książką i złośliwymi wierszami w `replace.test.ts`. `proposeForm` celowo zwraca
+  `null`, gdy końcówki nie da się przenieść bez zgadywania pisowni: zła końcówka w czterdziestu rozdziałach
+  jest gorsza niż sześć form wpisanych ręcznie, więc nowy przypadek dopisuj razem z wierszem tabeli w teście.
+  Wielkość liter każdego miejsca liczy `adaptCase` względem zapisu, przy którym autor wpisał zamiennik:
+  zapytania (wiersz zapytania i propozycje) albo formy z wiersza (zamiennik wpisany ręcznie).
+  Szukanie zamraża teksty (`BookSearch`), a `runReplace` tuż przed każdym zapisem pyta `troubleOf`: tekst
+  zmieniony od chwili szukania, wyjęty z książki albo za długi po zamianie zostaje nietknięty i trafia do
+  wyniku. Wersja ma pochodzenie `editor`, więc `write` woła `keepLast` przed zapisem i po nim: bez tego
+  zamiana zastąpiłaby w kolejce niewysłany autozapis (wersja sprzed zamiany nie trafiłaby do historii) albo
+  sama zostałaby zastąpiona następnym. `undoReplace` najpierw woła `saveOpenWork` i przywraca poprzednią
+  treść tylko tam, gdzie tekst jest znak w znak tym, co zostawiła zamiana; reszty nie rusza i mówi, co
+  zostało. Zapis zamiany (`ReplaceRecord`) żyje w pamięci karty, jeden na książkę; tak samo to, na czym autor
+  skończył w oknie (`ReplaceDraft`: pola, zamrożone szukanie, zamienniki, zaznaczenie miejsc). Okno zamyka też
+  Esc i kliknięcie obok niego, więc otwarte ponownie wraca w to samo miejsce, a początek zamiany zostawia po
+  sobie pusty formularz. Zaznaczenie miejsca, które autor miał już przed sobą (`seen`), jest jego decyzją
+  i zostaje przy powrocie do form; nowe szukanie je kasuje, bo położenia mogły się zmienić. Komunikat z „Cofnij”
+  ma klucz książki (`noticeKey`), więc następna zamiana i cofnięcie zastępują go, zamiast stawać pod nim:
+  komunikat, który ma zostać, wraca, gdy nowszy zniknie. Okno, które samo pokazuje ostatnią zamianę nad
+  formularzem, zdejmuje go (`dismissReplaceNotice`): na telefonie zasłaniał przycisk „Szukaj”, a strony
+  krótszej niż ekran nie da się spod komunikatu wysunąć. Wersja z opisem stoi w historii zmian osobno
+  (`groupSessions`), inaczej opis zamiany ginąłby w sesji pisania. Nagłówków części narzędzie nie zmienia.
+  `safe-bottom` ustawia cały dolny odstęp elementu (wygrywa z `py-*`), więc belka okna ma własny odstęp
+  na elemencie w środku.
 - Dziennik: wpisy mają datę (`date`); widoki liczą się z niej, nie z daty utworzenia.
   Tekst może mieć też godzinę i miejsce pisania (`time`, `place`); wpisy jednego dnia
   układa godzina, a gdy jej brak — godzina, o której wpis powstał, w czasie urządzenia (`byEntryTime`).
@@ -478,7 +534,7 @@ Interfejs i komunikaty są po polsku.
   zapiski i teksty bierze ze stanu w pamięci, pliki z tabeli `blobs`, a odnośników `/api/blobs/<sha>` w treści
   (tak import Dziennika Apple wstawia zdjęcia do wpisów) szuka raz dla każdego obiektu, bo `apply` zostawia
   nietknięte teksty tymi samymi obiektami. Plik liczy się raz, pod najmocniejszym ze stanów (czeka, odłożony,
-  odrzucony, w treści tekstu, okładka książki, bez wskazania). „Bez wskazania” nie znaczy „wolno usunąć”: usuwanie musiałoby
+  odrzucony, w treści tekstu, okładka książki albo jej migawki, bez wskazania). „Bez wskazania” nie znaczy „wolno usunąć”: usuwanie musiałoby
   sprawdzić także starsze wersje tekstów w dzienniku (przywrócenie wersji przywraca odnośnik), `capture.added`
   w kolejkach urządzeń (plik wychodzi przed zdarzeniem), `capture.restored` na odrzuconym zapisku, zapiski
   z `workId` (oryginał tekstu także po odrzuceniu) i serię zdjęć, której zapiski dzielą te same kartki.
@@ -540,8 +596,8 @@ Interfejs i komunikaty są po polsku.
 - Ustawienia urządzenia (`apps/web/src/lib/prefs.ts`) odczytują się przy wczytaniu modułu: to, czego `read`
   wtedy potrzebuje, musi być deklaracją funkcji albo stać wyżej. Stała zadeklarowana niżej kończyła odczyt
   błędem i urządzenie co start wracało do ustawień domyślnych (`test/prefs.test.ts`).
-- Składanie do pliku (`views/Compile.tsx`) ma cztery cele (`CompileTarget`): książkę z konspektu,
-  dziennik z okresu, teczkę i jeden tekst. Każdy cel buduje `BookSource`, a pliki robi ten sam
+- Składanie do pliku (`views/Compile.tsx`) ma pięć celów (`CompileTarget`): książkę z konspektu,
+  dziennik z okresu, teczkę, jeden tekst i migawkę książki. Każdy cel buduje `BookSource`, a pliki robi ten sam
   `manuscript.ts`. To, co program dopisuje do treści autora, idzie osobnym polem rozdziału, nie
   Markdownem doklejonym do tekstu: godzina i miejsce wpisu to `note`, a początek tekstu bez tytułu to
   `incipit` (nagłówkiem są wtedy trzy gwiazdki). Lista numerowana zostaje przy liczbach autora (`marks`

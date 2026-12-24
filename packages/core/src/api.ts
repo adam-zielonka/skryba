@@ -53,7 +53,7 @@ export type AttachmentKind = "photo" | "recording" | "other";
 /**
  * Co dziś wskazuje na plik załącznika: zapisek czekający w Zebranych, zapisek odłożony do tekstu (plik jest
  * wtedy oryginałem tekstu), zapisek odrzucony, sama treść tekstu albo zapisku (obraz wstawiony przez import),
- * okładka książki (`Shelf.cover`) albo nic. Plik, na który wskazuje kilka rzeczy naraz (kartki serii zdjęć
+ * okładka książki (`Shelf.cover` albo okładka, którą pamięta migawka: `BookSnapshot.cover`) albo nic. Plik, na który wskazuje kilka rzeczy naraz (kartki serii zdjęć
  * należą do kilku zapisków), liczy się raz, pod pierwszym z tych stanów w podanej tu kolejności.
  */
 export type AttachmentState = "waiting" | "filed" | "discarded" | "text" | "cover" | "loose";

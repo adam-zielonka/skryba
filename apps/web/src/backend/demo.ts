@@ -15,6 +15,7 @@ import {
   joinTranscript,
   knownTags,
   newId,
+  textDigest,
   validate,
 } from "@skryba/core";
 import { type Backend, BackendError } from "./types.ts";
@@ -462,6 +463,19 @@ function seed(): AnyDraftEvent[] {
       }),
       event(ago(DAY * 33 - index * 7 - 2), "Mac", "work.updated", { workId: karta.id, synopsis: karta.synopsis }),
     ]),
+    // Migawka sprzed trzech tygodni: cztery pierwsze rozdziały, czwarty jeszcze nieskończony. Od tamtej pory
+    // doszły trzy rozdziały i nagłówki części, więc okno migawek ma co pokazać w „Co się zmieniło”.
+    event(ago(DAY * 23 + 12 * 60), "Mac", "snapshot.taken", {
+      snapshotId: "kp-m1",
+      shelf: BOOK,
+      name: "wysłane pierwszym czytelnikom",
+      author: "Autor Pokazowy",
+      subtitle: "Opowieść o mieście, w którym płaci się wspomnieniami",
+      items: CHAPTERS.slice(0, 4).map((chapter, index) => {
+        const text = index === 3 ? opening(chapter.text, 0.8) : chapter.text;
+        return { work: chapter.id, revision: `${chapter.id}-${index === 3 ? "0b" : "1"}`, title: chapter.title, words: countWords(text), digest: textDigest(text) };
+      }),
+    }),
     event(ago(DAY * 17), "Mac", "shelf.set", {
       shelf: BOOK,
       outline: [

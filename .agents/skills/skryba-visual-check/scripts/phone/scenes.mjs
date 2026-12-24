@@ -1226,6 +1226,118 @@ await scene("ksiazka-os-czasu-pusta", "#/pisanie", async (s) => {
   await s.tap("button", "Postaw wszystkie rozdziały");
   await s.check("oś ustawiona jak książka", { end: true });
 });
+await scene("ksiazka-migawki", book, async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.check("menu książki");
+  await s.tap("menuitem", "Migawki książki");
+  await s.check("lista migawek", { end: true });
+  await s.fill("textbox", "Nowa migawka", LONG_TITLE);
+  await s.check("długa nazwa w polu");
+  await s.tap("button", "Zrób migawkę");
+  await s.check("lista z długą nazwą", { end: true });
+  await s.tap("button", /^Działania: migawka wysłane/);
+  await s.check("działania migawki");
+  await s.tap("menuitem", "Zmień nazwę");
+  await s.check("zmiana nazwy");
+  await s.tap("button", "Anuluj");
+  await s.tap("button", /^Działania: migawka Opowieść/);
+  await s.tap("menuitem", "Usuń z listy");
+  await s.check("komunikat po zdjęciu z listy");
+});
+await scene("ksiazka-migawka-otwarta", book, async (s) => {
+  // Rozdział o długim tytule powstaje po migawce z wersji pokazowej, więc stoi w niej wśród nowych.
+  await s.page.getByRole("textbox", { name: /Tytuł nowego rozdziału/ }).fill(LONG_TITLE);
+  await s.page.keyboard.press("Enter");
+  await settle(s.page, 400);
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Migawki książki");
+  await s.tap("button", /^wysłane pierwszym czytelnikom/);
+  await s.wait(600);
+  await s.check("czytanie", { end: true });
+  await s.tap("radio", "Co się zmieniło");
+  await s.check("zmiany z długim tytułem rozdziału", { end: true });
+  await s.tap("button", /^Porównaj/);
+  await s.wait(700);
+  await s.check("porównanie rozdziału", { end: true });
+  await s.tap("button", "Wróć do migawki");
+  await s.tap("button", "Złóż");
+  await s.wait(700);
+  await s.check("składanie migawki", { end: true });
+  // Okno składania leży na wierzchu i tylko jego przycisk jest wtedy dostępny.
+  await s.tap("button", "Zamknij");
+  await s.tap("button", "Migawki");
+  await s.fill("textbox", "Nowa migawka", "z długim rozdziałem");
+  await s.tap("button", "Zrób migawkę");
+  await s.tap("button", /^z długim rozdziałem/);
+  await s.wait(600);
+  await s.check("czytanie: długi tytuł rozdziału na końcu", { end: true });
+});
+/** Przycisk formularza w oknie „Znajdź i zamień”; „Szukaj” jest też w pasku aplikacji. */
+const findInBook = async (s) => {
+  await s.page.locator("form:has(#replace-find)").getByRole("button", { name: "Szukaj", exact: true }).tap({ timeout: 4000 });
+  await settle(s.page, 400);
+};
+await scene("ksiazka-zamiana", book, async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Znajdź i zamień w książce");
+  await s.check("puste okno", { end: true });
+  await s.fill("textbox", "Znajdź", "wspomnienie");
+  await s.fill("textbox", "Zamień na", "zeznanie");
+  await findInBook(s);
+  await s.check("formy z propozycjami", { end: true });
+  await s.tap("button", "Pokaż miejsca");
+  await s.check("miejsca w zdaniach", { end: true });
+  await s.page.getByRole("checkbox").nth(2).tap();
+  await s.check("miejsce odznaczone");
+  // Okno zamknięte w połowie wraca na tę samą listę miejsc, z tym samym zaznaczeniem.
+  await s.tap("button", "Zamknij");
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Znajdź i zamień w książce");
+  await s.check("okno otwarte ponownie: miejsca, jak były");
+  await s.tap("button", /^Zamień \d/);
+  await s.wait(600);
+  await s.check("wynik i komunikat z cofnięciem");
+  await s.tap("button", "Cofnij");
+  await s.wait(600);
+  await s.check("po cofnięciu");
+});
+await scene("ksiazka-zamiana-dlugi-tytul", book, async (s) => {
+  // Rozdział o długim tytule z treścią, w której pada szukane słowo: stoi w podglądzie jako nagłówek grupy miejsc.
+  await s.page.getByRole("textbox", { name: /Tytuł nowego rozdziału/ }).fill(LONG_TITLE);
+  await s.page.keyboard.press("Enter");
+  await settle(s.page, 400);
+  await s.page.getByRole("link", { name: new RegExp(LONG_TITLE.slice(0, 30)) }).first().tap();
+  await s.page.waitForSelector(".cm-content");
+  await s.page.locator(".cm-content").tap();
+  await s.type("Latarnik liczył stopnie co wieczór. Lena widziała latarnika z okna kantoru i nie mówiła o tym nikomu, bo latarnikowi nie wolno było przeszkadzać.");
+  await s.wait(1500);
+  await s.go(book);
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Znajdź i zamień w książce");
+  await s.fill("textbox", "Znajdź", "Kornelia");
+  await findInBook(s);
+  await s.check("słowa nie ma w książce", { end: true });
+  await s.fill("textbox", "Znajdź", "latarnik");
+  await s.fill("textbox", "Zamień na", "bosman");
+  await s.page.getByRole("switch").nth(1).tap();
+  await s.page.getByRole("switch").nth(2).tap();
+  await findInBook(s);
+  await s.check("formy bez propozycji", { end: true });
+  await s.tap("button", "Pokaż miejsca");
+  await s.check("miejsca: długi tytuł rozdziału");
+  await s.page.locator("#replace-meta").tap();
+  await s.check("tytuły i streszczenia zaznaczone", { end: true });
+  await s.tap("button", /^Zamień \d/);
+  await s.wait(600);
+  await s.check("wynik");
+  await s.tap("button", "Nowa zamiana");
+  await s.check("ostatnia zamiana nad formularzem");
+  await s.fill("textbox", "Znajdź", "Lena");
+  await s.fill("textbox", "Zamień na", "Lena");
+  await findInBook(s);
+  await s.tap("button", "Pokaż miejsca");
+  await s.check("nic do zmiany");
+});
 await scene("dziennik", "#/dziennik", async (s) => {
   await s.check("oś czasu", { end: true });
   await s.tap("radio", "Kalendarz");

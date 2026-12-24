@@ -1,9 +1,9 @@
-import type { AnyDraftEvent, BlobRef, BookCover, CaptureKind, EntryTemplate, EventType, JournalQuestion, Origin, OutlineItem, ShelfGoal, ShelfKind, WorkLimit, WorkRole, WorkStatus } from "./events.ts";
+import type { AnyDraftEvent, BlobRef, BookCover, CaptureKind, EntryTemplate, EventPayloads, EventType, JournalQuestion, Origin, OutlineItem, ShelfGoal, ShelfKind, SnapshotItem, WorkLimit, WorkRole, WorkStatus } from "./events.ts";
 import type { CardKind, TimelineItem } from "./events.ts";
 import { type AiPrefs, aiPrefsError, cleanAiPrefs } from "./assistant.ts";
 import { CARD_KINDS, MAX_ALIAS, MAX_ALIASES, cleanAliases, isAliasList } from "./cards.ts";
 import { CLIENT_EVENT_TYPES, COVER_MIMES, MAX_QUESTIONS, MAX_QUESTION_TEXT, MAX_TEMPLATES, MAX_TEMPLATE_NAME, MAX_TEMPLATE_TEXT } from "./events.ts";
-import { BOOK_PAGES, BOOK_PAGE_LIMIT, BOOK_PAGE_NAME, type BookPages } from "./pages.ts";
+import { BOOK_PAGES, BOOK_PAGE_LIMIT, BOOK_PAGE_NAME, type BookPages, bookPages } from "./pages.ts";
 import { countWords, isBlankWork, isClockTime, isIsoDate, isIsoInstant, limitError, questionLine, rememberWords, wordsOf } from "./text.ts";
 import { MAX_TIMELINE, MAX_WHEN, cleanTimeline, onTimeline } from "./timeline.ts";
 
@@ -103,6 +103,37 @@ export interface Shelf extends BookPages {
   createdAt: string;
 }
 
+/**
+ * Migawka książki: zapis tego, z których wersji rozdziałów składał się rękopis w jednej chwili.
+ * To nie jest migawka biblioteki, którą serwer podaje urządzeniom (`Snapshot` w `api.ts`).
+ */
+export interface BookSnapshot {
+  id: string;
+  /** Książka, do której migawka należy; idzie za zmianą nazwy zbioru. */
+  shelf: string;
+  /** Tytuł książki z chwili migawki: zostaje, gdy książka zmieni nazwę. */
+  title: string;
+  name: string;
+  /** Chwila migawki na urządzeniu autora. */
+  at: string;
+  items: SnapshotItem[];
+  /** Liczba rozdziałów i słów, policzona z pozycji. */
+  chapters: number;
+  words: number;
+  subtitle?: string;
+  author?: string;
+  /** Strony dodatkowe książki z chwili migawki: tylko te, które miały treść. */
+  dedication?: string;
+  motto?: string;
+  mottoSource?: string;
+  afterword?: string;
+  aboutAuthor?: string;
+  /** Okładka książki z chwili migawki. Magazyn załączników niczego nie usuwa, więc wskazanie zostaje ważne. */
+  cover?: BookCover;
+  /** Zdjęta z listy. Zdarzenia zostają w dzienniku, a `snapshot.updated` może ją przywrócić. */
+  removed?: boolean;
+}
+
 /** Ślad pisania: zmiana liczby słów jednego tekstu, na jednym urządzeniu, w jednej godzinie. */
 export interface ActivityEntry {
   /** Godzina w czasie uniwersalnym, RRRR-MM-DDTGG; na czas lokalny przelicza ją widok. */
@@ -154,10 +185,12 @@ export interface Library {
   /** Zużycie API godzina po godzinie, ułożone jak `activity`. */
   aiLog: Record<string, Record<string, AiEntry>>;
   prefs: Prefs;
+  /** Migawki książek, także te zdjęte z listy (`removed`). */
+  snapshots: Record<string, BookSnapshot>;
 }
 
 export function emptyLibrary(): Library {
-  return { works: {}, shelves: {}, captures: {}, usage: {}, activity: {}, aiLog: {}, prefs: {} };
+  return { works: {}, shelves: {}, captures: {}, usage: {}, activity: {}, aiLog: {}, prefs: {}, snapshots: {} };
 }
 
 /**
@@ -223,6 +256,8 @@ export const MAX_GOAL = 1_000_000;
 /** Granice miesięcznego progu wydatków na Claude, w dolarach. */
 export const MIN_AI_BUDGET = 0.01;
 export const MAX_AI_BUDGET = 100_000;
+/** Najdłuższy konspekt i najdłuższa lista pozycji migawki. */
+const MAX_OUTLINE = 5000;
 const KINDS: readonly string[] = ["book", "journal", "collection"];
 const STATUSES: readonly string[] = ["idea", "draft", "revision", "done"];
 const ROLES: readonly string[] = ["manuscript", "note", "cut"];
@@ -288,6 +323,35 @@ function isBookCover(value: unknown): boolean {
   if (!isBlobRef(value)) return false;
   const c = value as Record<string, unknown>;
   return COVER_MIMES.includes(c.mime as string) && isSide(c.width) && isSide(c.height);
+}
+
+/** Pozycja migawki książki: nagłówek części albo rozdział ze wskazaną wersją, tytułem i liczbą słów. */
+function isSnapshotItem(value: unknown): value is SnapshotItem {
+  if (typeof value !== "object" || value === null) return false;
+  const item = value as Record<string, unknown>;
+  if ("work" in item) {
+    return isId(item.work) && isId(item.revision) && isString(item.title, MAX_TITLE) && Number.isSafeInteger(item.words) && (item.words as number) >= 0 && isOptionalString(item.digest, MAX_ID);
+  }
+  return isString(item.part, MAX_TITLE) && isString(item.id, MAX_ID);
+}
+
+/** Nazwa migawki: niepusta i nie dłuższa niż tytuł. */
+function isSnapshotName(value: unknown): value is string {
+  return isString(value, MAX_TITLE) && value.trim().length > 0;
+}
+
+/**
+ * Książka, do której trafia migawka. Zwykle ta ze zdarzenia. Gdy takiego zbioru już nie ma (inne
+ * urządzenie zmieniło nazwę książki, zanim migawka zrobiona bez sieci dotarła na serwer), migawka
+ * idzie tam, gdzie są dziś jej rozdziały: inaczej nie byłoby jej na żadnej liście.
+ */
+function snapshotShelf(lib: Library, p: EventPayloads["snapshot.taken"]): string {
+  if (shelfExists(lib, p.shelf)) return p.shelf;
+  for (const item of p.items) {
+    const work = "work" in item ? entryOf(lib.works, item.work) : undefined;
+    if (work?.shelf) return work.shelf;
+  }
+  return p.shelf;
 }
 
 /**
@@ -380,7 +444,7 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       if (p.color !== undefined && p.color !== null && !isString(p.color, MAX_TITLE)) return "Zły kolor zbioru.";
       if (p.cover !== undefined && p.cover !== null && !isBookCover(p.cover)) return "Okładka książki musi być obrazem JPEG albo PNG.";
       if (p.outline !== undefined) {
-        if (!Array.isArray(p.outline) || p.outline.length > 5000) return "Zły konspekt.";
+        if (!Array.isArray(p.outline) || p.outline.length > MAX_OUTLINE) return "Zły konspekt.";
         for (const item of p.outline) {
           const ok =
             item !== null &&
@@ -438,6 +502,32 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
         return "Zbiór nie jest pusty. Najpierw przenieś albo wyrzuć jego teksty.";
       }
       return null;
+    case "snapshot.taken": {
+      // Zbiór i wersje nie muszą tu istnieć: migawka zrobiona bez sieci bywa spóźniona (książka zmieniła
+      // tymczasem nazwę, rozdział trafił do kosza), a odmowa byłaby ostateczna.
+      const p = event.payload;
+      if (!isId(p.snapshotId)) return "Brak identyfikatora migawki.";
+      if (entryOf(lib.snapshots, p.snapshotId)) return "Migawka o tym identyfikatorze już istnieje.";
+      if (typeof p.shelf !== "string" || !p.shelf.trim() || p.shelf.length > MAX_TITLE || isInherited(p.shelf)) return "Zła nazwa zbioru.";
+      if (!isSnapshotName(p.name)) return "Migawka musi mieć nazwę, nie dłuższą niż 300 znaków.";
+      if (!isOptionalString(p.subtitle, MAX_NOTE) || !isOptionalString(p.author, MAX_NOTE)) return "Za długi podtytuł albo autor migawki.";
+      for (const page of BOOK_PAGES) {
+        const text = p[page];
+        if (text !== undefined && (typeof text !== "string" || text.length > BOOK_PAGE_LIMIT[page])) return `Strona książki „${BOOK_PAGE_NAME[page]}” jest za długa albo ma zły format.`;
+      }
+      if (p.cover !== undefined && !isBookCover(p.cover)) return "Okładka książki musi być obrazem JPEG albo PNG.";
+      if (!Array.isArray(p.items) || p.items.length > MAX_OUTLINE || !p.items.every(isSnapshotItem)) return "Zła lista rozdziałów migawki.";
+      const chapters = p.items.flatMap((item) => ("work" in item ? [item.work] : []));
+      if (new Set(chapters).size !== chapters.length) return "Rozdział może stać w migawce tylko raz.";
+      return null;
+    }
+    case "snapshot.updated": {
+      const p = event.payload;
+      if (!entryOf(lib.snapshots, p.snapshotId)) return "Nie ma takiej migawki.";
+      if (p.name !== undefined && !isSnapshotName(p.name)) return "Migawka musi mieć nazwę, nie dłuższą niż 300 znaków.";
+      if (p.removed !== undefined && typeof p.removed !== "boolean") return "Zły znacznik usunięcia migawki.";
+      return null;
+    }
     case "work.trashed":
       if (event.payload.ifBlank !== undefined && typeof event.payload.ifBlank !== "boolean") return "Zły warunek wyrzucenia do kosza.";
       return entryOf(lib.works, event.payload.workId) ? null : "Nie ma takiego tekstu.";
@@ -657,11 +747,49 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
       const works: Record<string, Work> = {};
       for (const [id, work] of Object.entries(lib.works)) works[id] = work.shelf === from ? { ...work, shelf: to } : work;
       const { [from]: moved, ...rest } = lib.shelves;
-      return { ...lib, works, shelves: moved ? { ...rest, [to]: { ...moved, name: to } } : rest };
+      // Migawki idą za książką; tytuł z chwili migawki (`title`) zostaje.
+      const snapshots: Record<string, BookSnapshot> = {};
+      for (const [id, snapshot] of Object.entries(lib.snapshots)) snapshots[id] = snapshot.shelf === from ? { ...snapshot, shelf: to } : snapshot;
+      return { ...lib, works, shelves: moved ? { ...rest, [to]: { ...moved, name: to } } : rest, snapshots };
     }
     case "shelf.removed": {
       const { [event.payload.shelf]: _removed, ...rest } = lib.shelves;
       return { ...lib, shelves: rest };
+    }
+    case "snapshot.taken": {
+      const p = event.payload;
+      let chapters = 0;
+      let words = 0;
+      for (const item of p.items) {
+        if (!("work" in item)) continue;
+        chapters += 1;
+        words += item.words;
+      }
+      const snapshot: BookSnapshot = {
+        id: p.snapshotId,
+        shelf: snapshotShelf(lib, p),
+        title: p.shelf,
+        name: p.name.trim(),
+        at: event.at,
+        items: p.items,
+        chapters,
+        words,
+        ...(p.subtitle?.trim() ? { subtitle: p.subtitle } : {}),
+        ...(p.author?.trim() ? { author: p.author } : {}),
+        // Sama biel to brak strony, tak jak w ustawieniach książki.
+        ...bookPages(p),
+        ...(p.cover ? { cover: p.cover } : {}),
+      };
+      return { ...lib, snapshots: { ...lib.snapshots, [snapshot.id]: snapshot } };
+    }
+    case "snapshot.updated": {
+      const p = event.payload;
+      const previous = entryOf(lib.snapshots, p.snapshotId);
+      if (!previous) return lib;
+      const { removed: _removed, ...kept } = previous;
+      const removed = p.removed ?? previous.removed === true;
+      const snapshot: BookSnapshot = { ...kept, ...(p.name !== undefined ? { name: p.name.trim() } : {}), ...(removed ? { removed: true } : {}) };
+      return { ...lib, snapshots: { ...lib.snapshots, [snapshot.id]: snapshot } };
     }
     case "work.trashed":
       // Sprzątanie pustego tekstu nie rusza tego, w którym tymczasem coś powstało, ani rozdziału, który autor

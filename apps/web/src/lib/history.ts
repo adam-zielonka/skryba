@@ -11,7 +11,8 @@ const SESSION_GAP_MS = 20 * 60 * 1000;
 
 /**
  * Dzieli wersje (podane od najnowszej) na sesje. Wersja nazwana, zaimportowana
- * albo przywrócona zawsze zaczyna własną sesję, żeby była widoczna na liście.
+ * albo przywrócona zawsze zaczyna własną sesję, żeby była widoczna na liście. Tak samo wersja
+ * z opisem (zamiana w całej książce i jej cofnięcie): opis widać tylko przy wersji, która stoi osobno.
  */
 export function groupSessions(revisions: RevisionMeta[]): Session[] {
   const sessions: Session[] = [];
@@ -25,6 +26,8 @@ export function groupSessions(revisions: RevisionMeta[]): Session[] {
       previous.origin === "editor" &&
       !revision.label &&
       !previous.label &&
+      !revision.note &&
+      !previous.note &&
       revision.device === previous.device &&
       dayOf(revision.at) === last.day &&
       Date.parse(previous.at) - Date.parse(revision.at) < SESSION_GAP_MS;

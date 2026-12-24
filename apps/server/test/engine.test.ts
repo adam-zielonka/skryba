@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 import type { AnyDraftEvent, StoredEvent } from "@skryba/core";
+import { snapshotChapters, snapshotItems } from "@skryba/core";
 import type { Ai } from "../src/ai.ts";
 import { photoBatches } from "../src/ai.ts";
 import { CaptureProcessor, filingContext } from "../src/captures.ts";
@@ -712,6 +713,74 @@ test("wersja o zajętym identyfikatorze nie zastępuje tamtej w historii", () =>
   assert.equal(engine.state.works.w1?.text, "Druga wersja.");
   assert.equal(engine.state.works.w2, undefined);
   assert.equal(engine.snapshot().seq, 2);
+  store.close();
+  fs.rmSync(dir, { recursive: true });
+});
+
+test("migawka książki: serwer przyjmuje ją od urządzenia, odrzuca złą i po restarcie dalej ma wersje, które wskazuje", () => {
+  const dir = tempDir("test");
+  let store = new Store(dir);
+  let engine = new Engine(store);
+  const start = engine.dispatch(
+    [
+      ev("shelf.set", { shelf: "Szkice", kind: "book" }),
+      created(),
+      ev("work.revised", { workId: "w1", revisionId: "r2", baseRevisionId: "r1", text: "Jedno zdanie. I drugie.", origin: "editor" }),
+    ],
+    true,
+  );
+  assert.deepEqual(start.rejected, []);
+  const items = snapshotItems(engine.state, "Szkice");
+  assert.deepEqual(items.map((item) => ("work" in item ? [item.work, item.revision, item.words] : item.part)), [["w1", "r2", 4]]);
+  const taken = engine.dispatch([ev("snapshot.taken", { snapshotId: "m1", shelf: "Szkice", name: "wysłane do redakcji", items })], true);
+  assert.deepEqual(taken.rejected, []);
+  // Autor pisze dalej: migawka zostaje przy tamtej wersji.
+  assert.deepEqual(engine.dispatch([ev("work.revised", { workId: "w1", revisionId: "r3", baseRevisionId: "r2", text: "Zupełnie inne zdanie.", origin: "editor" })], true).rejected, []);
+
+  // Odmowa jest ostateczna, więc dostaje ją tylko zdarzenie złe samo w sobie.
+  const malformed = (type: string, payload: unknown): AnyDraftEvent => ev(type as "work.trashed", payload as { workId: string });
+  const attempts: AnyDraftEvent[] = [
+    ev("snapshot.taken", { snapshotId: "m1", shelf: "Szkice", name: "druga pod zajętym identyfikatorem", items }),
+    ev("snapshot.taken", { snapshotId: "__proto__", shelf: "Szkice", name: "nazwa", items }),
+    ev("snapshot.taken", { snapshotId: "m2", shelf: "constructor", name: "nazwa", items }),
+    ev("snapshot.taken", { snapshotId: "m2", shelf: "Szkice", name: "   ", items }),
+    ev("snapshot.taken", { snapshotId: "m2", shelf: "Szkice", name: "nazwa", items: [...items, ...items] }),
+    malformed("snapshot.taken", { snapshotId: "m2", shelf: "Szkice", name: "nazwa", items: [{ work: "w1" }] }),
+    malformed("snapshot.taken", { snapshotId: "m2", shelf: "Szkice", name: "nazwa" }),
+    ev("snapshot.updated", { snapshotId: "nie-ma", name: "nazwa" }),
+    ev("snapshot.updated", { snapshotId: "m1", name: "" }),
+    malformed("snapshot.updated", { snapshotId: "m1", removed: "tak" }),
+  ];
+  for (const attempt of attempts) {
+    const result = engine.dispatch([attempt], true);
+    assert.deepEqual(result.accepted, [], `${attempt.type}: ${JSON.stringify(attempt.payload)}`);
+    assert.equal(typeof result.rejected[0]?.reason, "string");
+  }
+  assert.equal(engine.snapshot().seq, 5, "żadna odmowa nie trafiła do dziennika");
+
+  // Spóźniona migawka (zrobiona bez sieci) nie dostaje odmowy, choć jej zbioru ani wersji serwer nie zna.
+  const late = engine.dispatch([ev("snapshot.taken", { snapshotId: "m3", shelf: "Dawna nazwa", name: "sprzed zmiany", items: [{ work: "w7", revision: "r7", title: "Nieznany", words: 2 }] })], true);
+  assert.deepEqual(late.rejected, []);
+  const changed = engine.dispatch(
+    [ev("snapshot.updated", { snapshotId: "m1", name: "wysłane do redakcji, 20 grudnia" }), ev("snapshot.updated", { snapshotId: "m3", removed: true }), ev("shelf.renamed", { from: "Szkice", to: "Powieść" })],
+    true,
+  );
+  assert.deepEqual(changed.rejected, []);
+  store.close();
+
+  // Po restarcie serwer składa migawki z dziennika, a treść wskazanej wersji dalej jest w historii.
+  store = new Store(dir);
+  engine = new Engine(store);
+  assert.equal(engine.snapshot().seq, 9);
+  const snapshot = engine.state.snapshots.m1;
+  assert.deepEqual([snapshot?.name, snapshot?.shelf, snapshot?.title, snapshot?.chapters, snapshot?.words], ["wysłane do redakcji, 20 grudnia", "Powieść", "Szkice", 1, 4]);
+  assert.deepEqual(
+    snapshotChapters(snapshot ?? assert.fail("brak migawki")).map((place) => [place.item.work, place.item.revision]),
+    [["w1", "r2"]],
+  );
+  assert.equal(store.revisionText("w1", "r2"), "Jedno zdanie. I drugie.");
+  assert.equal(engine.state.works.w1?.text, "Zupełnie inne zdanie.");
+  assert.equal(engine.state.snapshots.m3?.removed, true, "zdjęta z listy zostaje w bibliotece");
   store.close();
   fs.rmSync(dir, { recursive: true });
 });

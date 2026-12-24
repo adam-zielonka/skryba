@@ -256,18 +256,22 @@ export function HistoryPanel({ work, revisions, error, selected, onSelect, onClo
 type Against = "previous" | "current";
 
 /** Porównanie wybranej wersji z poprzednią albo z bieżącą; pokazywane w miejscu edytora. */
-export function RevisionDiff({ work, revisions, revisionId, currentText, blocked, onBack, onRestored, onLabeled }: {
+export function RevisionDiff({ work, revisions, revisionId, currentText, blocked, compare = "previous", backLabel = "Wróć do pisania", onBack, onRestored, onLabeled }: {
   work: Work;
   revisions: RevisionMeta[] | null;
   revisionId: string;
   currentText: string;
   /** Powód, dla którego wersji nie da się teraz przywrócić: w edytorze jest treść, której nie udało się zapisać. */
   blocked?: string | null;
+  /** Od czego zaczyna porównanie: migawka książki pyta o różnice z bieżącą treścią, historia o to, co wersja zmieniła. */
+  compare?: Against;
+  /** Napis na przycisku powrotu, gdy porównanie nie jest otwarte z edytora. */
+  backLabel?: string;
   onBack(): void;
   onRestored(text: string, revisionId: string): void;
   onLabeled(): void;
 }) {
-  const [against, setAgainst] = useState<Against>("previous");
+  const [against, setAgainst] = useState<Against>(compare);
   /** Treść wybranej wersji i poprzedniej; `null` przy którejś znaczy, że urządzenie jej nie ma, a serwera nie ma jak zapytać. */
   const [texts, setTexts] = useState<{ selected: string | null; previous: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -338,7 +342,7 @@ export function RevisionDiff({ work, revisions, revisionId, currentText, blocked
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-line bg-paper-2 px-3 py-2">
         <button type="button" className="btn-ghost" onClick={onBack}>
-          <ArrowLeft className="size-4" aria-hidden /> Wróć do pisania
+          <ArrowLeft className="size-4" aria-hidden /> {backLabel}
         </button>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-lg border border-line p-0.5 text-sm" role="group" aria-label="Z czym porównać">
@@ -357,7 +361,7 @@ export function RevisionDiff({ work, revisions, revisionId, currentText, blocked
           <button type="button" className="btn" onClick={() => setLabelling(true)} disabled={!revision}>
             <Tag className="size-4" aria-hidden /> Nazwij
           </button>
-          <button type="button" className="btn-primary" onClick={restore} disabled={selectedText === null || isCurrent || Boolean(blocked)}>
+          <button type="button" className="btn-primary" onClick={restore} disabled={selectedText === null || !revision || isCurrent || Boolean(blocked)}>
             <RotateCcw className="size-4" aria-hidden /> Przywróć
           </button>
         </div>

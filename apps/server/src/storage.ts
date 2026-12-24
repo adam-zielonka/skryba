@@ -49,7 +49,8 @@ const firstOf = (a: AttachmentState | undefined, b: AttachmentState): Attachment
  *
  * Stan „bez wskazania” (`loose`) znaczy tyle, że do pliku nie prowadzi dziś żaden zapisek, bieżąca treść ani
  * okładka książki. Starszych wersji tekstów to sprawozdanie nie sprawdza: do tego trzeba przeczytać cały
- * dziennik. Okładka zdjęta albo zastąpiona inną zostaje więc na dysku jako plik bez wskazania.
+ * dziennik. Okładka zdjęta albo zastąpiona inną zostaje więc na dysku jako plik bez wskazania, chyba że
+ * pamięta ją migawka książki (`BookSnapshot.cover`): wtedy dalej liczy się jako okładka.
  */
 export function storageReporter(engine: Engine, store: Store): () => StorageReport {
   const seen = new WeakMap<Work | Capture, readonly string[]>();
@@ -63,7 +64,7 @@ export function storageReporter(engine: Engine, store: Store): () => StorageRepo
   };
 
   return () => {
-    const { works, captures, shelves } = engine.state;
+    const { works, captures, shelves, snapshots } = engine.state;
     const states = new Map<string, AttachmentState>();
     const mark = (sha: string, state: AttachmentState) => states.set(sha, firstOf(states.get(sha), state));
     for (const capture of Object.values(captures)) {
@@ -73,6 +74,9 @@ export function storageReporter(engine: Engine, store: Store): () => StorageRepo
     }
     for (const work of Object.values(works)) for (const sha of linksOf(work)) mark(sha, "text");
     for (const shelf of Object.values(shelves)) if (shelf.cover) mark(shelf.cover.sha, "cover");
+    // Migawka książki pamięta okładkę z tamtej chwili, także zdjęta z listy (da się ją przywrócić):
+    // plik okładki, którą książka potem wymieniła, dalej jest potrzebny do pliku złożonego z migawki.
+    for (const snapshot of Object.values(snapshots)) if (snapshot.cover) mark(snapshot.cover.sha, "cover");
 
     const shares = new Map<string, { kind: AttachmentKind; state: AttachmentState; files: number; bytes: number }>();
     const known = new Set<string>();

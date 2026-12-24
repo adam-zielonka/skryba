@@ -117,7 +117,7 @@ const tabLock = (tab: string) => `skryba.tab.${tab || "dawna"}`;
  * Wersja układu kopii na urządzeniu. Rośnie, gdy przybywa rodzaj zdarzenia, pole zdarzenia zapisywane
  * w bibliotece albo pole liczone z historii: starsza aplikacja je pomijała, więc jej kopia czeka na świeżą migawkę.
  */
-const SNAPSHOT_SCHEMA = 9;
+const SNAPSHOT_SCHEMA = 10;
 
 /** Jak długo kolejne autozapisy tego samego tekstu sklejają się w kolejce w jedną wersję, licząc od pierwszego. */
 const COALESCE_MS = 5 * 60 * 1000;
@@ -637,6 +637,9 @@ export class Sync {
       this.gone.add(last.id);
       this.chain = { id: event.id, since: this.chain.since };
     } else {
+      // Każda inna zmiana kończy sklejanie, a zastąpić można tylko ostatnią zmianę w kolejce. Na tym stoi
+      // migawka książki (`snapshot.taken`): wersje, które wskazuje, czekają przed nią i żaden późniejszy
+      // autozapis ich nie zastąpi. Kto to zmienia, musi osobno chronić wersje wskazane przez migawki z kolejki.
       this.pending = [...this.pending, event];
       this.chain = autosave ? { id: event.id, since: now } : null;
     }

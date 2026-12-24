@@ -48,6 +48,21 @@ export interface TimelineItem {
   work: string;
   when?: string;
 }
+/**
+ * Pozycja migawki książki: nagłówek części albo rozdział w wersji z tamtej chwili. Rozdział niesie
+ * swój ówczesny tytuł i liczbę słów, bo tytuły nie mają historii, a tekst może potem trafić do kosza
+ * albo do innego zbioru; treść zostaje w historii wersji i migawka tylko ją wskazuje.
+ */
+export type SnapshotItem =
+  | { part: string; id: string }
+  | {
+      work: string;
+      revision: string;
+      title: string;
+      words: number;
+      /** Odcisk treści (`textDigest`): mówi bez sieci, czy rozdział ma dziś tę samą treść, także pod inną wersją. */
+      digest?: string;
+    };
 
 export interface ShelfGoal {
   words: number;
@@ -219,6 +234,35 @@ export interface EventPayloads {
   "shelf.renamed": { from: string; to: string };
   /** Usuwa pusty zbiór. */
   "shelf.removed": { shelf: string };
+  /**
+   * Migawka książki: z których wersji rozdziałów, w jakiej kolejności i pod jakimi nagłówkami części
+   * składał się rękopis w tej chwili. Notatki i teksty odłożone do niej nie wchodzą.
+   */
+  "snapshot.taken": {
+    snapshotId: string;
+    /** Nazwa książki w chwili migawki; pod nią migawka stoi też na stronie tytułowej. */
+    shelf: string;
+    name: string;
+    items: SnapshotItem[];
+    /** Podtytuł i autor ze strony tytułowej w tamtej chwili. */
+    subtitle?: string;
+    author?: string;
+    /**
+     * Strony dodatkowe książki z tamtej chwili (te, które miały treść) i jej okładka: plik złożony z migawki
+     * ma je takie, jakie były, a nie dzisiejsze. Granice długości jak w `shelf.set` (`BOOK_PAGE_LIMIT`).
+     */
+    dedication?: string;
+    motto?: string;
+    mottoSource?: string;
+    afterword?: string;
+    aboutAuthor?: string;
+    cover?: BookCover;
+  };
+  /**
+   * Zmienia nazwę migawki albo zdejmuje ją z listy (`removed: true`); `removed: false` przywraca.
+   * Pola pominięte zostają bez zmian. Dziennik trzyma oba zdarzenia, więc nic nie ginie.
+   */
+  "snapshot.updated": { snapshotId: string; name?: string; removed?: boolean };
   "capture.added": {
     captureId: string;
     kind: CaptureKind;
@@ -336,6 +380,8 @@ export const CLIENT_EVENT_TYPES: ReadonlySet<EventType> = new Set<EventType>([
   "shelf.set",
   "shelf.renamed",
   "shelf.removed",
+  "snapshot.taken",
+  "snapshot.updated",
   "prefs.set",
   "capture.added",
   "capture.text-set",
