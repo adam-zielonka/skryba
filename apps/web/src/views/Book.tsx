@@ -1,5 +1,5 @@
-import { DndContext, type DragEndEvent, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
-import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { DndContext, type DragEndEvent, KeyboardSensor, type Modifier, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
+import { SortableContext, type SortingStrategy, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { ArrowDown, ArrowUp, BookOpenText, FileDown, FolderInput, GripVertical, LayoutGrid, List, MoreHorizontal, NotebookPen, Plus, Scissors, ScrollText, Trash2, Undo2 } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
@@ -168,9 +168,8 @@ function Handle({ id, label, children, className }: { id: string; label: string;
   );
 }
 
-function Outline({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
-  const [moving, setMoving] = useState<Work | null>(null);
-  const [title, setTitle] = useState("");
+/** Kolejność pozycji konspektu i jej zmiana przeciąganiem: to samo dla listy i dla fiszek. */
+function useOutlineOrder(shelf: ShelfView, book: Manuscript) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
   const items = book.items;
   const ids = items.map(itemId);
@@ -185,6 +184,22 @@ function Outline({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     if (over) move(ids.indexOf(String(active.id)), ids.indexOf(String(over.id)));
   };
+  const accessibility = {
+    screenReaderInstructions: { draggable: "Aby przestawić pozycję, naciśnij spację, przesuń strzałkami i zatwierdź spacją. Escape anuluje." },
+    announcements: {
+      onDragStart: () => "Podniesiono pozycję.",
+      onDragOver: ({ over }: { over: { id: string | number } | null }) => (over ? `Pozycja nad miejscem ${ids.indexOf(String(over.id)) + 1} z ${ids.length}.` : undefined),
+      onDragEnd: ({ over }: { over: { id: string | number } | null }) => (over ? `Upuszczono na miejscu ${ids.indexOf(String(over.id)) + 1}.` : "Upuszczono."),
+      onDragCancel: () => "Anulowano przestawianie.",
+    },
+  };
+  return { sensors, items, ids, save, move, onDragEnd, accessibility };
+}
+
+function Outline({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
+  const [moving, setMoving] = useState<Work | null>(null);
+  const [title, setTitle] = useState("");
+  const { sensors, items, ids, save, move, onDragEnd, accessibility } = useOutlineOrder(shelf, book);
 
   /** Słowa części: suma rozdziałów aż do następnego nagłówka części. */
   const partWords = (index: number) => {
@@ -211,20 +226,7 @@ function Outline({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
           Konspekt jest pusty. Wpisz poniżej tytuły rozdziałów — choćby robocze. Kolejność zmienisz przeciąganiem, a każdy rozdział dostanie własną historię zmian.
         </p>
       ) : (
-        <DndContext
-          sensors={sensors}
-          collisionDetection={closestCenter}
-          onDragEnd={onDragEnd}
-          accessibility={{
-            screenReaderInstructions: { draggable: "Aby przestawić pozycję, naciśnij spację, przesuń strzałkami i zatwierdź spacją. Escape anuluje." },
-            announcements: {
-              onDragStart: () => "Podniesiono pozycję.",
-              onDragOver: ({ over }) => (over ? `Pozycja nad miejscem ${ids.indexOf(String(over.id)) + 1} z ${ids.length}.` : undefined),
-              onDragEnd: ({ over }) => (over ? `Upuszczono na miejscu ${ids.indexOf(String(over.id)) + 1}.` : "Upuszczono."),
-              onDragCancel: () => "Anulowano przestawianie.",
-            },
-          }}
-        >
+        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd} accessibility={accessibility}>
           <SortableContext items={ids} strategy={verticalListSortingStrategy}>
             <ol className="flex flex-col divide-y rounded-xl border bg-card">
               {items.map((item, index) =>
@@ -353,30 +355,90 @@ function Outline({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
   );
 }
 
-function Cards({ book }: { book: Manuscript }) {
+/**
+ * Fiszki stoją w siatce przedzielonej nagłówkami części na całą szerokość, więc w trakcie przeciągania żadna
+ * nie ustępuje miejsca: przesunięcie liczone z kolejności wysłałoby fiszkę w miejsce nagłówka. Pozycję, na którą
+ * trafi upuszczona fiszka, pokazuje obramowanie.
+ */
+const stayPut: SortingStrategy = () => null;
+
+/**
+ * Fiszka w locie nie wychodzi poza listę. Bez tego, przeciągana palcem przy dolnej krawędzi ekranu, sama
+ * wydłużała stronę, a przewijanie, które ma pomóc dojść do dalszych fiszek, nie miało końca.
+ */
+const withinList: Modifier = ({ transform, draggingNodeRect, containerNodeRect }) => {
+  if (!draggingNodeRect || !containerNodeRect) return transform;
+  const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, Math.min(low, high)), Math.max(low, high));
+  return {
+    ...transform,
+    x: clamp(transform.x, containerNodeRect.left - draggingNodeRect.left, containerNodeRect.right - draggingNodeRect.right),
+    y: clamp(transform.y, containerNodeRect.top - draggingNodeRect.top, containerNodeRect.bottom - draggingNodeRect.bottom),
+  };
+};
+
+/** Lista przewija się dopiero przy samej krawędzi i spokojnie: fiszka jest wysoka, więc łatwo o nią zahaczyć. */
+const CALM_SCROLL = { threshold: { x: 0, y: 0.1 }, acceleration: 6 };
+
+/** Nagłówek części wśród fiszek: sam się nie przesuwa, ale fiszkę można na niego upuścić (początek albo koniec części). */
+function CardPart({ id, title }: { id: string; title: string }) {
+  const { setNodeRef, isOver } = useSortable({ id, disabled: { draggable: true } });
+  return (
+    <li ref={setNodeRef} className={cn("col-span-full mt-2 rounded-md first:mt-0", isOver && "ring-2 ring-primary ring-offset-4 ring-offset-background")}>
+      <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{title}</h3>
+    </li>
+  );
+}
+
+function Card({ item }: { item: Extract<ManuscriptItem, { type: "chapter" }> }) {
+  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, isDragging, isOver } = useSortable({ id: item.work.id, attributes: { roleDescription: "fiszka do przestawiania" } });
+  return (
+    <li
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform) }}
+      // Fiszka w ręku nie bierze wyglądu spod kursora: jego półprzezroczyste tło pokazywałoby pod nią tekst sąsiadów.
+      className={cn("card relative flex min-h-36 flex-col gap-2 p-3.5 transition-colors", isDragging ? "z-10 bg-popover shadow-lg ring-1 ring-border" : "hover:border-ring/60 hover:bg-accent/40", isOver && !isDragging && "ring-2 ring-primary")}
+    >
+      <p className="flex items-baseline gap-2">
+        <span className="text-xs font-semibold text-muted-foreground tabular-nums">{item.number}</span>
+        {/* Cała fiszka otwiera rozdział: odnośnik z tytułu jest rozciągnięty na nią, a uchwyt leży nad nim. */}
+        <a href={href({ name: "work", workId: item.work.id })} className="min-w-0 flex-1 truncate font-serif font-semibold after:absolute after:inset-0 after:rounded-[inherit] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring">
+          {item.work.title || "Bez tytułu"}
+        </a>
+        <button
+          ref={setActivatorNodeRef}
+          type="button"
+          {...attributes}
+          {...listeners}
+          aria-label={`Przestaw rozdział ${item.number}`}
+          title="Przeciągnij, aby zmienić kolejność"
+          className="relative z-10 -my-1.5 -mr-1.5 grid h-8 w-6 shrink-0 cursor-grab touch-none place-items-center self-center rounded text-ink-3 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:cursor-grabbing"
+        >
+          <GripVertical className="size-4" aria-hidden />
+        </button>
+      </p>
+      <p className={cn("line-clamp-4 flex-1 text-sm leading-relaxed", item.work.synopsis ? "text-foreground/85" : "text-ink-3 italic")}>{item.work.synopsis || excerpt(item.work.text, 160) || "Jeszcze nic tu nie ma."}</p>
+      <p className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+        <StatusBadge status={item.work.status} />
+        <span className="ml-auto tabular-nums">{formatNumber(wordsOf(item.work))} sł.</span>
+      </p>
+    </li>
+  );
+}
+
+function Cards({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
+  const { sensors, ids, onDragEnd, accessibility } = useOutlineOrder(shelf, book);
   if (book.items.length === 0) return <p className="rounded-xl border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">Fiszki pojawią się, gdy dodasz rozdziały w konspekcie.</p>;
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-      {book.items.map((item) =>
-        item.type === "part" ? (
-          <h3 key={item.id} className="col-span-full mt-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase first:mt-0">
-            {item.title}
-          </h3>
-        ) : (
-          <a key={item.work.id} href={href({ name: "work", workId: item.work.id })} className="card flex min-h-36 flex-col gap-2 p-3.5 transition-colors hover:border-ring/60 hover:bg-accent/40">
-            <p className="flex items-baseline gap-2">
-              <span className="text-xs font-semibold text-muted-foreground tabular-nums">{item.number}</span>
-              <span className="min-w-0 flex-1 truncate font-serif font-semibold">{item.work.title || "Bez tytułu"}</span>
-            </p>
-            <p className={cn("line-clamp-4 flex-1 text-sm leading-relaxed", item.work.synopsis ? "text-foreground/85" : "text-ink-3 italic")}>{item.work.synopsis || excerpt(item.work.text, 160) || "Jeszcze nic tu nie ma."}</p>
-            <p className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-              <StatusBadge status={item.work.status} />
-              <span className="ml-auto tabular-nums">{formatNumber(wordsOf(item.work))} sł.</span>
-            </p>
-          </a>
-        ),
-      )}
-    </div>
+    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd} accessibility={accessibility} modifiers={[withinList]} autoScroll={CALM_SCROLL}>
+      <SortableContext items={ids} strategy={stayPut}>
+        {/* Fiszki stoją w miejscu, gdy jedna jest w ręku, więc po upuszczeniu przestawia je dopiero nowa kolejność.
+            Przeglądarka, która trzyma wtedy w miejscu pierwszą widoczną fiszkę (kotwica przewijania), przesuwa
+            widok o wysokość jednej, a upuszczona ląduje poza ekranem zamiast tam, gdzie była ramka. */}
+        <ol className="grid grid-cols-1 gap-3 [overflow-anchor:none] sm:grid-cols-2 lg:grid-cols-3">
+          {book.items.map((item) => (item.type === "part" ? <CardPart key={itemId(item)} id={itemId(item)} title={item.title} /> : <Card key={itemId(item)} item={item} />))}
+        </ol>
+      </SortableContext>
+    </DndContext>
   );
 }
 
@@ -591,7 +653,7 @@ export function BookView({ shelf, library }: { shelf: ShelfView; library: Librar
         </div>
         <TabsContent value="manuscript">
           {view === "outline" && <Outline shelf={shelf} book={book} />}
-          {view === "cards" && <Cards book={book} />}
+          {view === "cards" && <Cards shelf={shelf} book={book} />}
           {view === "read" && <Reading book={book} />}
         </TabsContent>
         <TabsContent value="notes">

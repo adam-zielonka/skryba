@@ -1,6 +1,6 @@
 import type { OutlineItem, ShelfGoal, ShelfKind, WorkStatus } from "./events.ts";
 import type { Library, Shelf, Work } from "./state.ts";
-import { wordsOf } from "./text.ts";
+import { fold, wordsOf } from "./text.ts";
 
 /**
  * Zbiory, czyli sposób porządkowania biblioteki:
@@ -195,14 +195,30 @@ export function onThisDay(works: Iterable<Work>, today: string): Work[] {
     .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
 }
 
-/** Wszystkie etykiety użyte w bibliotece, od najczęstszej. */
+/**
+ * Wszystkie etykiety użyte w bibliotece, od najczęstszej. Wyszukiwarka nie rozróżnia w etykiecie wielkości
+ * liter ani polskich znaków, więc „sen” i „Sen” liczą się tu razem (inaczej przegląd pokazywałby inną liczbę
+ * tekstów niż wyniki); nazwę daje najczęstsza pisownia.
+ */
 export function tagCounts(works: Iterable<Work>): { tag: string; count: number }[] {
-  const counts = new Map<string, number>();
+  const groups = new Map<string, { count: number; spellings: Map<string, number> }>();
   for (const work of works) {
     if (work.trashed) continue;
-    for (const tag of work.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    const counted = new Set<string>();
+    for (const tag of work.tags) {
+      const key = fold(tag);
+      const group = groups.get(key) ?? { count: 0, spellings: new Map<string, number>() };
+      groups.set(key, group);
+      group.spellings.set(tag, (group.spellings.get(tag) ?? 0) + 1);
+      // Tekst z obiema pisowniami to dalej jeden tekst.
+      if (!counted.has(key)) group.count += 1;
+      counted.add(key);
+    }
   }
-  return [...counts.entries()]
-    .map(([tag, count]) => ({ tag, count }))
+  return [...groups.values()]
+    .map((group) => {
+      const [tag = ""] = [...group.spellings].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "pl"))[0] ?? [];
+      return { tag, count: group.count };
+    })
     .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, "pl"));
 }

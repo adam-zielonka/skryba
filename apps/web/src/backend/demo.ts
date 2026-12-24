@@ -142,6 +142,21 @@ const NOTATKA_ZASADY = `- Wspomnienia nie da się skopiować: sprzedane znika u 
 
 const ODLOZONE = `Tramwaj numer sześć jeździł tylko we wspomnieniach. Kto chciał nim pojechać, musiał najpierw kupić cudzą podróż.`;
 
+/** Etykiety przykładowych tekstów: żeby przegląd etykiet w wyszukiwaniu i podpowiedzi w szczegółach miały co pokazać. */
+const ETYKIETY: Record<string, string[]> = {
+  latarnik: ["morze", "latarnia"],
+  zegarmistrz: ["czas"],
+  tesknota: ["latarnia", "do rozwinięcia"],
+  dni: ["czas", "do rozwinięcia"],
+  sen1: ["sen", "miasto"],
+  sen2: ["sen", "dom"],
+  sen3: ["sen", "dom"],
+  sen4: ["sen"],
+  sen5: ["sen", "czas"],
+  pod1: ["morze", "latarnia"],
+  pod3: ["morze"],
+};
+
 const DZIENNIK: { id: string; shelf: string; title: string; daysAgo?: number; yearsAgo?: number; time?: string; place?: string; text: string; /** Wpis przepisany ze zdjęcia kartki. */ sheet?: boolean }[] = [
   { id: "sen1", shelf: "Sennik", title: "Miasto bez godziny", daysAgo: 3, text: SEN_1 },
   { id: "sen2", shelf: "Sennik", title: "Dodatkowe piętro", daysAgo: 12, text: SEN_2 },
@@ -400,6 +415,11 @@ function seed(): AnyDraftEvent[] {
   }
 
   events.push(event(ago(50), "iPhone", "capture.added", { captureId: "c1", kind: "text", text: ZAPISEK, blobs: [] }));
+  // Etykieta dochodzi minutę po powstaniu tekstu, więc kolejność ostatnio zmienianych tekstów zostaje ta sama.
+  for (const [workId, tags] of Object.entries(ETYKIETY)) {
+    const made = events.find((found) => found.type === "work.created" && found.payload.workId === workId);
+    if (made) events.push(event(new Date(Date.parse(made.at) + 60_000).toISOString(), made.device, "work.updated", { workId, tags }));
+  }
   // Dziennik zdarzeń jest uporządkowany w czasie, tak jak na prawdziwym serwerze.
   return events.sort((a, b) => a.at.localeCompare(b.at));
 }

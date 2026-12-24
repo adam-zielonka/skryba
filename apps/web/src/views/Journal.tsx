@@ -1,6 +1,6 @@
 import { CalendarDays, CalendarRange, Check, ChevronLeft, ChevronRight, ListChecks, Plus, Rows3, Search } from "lucide-react";
-import { useMemo, useState } from "react";
-import { type ShelfView, type Work, byEntryTime, excerpt, fold, onThisDay, wordsOf } from "@skryba/core";
+import { useDeferredValue, useMemo, useState } from "react";
+import { type ShelfView, type Work, byEntryTime, excerpt, onThisDay, wordsOf } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -11,11 +11,12 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useNarrow } from "@/hooks/use-media";
 import { cn } from "@/lib/utils";
 import { Page, PageHeader, SectionTitle } from "../components/bits.tsx";
-import { type Selection, SelectionBar, useSelection } from "../components/shelf.tsx";
+import { FilterNote, type Selection, SelectionBar, useSelection } from "../components/shelf.tsx";
 import { createWork, today } from "../lib/actions.ts";
 import { plural } from "../lib/history.ts";
 import { formatFullDate, formatMonth, formatNumber, formatWeekday, monthName, tintOf, titleOf } from "../lib/meta.ts";
 import { go, href } from "../lib/router.ts";
+import { filterWorks } from "../lib/search.ts";
 import { useShell } from "../shell/context.ts";
 import { ShelfActions } from "./ShelfActions.tsx";
 
@@ -28,10 +29,6 @@ const WEEKDAYS = ["pon", "wt", "śr", "czw", "pt", "sob", "nd"];
 function byDate(a: Work, b: Work): number {
   if (a.date === null || b.date === null) return a.date === b.date ? b.createdAt.localeCompare(a.createdAt) : a.date === null ? 1 : -1;
   return byEntryTime(b, a);
-}
-
-function matches(work: Work, query: string): boolean {
-  return !query || fold(work.title).includes(query) || fold(work.text).includes(query) || work.tags.some((tag) => fold(tag).includes(query));
 }
 
 /**
@@ -321,8 +318,14 @@ export function JournalView({ shelves, current }: { shelves: ShelfView[]; curren
   const tints = useMemo(() => new Map(journals.map((j) => [j.name, tintOf(j)])), [journals]);
   const tintFor = (work: Work) => tints.get(work.shelf) ?? "var(--border)";
   const all = useMemo(() => (current ? current.works : journals.flatMap((j) => j.works)), [current, journals]);
-  const q = fold(query.trim());
-  const entries = useMemo(() => all.filter((w) => matches(w, q)).sort(byDate), [all, q]);
+  // Filtr to ta sama wyszukiwarka co w oknie szukania (odmiana, początek pisanego słowa, #etykieta, data:),
+  // zawężona do widocznych dzienników. Kolejność zostaje dziennikowa: liczy się tylko to, czy wpis pasuje.
+  const names = useMemo(() => (current ? [current.name] : journals.map((j) => j.name)), [current, journals]);
+  const deferred = useDeferredValue(query);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: wpisy są zależnością, bo filtr ma nadążać za zmianami tekstów
+  const filter = useMemo(() => filterWorks(deferred, names), [deferred, names, all]);
+  const q = filter !== null;
+  const entries = useMemo(() => (filter ? all.filter((w) => filter.ids.has(w.id)) : [...all]).sort(byDate), [all, filter]);
   const now = today();
   const memories = useMemo(() => (q ? [] : onThisDay(all, now)), [all, q, now]);
   const showJournal = !current && journals.length > 1;
@@ -421,7 +424,7 @@ export function JournalView({ shelves, current }: { shelves: ShelfView[]; curren
           <InputGroupAddon>
             <Search />
           </InputGroupAddon>
-          <InputGroupInput type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={narrow ? "Filtruj wpisy" : "Filtruj wpisy: słowo, tytuł, etykieta"} aria-label="Filtruj wpisy" />
+          <InputGroupInput type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={narrow ? "Filtruj wpisy" : "Filtruj wpisy: słowo, tytuł, #etykieta"} aria-label="Filtruj wpisy" />
         </InputGroup>
         <ToggleGroup type="single" variant="outline" value={selecting ? "timeline" : view} onValueChange={(value) => value && setView(value as View)} aria-label="Widok dziennika" disabled={selecting}>
           <ToggleGroupItem value="timeline" aria-label="Oś czasu">
@@ -437,6 +440,8 @@ export function JournalView({ shelves, current }: { shelves: ShelfView[]; curren
           </Button>
         )}
       </div>
+
+      <FilterNote query={query} filter={filter} onChange={setQuery} />
 
       {selecting && (
         <p className="text-sm leading-relaxed text-muted-foreground">

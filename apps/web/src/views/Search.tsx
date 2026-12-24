@@ -1,6 +1,6 @@
 import { ArrowUpRight, ChevronDown, ChevronUp, CircleQuestionMark, CornerDownLeft, FileText, Inbox as InboxIcon, Search, Sparkles, X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { type Highlighter, type Library, type LibraryAnswer, type Range, type SearchHit, type SearchSort, type ShelfKind, type ShelfView, excerpt, matchRanges, replaceWord } from "@skryba/core";
+import { type Highlighter, type Library, type LibraryAnswer, type Range, type SearchHit, type SearchSort, type ShelfKind, type ShelfView, excerpt, matchRanges, replaceWord, tagCounts } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Kbd } from "@/components/ui/kbd";
@@ -25,6 +25,20 @@ const KINDS: readonly ShelfKind[] = ["book", "journal", "collection"];
 /** Po takiej przerwie w pisaniu ostatnie słowo przestaje być „początkiem słowa”. */
 const SETTLE_MS = 600;
 
+/** Tyle etykiet widać od razu; reszta rozwija się na życzenie. */
+const LABELS_SHOWN = 24;
+
+/**
+ * Etykieta jako zapytanie: w cudzysłowie, bo wtedy liczy się cała nazwa i lista ma tyle tekstów, ile
+ * pokazuje przegląd. Nazwy z cudzysłowem w środku nie da się tak zapisać: zostaje jej początek.
+ */
+export function tagQuery(tag: string): string {
+  if (!/["”“„]/.test(tag)) return `#"${tag}"`;
+  // Pierwszy kawałek nazwy, który nie jest pusty: etykieta może się od cudzysłowu zaczynać.
+  const start = tag.split(/[\s"”“„]/).find(Boolean);
+  return start ? `#${start}` : tag;
+}
+
 const EXAMPLES: { query: string; meaning: string }[] = [
   { query: "latarnia mgła", meaning: "oba słowa, w dowolnej odmianie" },
   { query: '"we mgle"', meaning: "dokładnie te słowa, obok siebie" },
@@ -35,6 +49,8 @@ const EXAMPLES: { query: string; meaning: string }[] = [
   { query: "w:Sennik latarnia", meaning: "tylko w tym zbiorze" },
   { query: "#sen", meaning: "tylko z tą etykietą" },
   { query: "miejsce:Hel", meaning: "tylko z tym miejscem pisania" },
+  { query: "etap:szkic", meaning: "etap pracy: pomysł, szkic, redakcja, gotowe albo brak" },
+  { query: "rola:notatka", meaning: "miejsce w książce: rękopis, notatka albo odłożone" },
   { query: "data:2026-07", meaning: "dzień, miesiąc albo rok" },
   { query: "od:2026-01 do:2026-03", meaning: "zakres dat" },
 ];
@@ -99,6 +115,7 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
   const [focusAt, setFocusAt] = useState<number | null>(null);
   const [asked, setAsked] = useState<Asked | null>(null);
   const [recent, setRecent] = useState(recentSearches);
+  const [allLabels, setAllLabels] = useState(false);
   const wide = useMedia("(min-width: 1024px)");
   const narrow = useNarrow();
   const input = useRef<HTMLInputElement>(null);
@@ -240,6 +257,8 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
   };
 
   const idle = out.empty;
+  // Przegląd etykiet stoi tam, gdzie autor zaczyna szukać; liczy się tylko wtedy, gdy go widać.
+  const labels = useMemo(() => (idle ? tagCounts(Object.values(library.works)) : []), [idle, library.works]);
   const tierLabel = (tier: number) => (tier === 1 ? "Podobne słowa" : tier === 2 ? "Pasuje tylko część słów" : null);
 
   return (
@@ -416,6 +435,24 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
                       </div>
                     </section>
                   )}
+                  {labels.length > 0 && (
+                    <section className="flex flex-col gap-2" data-testid="labels">
+                      <h2 className="text-sm font-semibold text-muted-foreground">Etykiety</h2>
+                      <div className="flex flex-wrap gap-1.5">
+                        {(allLabels ? labels : labels.slice(0, LABELS_SHOWN)).map(({ tag, count }) => (
+                          <Button key={tag} variant="outline" size="sm" onClick={() => fill(tagQuery(tag))} className="max-w-full" aria-label={`Etykieta ${tag}: ${plural(count, "tekst", "teksty", "tekstów")}`}>
+                            <span className="truncate">{tag}</span>
+                            <span className="text-xs text-muted-foreground tabular-nums">{count}</span>
+                          </Button>
+                        ))}
+                        {!allLabels && labels.length > LABELS_SHOWN && (
+                          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setAllLabels(true)}>
+                            Pokaż wszystkie ({labels.length})
+                          </Button>
+                        )}
+                      </div>
+                    </section>
+                  )}
                   <section className="flex flex-col gap-2">
                     <h2 className="text-sm font-semibold text-muted-foreground">Jak szukać</h2>
                     <p className="max-w-prose text-sm text-muted-foreground">
@@ -449,10 +486,12 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
                       {out.corrections.map((fix) => (
                         <span key={fix.from} className="mr-2">
                           Nie ma słowa „{fix.from}”. Pokazuję podobne:{" "}
-                          <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" onClick={() => fill(replaceWord(query, fix.from, fix.to))}>
-                            {fix.to}
-                          </button>
-                          .
+                          <span className="whitespace-nowrap">
+                            <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" onClick={() => fill(replaceWord(query, fix.from, fix.to))}>
+                              {fix.to}
+                            </button>
+                            .
+                          </span>
                         </span>
                       ))}
                     </p>

@@ -1,6 +1,6 @@
 import { FolderOpen, ListChecks, Plus, Search } from "lucide-react";
-import { type FormEvent, useMemo, useState } from "react";
-import { STATUSES, type ShelfView, type Work, type WorkStatus, excerpt, fold, wordsOf } from "@skryba/core";
+import { type FormEvent, useDeferredValue, useMemo, useState } from "react";
+import { STATUSES, type ShelfView, type Work, type WorkStatus, excerpt, wordsOf } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -9,11 +9,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useNarrow } from "@/hooks/use-media";
 import { cn } from "@/lib/utils";
 import { Page, PageHeader, StatusMenu } from "../components/bits.tsx";
-import { SelectionBar, useSelection } from "../components/shelf.tsx";
+import { FilterNote, SelectionBar, useSelection } from "../components/shelf.tsx";
 import { createWork } from "../lib/actions.ts";
 import { formatRelative, plural } from "../lib/history.ts";
 import { STATUS_META, formatNumber, titleOf } from "../lib/meta.ts";
 import { go, href } from "../lib/router.ts";
+import { filterWorks } from "../lib/search.ts";
 import { ShelfActions } from "./ShelfActions.tsx";
 
 type Sort = "updated" | "title" | "created" | "status";
@@ -42,15 +43,13 @@ export function CollectionView({ shelf }: { shelf: ShelfView }) {
   const [sort, setSort] = useState<Sort>("updated");
   const [status, setStatus] = useState<WorkStatus | null>(null);
   const [title, setTitle] = useState("");
-  const q = fold(query.trim());
+  // Filtr to ta sama wyszukiwarka co w oknie szukania, zawężona do tej teczki; kolejność wybiera autor obok.
+  const names = useMemo(() => [shelf.name], [shelf.name]);
+  const deferred = useDeferredValue(query);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: teksty są zależnością, bo filtr ma nadążać za ich zmianami
+  const filter = useMemo(() => filterWorks(deferred, names), [deferred, names, shelf.works]);
 
-  const works = useMemo(
-    () =>
-      shelf.works
-        .filter((w) => (!status || w.status === status) && (!q || fold(w.title).includes(q) || fold(w.text).includes(q) || w.tags.some((tag) => fold(tag).includes(q))))
-        .sort(COMPARE[sort]),
-    [shelf.works, q, sort, status],
-  );
+  const works = useMemo(() => shelf.works.filter((w) => (!status || w.status === status) && (!filter || filter.ids.has(w.id))).sort(COMPARE[sort]), [shelf.works, filter, sort, status]);
   const used = STATUSES.filter((s) => shelf.works.some((w) => w.status === s));
 
   const add = (event: FormEvent) => {
@@ -93,7 +92,7 @@ export function CollectionView({ shelf }: { shelf: ShelfView }) {
               <InputGroupAddon>
                 <Search />
               </InputGroupAddon>
-              <InputGroupInput type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filtruj: słowo, tytuł, etykieta" aria-label="Filtruj teksty" />
+              <InputGroupInput type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filtruj: słowo, tytuł, #etykieta" aria-label="Filtruj teksty" />
             </InputGroup>
             <Select value={sort} onValueChange={(value) => setSort(value as Sort)}>
               <SelectTrigger className="w-48" aria-label="Kolejność">
@@ -126,6 +125,8 @@ export function CollectionView({ shelf }: { shelf: ShelfView }) {
           )}
         </div>
       )}
+
+      <FilterNote query={query} filter={filter} onChange={setQuery} />
 
       {shelf.works.length === 0 ? (
         <p className="rounded-xl border border-dashed px-4 py-8 text-center text-sm leading-relaxed text-muted-foreground">Ta teczka jest pusta. Dodaj pierwszy tekst powyżej albo przenieś tu coś z Zebranych.</p>

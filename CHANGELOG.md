@@ -14,6 +14,79 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.17.0 — 2026-12-24
+
+Sześć mniejszych rzeczy, do których podstawa już była: szukanie po etapie pracy i etykietach,
+ponowne przepisanie kartki, przestawianie fiszek i liczenie stylu bez Claude.
+
+### Nowe
+
+Szukanie i listy:
+
+- **Etap pracy i miejsce w książce w zapytaniach.** `etap:szkic` pokazuje teksty na tym etapie
+  (pomysł, szkic, redakcja, gotowe albo brak), `rola:notatka` teksty o tym miejscu w książce
+  (rękopis, notatka albo odłożone). Wystarcza początek nazwy, a minus przed zapisem wyklucza:
+  `-etap:gotowe`. Sam taki zapis, bez żadnego słowa, też jest pytaniem: „wszystkie szkice”.
+  Gdy po dwukropku stoi coś, co nie jest nazwą etapu ani miejsca („rola:ojca”), oba słowa są
+  szukane zwyczajnie; przecinek albo kropka zaraz po nazwie nie przeszkadza.
+- **Etykieta w cudzysłowie** oznacza całą nazwę: `#"biała noc"` znajduje etykietę ze spacją,
+  a `#"sen"` nie ściąga „sennika”. Zapis bez cudzysłowu działa jak dotąd, po początku nazwy.
+- **Przegląd etykiet.** Puste okno wyszukiwania pokazuje etykiety, których używasz, z liczbą
+  tekstów przy każdej; naciśnięcie pokazuje te teksty. W szczegółach tekstu pod polem etykiet
+  stoją etykiety z biblioteki, których ten tekst jeszcze nie ma, do dodania jednym naciśnięciem.
+  Etykiety różniące się tylko wielkością liter albo polskimi znakami („Sen” i „sen”) stoją
+  w przeglądzie jako jedna, bo wyszukiwarka i tak znajduje je razem.
+- **Filtr w dzienniku i w teczce szuka tak jak wyszukiwarka.** Zna odmianę („rzeki” znajduje
+  „rzekę”), niedokończone słowo dopasowuje do początku, przyjmuje `#etykieta`, `etap:` i daty,
+  a gdy wpisanego słowa nie ma w bibliotece, pokazuje podobne i mówi o tym wprost. Kolejność
+  listy zostaje taka sama. Samo wykluczenie (`-cisza`) pokazuje teksty bez tego słowa, a pierwsza
+  litera, która niczego jeszcze nie znajduje, nie opróżnia listy. Dotąd filtr szukał dowolnego
+  ciągu liter; kawałek ze środka słowa już nie wystarcza.
+
+Zebrane:
+
+- **„Przepisz ponownie”** na gotowym zapisku ze zdjęciem albo nagraniem, na przykład po zmianie
+  modelu w ustawieniach albo gdy kartka wyszła słabo. Przed wysłaniem aplikacja pyta i mówi, ile
+  kartek pójdzie do Claude. Nowa treść staje pod obecną, razem z Twoimi poprawkami, więc nic nie
+  znika: zostawiasz lepszą, a drugą usuwasz. Wynik taki sam jak poprzednio niczego nie zmienia.
+  Seria zdjęć, którą Claude podzielił już na wpisy, nie dzieli się drugi raz: dalsze wpisy
+  zostają, jak były, także te już odłożone do tekstów. Przycisk jest tylko tam, gdzie serwer
+  ma czym przepisać: zdjęcie potrzebuje Claude, nagranie usługi przepisującej nagrania.
+
+Książka:
+
+- **Fiszki dają się przestawiać.** Uchwyt w rogu fiszki działa myszą, palcem i z klawiatury
+  (Spacja podnosi, strzałki przenoszą, Spacja upuszcza, Escape odkłada na miejsce). Kolejność
+  jest ta sama co w konspekcie, a naciśnięcie fiszki dalej otwiera rozdział.
+
+Edytor:
+
+- **Narzędzie „Styl”** liczy tekst na urządzeniu, bez Claude i bez sieci, więc działa też bez
+  połączenia i niczego nie kosztuje. Pokazuje długość zdań (średnią, medianę, rozkład i pięć
+  najdłuższych), powtórzenia tego samego słowa w pobliżu (w odstępie 15, 30 albo 60 słów)
+  i najczęstsze słowa. Odmiany jednego słowa liczą się razem, ale słowa różniące się tylko
+  polskim znakiem („sąd” i „sad”, „łaska” i „laska”) są osobne; słowa pomocnicze, imiona i nazwy
+  nie liczą się wcale, a nagłówki, kod i tabele są pomijane. Naciśnięcie pozycji prowadzi do
+  miejsca w tekście i wyróżnia wszystkie wystąpienia; kolejne naciśnięcie idzie do następnego.
+  Na telefonie panel ustępuje wtedy tekstowi, a po powrocie pamięta ostatnio wskazane miejsce
+  i odstęp. Wybrany odstęp zostaje na urządzeniu także dla następnych tekstów.
+  To miejsca do obejrzenia, a nie błędy: narzędzie niczego w tekście nie zmienia.
+
+Wersja pokazowa:
+
+- Przykładowe teksty mają etykiety, żeby przegląd etykiet i filtry było na czym wypróbować.
+
+### Dla prowadzących serwer
+
+- Wydanie nie dodaje nowych zdarzeń ani pól, więc powrót do 0.16.0 jest bezpieczny.
+- „Przepisz ponownie” korzysta z tego samego wejścia co „Spróbuj ponownie” po nieudanym
+  przepisaniu i tak samo zapisuje zużycie (`ai.used`). Serwer nie dokłada już drugi raz zapisków
+  z serii zdjęć, która ma wydzielone wpisy; serwer 0.16.0 by je dołożył, gdyby urządzenie
+  z nowszą wersją aplikacji zdążyło o to poprosić po cofnięciu wydania.
+- Prośba o ponowne przepisanie zapisku, przy którym serwer jeszcze pracuje (treść już jest,
+  propozycja zbioru w drodze), nie przepada: przepisywanie rusza zaraz po niej. Zapisek od razu
+  dostaje stan „przepisuję”, także gdy czeka w kolejce, więc prośba przeżywa restart serwera.
+
 ## 0.16.0 — 2026-12-23
 
 Cztery rzeczy, których w warsztacie brakowało najbardziej: pliki w obie strony, oryginał obok

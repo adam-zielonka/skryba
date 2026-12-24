@@ -1,3 +1,4 @@
+import type { WorkRole, WorkStatus } from "../events.ts";
 import { fold } from "../text.ts";
 import { eachWord, wordsOfText } from "./tokens.ts";
 
@@ -11,11 +12,14 @@ import { eachWord, wordsOfText } from "./tokens.ts";
  *   morze LUB ocean        jedno albo drugie (także OR i |)
  *   tytuł:burza            tylko w tytule
  *   w:Sennik               tylko w zbiorze o takiej nazwie (też zbiór:)
- *   #sen                   tylko z etykietą (też etykieta:)
+ *   #sen                   tylko z etykietą, która tak się zaczyna (też etykieta:)
+ *   #"biała noc"           tylko z etykietą dokładnie o tej nazwie
  *   miejsce:Hel            tylko z takim miejscem pisania
+ *   etap:szkic             tylko na tym etapie pracy: pomysł, szkic, redakcja, gotowe albo brak
+ *   rola:notatka           tylko z tym miejscem w książce: rękopis, notatka albo odłożone
  *   data:2026-07  od:2026-01-15  do:2026-03    dzień, miesiąc albo rok
  *
- * Filtry z minusem wykluczają: -w:Kosz, -#szkic.
+ * Filtry z minusem wykluczają: -w:Kosz, -#szkic, -etap:gotowe, -rola:notatka.
  */
 
 /** Jedno słowo albo dokładne wyrażenie do znalezienia. */
@@ -34,10 +38,18 @@ export interface QueryFilters {
   /** Fragmenty nazw zbiorów (bez polskich znaków); tekst musi leżeć w którymś z nich. */
   shelves: string[];
   notShelves: string[];
-  /** Etykiety; tekst musi mieć każdą. */
+  /** Etykiety; tekst musi mieć każdą. Wystarcza początek nazwy: autor pisze ją często do połowy. */
   tags: string[];
+  /** Etykiety wpisane w cudzysłowie: liczy się cała nazwa, więc „sen” nie ściąga „sennika”. */
+  exactTags: string[];
   notTags: string[];
   places: string[];
+  /** Etapy pracy; tekst musi być na którymś z nich. `none` to tekst bez etapu. */
+  statuses: (WorkStatus | "none")[];
+  notStatuses: (WorkStatus | "none")[];
+  /** Miejsca w książce; tekst musi mieć któreś z nich. Rękopisem jest każdy tekst, który nie jest notatką ani odłożonym. */
+  roles: WorkRole[];
+  notRoles: WorkRole[];
   /** Początek daty: RRRR, RRRR-MM albo RRRR-MM-DD. */
   on: string | null;
   from: string | null;
@@ -54,21 +66,58 @@ export interface ParsedQuery {
 }
 
 const DATE = /^\d{4}(-\d{2}(-\d{2})?)?$/;
-const KEYS: Record<string, "shelf" | "title" | "tag" | "place" | "on" | "from" | "to"> = {
+const KEYS: Record<string, "shelf" | "title" | "tag" | "place" | "status" | "role" | "on" | "from" | "to"> = {
   w: "shelf",
   zbior: "shelf",
   tytul: "title",
   etykieta: "tag",
   miejsce: "place",
+  etap: "status",
+  rola: "role",
   data: "on",
   od: "from",
   do: "to",
 };
 const OR = new Set(["LUB", "OR", "|"]);
 
+/**
+ * Nazwy etapów i miejsc w książce tak, jak pokazuje je aplikacja, bez polskich znaków i w paru odmianach.
+ * Wystarcza początek nazwy: każda zaczyna się inną literą, a autor w trakcie pisania ma już wynik.
+ */
+const STATUS_NAMES: readonly (readonly [string, WorkStatus | "none"])[] = [
+  ["pomysl", "idea"],
+  ["pomysly", "idea"],
+  ["szkic", "draft"],
+  ["szkice", "draft"],
+  ["redakcja", "revision"],
+  ["redakcji", "revision"],
+  ["gotowe", "done"],
+  ["gotowy", "done"],
+  ["gotowa", "done"],
+  ["brak", "none"],
+];
+const ROLE_NAMES: readonly (readonly [string, WorkRole])[] = [
+  ["rekopis", "manuscript"],
+  ["rekopisy", "manuscript"],
+  ["notatka", "note"],
+  ["notatki", "note"],
+  ["notatek", "note"],
+  ["odlozone", "cut"],
+  ["odlozony", "cut"],
+];
+const named = <T>(names: readonly (readonly [string, T])[], value: string): T | null => {
+  // Przecinek albo kropka przyklejone do nazwy („etap:gotowe, potem…”) nie robią z niej innego słowa.
+  let end = value.length;
+  while (end > 0 && ".,;:!?)".includes(value[end - 1] as string)) end--;
+  const bare = value.slice(0, end);
+  return bare ? (names.find(([name]) => name.startsWith(bare))?.[1] ?? null) : null;
+};
+
 interface Piece {
   negated: boolean;
   key: (typeof KEYS)[string] | null;
+  /** Klucz tak, jak autor go wpisał: gdy wartość nic nie znaczy, wraca do zapytania jako zwykłe słowo. */
+  word: string;
   value: string;
   quoted: boolean;
   /** Kawałek kończy zapytanie i nie ma po nim odstępu: autor może jeszcze pisać to słowo. */
@@ -90,6 +139,7 @@ function pieces(input: string): (Piece | "or")[] {
       i++;
     }
     let key: Piece["key"] = null;
+    let word = "";
     if (input[i] === "#") {
       key = "tag";
       i++;
@@ -98,6 +148,7 @@ function pieces(input: string): (Piece | "or")[] {
       const known = colon ? KEYS[fold(colon[1] as string)] : undefined;
       if (colon && known) {
         key = known;
+        word = colon[1] as string;
         i += colon[0].length;
       }
     }
@@ -116,7 +167,7 @@ function pieces(input: string): (Piece | "or")[] {
       open = i === length;
     }
     if (!negated && key === null && !quoted && OR.has(value)) out.push("or");
-    else if (value || quoted) out.push({ negated, key, value, quoted, open });
+    else if (value || quoted) out.push({ negated, key, word, value, quoted, open });
   }
   return out;
 }
@@ -125,7 +176,7 @@ function pieces(input: string): (Piece | "or")[] {
 export function parseQuery(input: string, typing = false): ParsedQuery {
   const groups: Clause[][] = [];
   const excluded: Clause[] = [];
-  const filters: QueryFilters = { shelves: [], notShelves: [], tags: [], notTags: [], places: [], on: null, from: null, to: null };
+  const filters: QueryFilters = { shelves: [], notShelves: [], tags: [], exactTags: [], notTags: [], places: [], statuses: [], notStatuses: [], roles: [], notRoles: [], on: null, from: null, to: null };
   let joinNext = false;
 
   const addClause = (clause: Clause, negated: boolean) => {
@@ -150,25 +201,40 @@ export function parseQuery(input: string, typing = false): ParsedQuery {
       continue;
     }
     if (key === "tag" && plain) {
-      (negated ? filters.notTags : filters.tags).push(plain);
+      (negated ? filters.notTags : quoted ? filters.exactTags : filters.tags).push(plain);
       continue;
     }
     if (key === "place" && plain && !negated) {
       filters.places.push(plain);
       continue;
     }
+    if (key === "status" && plain) {
+      const status = named(STATUS_NAMES, plain);
+      if (status) {
+        (negated ? filters.notStatuses : filters.statuses).push(status);
+        continue;
+      }
+    }
+    if (key === "role" && plain) {
+      const role = named(ROLE_NAMES, plain);
+      if (role) {
+        (negated ? filters.notRoles : filters.roles).push(role);
+        continue;
+      }
+    }
     if ((key === "on" || key === "from" || key === "to") && !negated && DATE.test(value)) {
       filters[key] = value;
       continue;
     }
-    // Klucz bez sensownej wartości (np. „od:wczoraj”) jest zwykłym tekstem.
+    // Klucz bez sensownej wartości (np. „od:wczoraj”, „etap:kiedyś”) jest zwykłym tekstem.
     const title = key === "title";
     if (quoted) {
       addClause({ words: wordsOfText(value), exact: true, prefix: false, title }, negated);
       continue;
     }
     const star = value.endsWith("*");
-    const words = wordsOfText(value);
+    // „etap” i „rola” to także zwykłe słowa: „rola:ojca” szuka obu, tak jak zanim stały się kluczami.
+    const words = wordsOfText((key === "status" || key === "role") && !negated ? `${piece.word} ${value}` : value);
     words.forEach((word, index) => {
       const last = index === words.length - 1;
       // Pierwsza litera kolejnego słowa jeszcze nic nie znaczy: nie zawężaj nią wyników.
@@ -178,7 +244,8 @@ export function parseQuery(input: string, typing = false): ParsedQuery {
   }
 
   const hasFilter =
-    filters.shelves.length + filters.notShelves.length + filters.tags.length + filters.notTags.length + filters.places.length > 0 ||
+    filters.shelves.length + filters.notShelves.length + filters.tags.length + filters.exactTags.length + filters.notTags.length + filters.places.length > 0 ||
+    filters.statuses.length + filters.notStatuses.length + filters.roles.length + filters.notRoles.length > 0 ||
     filters.on !== null ||
     filters.from !== null ||
     filters.to !== null;

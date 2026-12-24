@@ -1,3 +1,4 @@
+import type { WorkRole, WorkStatus } from "../events.ts";
 import type { Capture, Library, Work } from "../state.ts";
 import { dayKey } from "../stats.ts";
 import { fold } from "../text.ts";
@@ -32,7 +33,7 @@ export interface SearchOptions {
   captures?: boolean;
   /** Autor jeszcze pisze: ostatnie słowo jest początkiem słowa. */
   typing?: boolean;
-  /** Najwięcej fragmentów na jeden wynik; domyślnie 3. */
+  /** Najwięcej fragmentów na jeden wynik; domyślnie 3. Zero oszczędza drugie przejście po treści (filtr listy). */
   snippets?: number;
   /**
    * „any”: wystarczy część słów, a im więcej ich pasuje, tym wyżej tekst. Tak szuka się
@@ -109,6 +110,9 @@ interface Doc {
   shelfForm: string;
   tags: string[];
   place: string;
+  /** Etap pracy tekstu; `none`, gdy go nie ma. Zapisek nie ma etapu ani miejsca w książce. */
+  status: WorkStatus | "none";
+  role: WorkRole;
   day: string;
   stamp: string;
   trashed: boolean;
@@ -261,6 +265,8 @@ export class SearchIndex {
       doc.shelfForm = fold(work.shelf);
       doc.tags = work.tags.map(fold);
       doc.place = fold(work.place ?? "");
+      doc.status = work.status ?? "none";
+      doc.role = work.role ?? "manuscript";
       doc.day = work.date ?? localDay(work.createdAt);
       doc.stamp = work.updatedAt;
       doc.trashed = work.trashed;
@@ -371,6 +377,8 @@ export class SearchIndex {
         shelfForm: "",
         tags: [],
         place: "",
+        status: "none",
+        role: "manuscript",
         day: "",
         stamp: "",
         trashed: false,
@@ -611,8 +619,13 @@ export class SearchIndex {
     if (f.shelves.length > 0 && !f.shelves.some((name) => doc.shelfForm.includes(name))) return false;
     if (f.notShelves.some((name) => doc.shelfForm.includes(name))) return false;
     if (!f.tags.every((tag) => doc.tags.some((own) => own === tag || own.startsWith(tag)))) return false;
+    if (!f.exactTags.every((tag) => doc.tags.includes(tag))) return false;
     if (f.notTags.some((tag) => doc.tags.includes(tag))) return false;
     if (!f.places.every((place) => doc.place.includes(place))) return false;
+    // Etap i miejsce w książce mają tylko teksty: filtr, który ich wymaga, zostawia zapiski z boku.
+    if (f.statuses.length > 0 && (doc.kind !== "work" || !f.statuses.includes(doc.status))) return false;
+    if (f.roles.length > 0 && (doc.kind !== "work" || !f.roles.includes(doc.role))) return false;
+    if (doc.kind === "work" && (f.notStatuses.includes(doc.status) || f.notRoles.includes(doc.role))) return false;
     if (f.on !== null && !doc.day.startsWith(f.on)) return false;
     if (f.from !== null && doc.day < f.from) return false;
     if (f.to !== null && doc.day.slice(0, f.to.length) > f.to) return false;
@@ -831,7 +844,7 @@ export class SearchIndex {
         tier: found.tier,
         count: found.count,
         titleMarks: doc.titleSource ? matchRanges(doc.titleSource, plan.highlighter) : [],
-        snippets: this.snippets(doc, plan, options.snippets ?? 3),
+        snippets: options.snippets === 0 ? [] : this.snippets(doc, plan, options.snippets ?? 3),
       };
     });
     return {

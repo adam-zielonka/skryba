@@ -953,11 +953,11 @@ function About() {
         {/* Opis ma zgadzać się z tym, co serwer naprawdę wysyła: trasy narzędzi w `apps/server/src/http.ts` i zapiski w `captures.ts`. */}
         <Row
           title="Claude"
-          hint="Do Claude trafia to, co wyślesz narzędziem. Korekta, pytanie do tekstu i spójność wysyłają otwarty tekst, słownik — słowo ze zdaniem, w którym stoi. Spójność dołącza inne teksty ze zbioru, gdy zaznaczysz porównanie z nimi. Część próśb niesie też kilka zdań o autorze z konfiguracji serwera."
+          hint="Do Claude trafia to, co wyślesz narzędziem. Korekta, pytanie do tekstu i spójność wysyłają otwarty tekst, słownik — słowo ze zdaniem, w którym stoi. Spójność dołącza inne teksty ze zbioru, gdy zaznaczysz porównanie z nimi. Część próśb niesie też kilka zdań o autorze z konfiguracji serwera. Narzędzie „Styl” liczy tekst na urządzeniu i niczego nie wysyła."
         />
         <Row
           title="Zdjęcia i nagrania"
-          hint="Zdjęcie z zapisku idzie do Claude do przepisania. Nagranie przepisuje program na serwerze, a jego zapis trafia do Claude, który porządkuje interpunkcję i akapity. W obu przypadkach Claude proponuje potem zbiór i tytuł: dostaje do tego nazwy i opisy zbiorów, ich ostatnie tytuły oraz początki wcześniej odłożonych zapisków. Dodanie zapisku pisanego niczego nie wysyła."
+          hint="Zdjęcie z zapisku idzie do Claude do przepisania. Nagranie przepisuje program na serwerze, a jego zapis trafia do Claude, który porządkuje interpunkcję i akapity. „Przepisz ponownie” wysyła je jeszcze raz. Za każdym razem Claude proponuje potem zbiór i tytuł: dostaje do tego nazwy i opisy zbiorów, ich ostatnie tytuły oraz początki wcześniej odłożonych zapisków. Dodanie zapisku pisanego niczego nie wysyła."
         />
         <Row
           title="Wyszukiwanie"

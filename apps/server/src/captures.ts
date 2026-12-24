@@ -61,6 +61,8 @@ export class CaptureProcessor {
   private readonly ai: Ai;
   private readonly whisperCommand: string | null;
   private current: string | null = null;
+  /** Zapiski, o które autor poprosił jeszcze raz, zanim skończył się ich bieżący przebieg. */
+  private readonly again = new Set<string>();
 
   constructor(engine: Engine, store: Store, ai: Ai, whisperCommand: string | null) {
     this.engine = engine;
@@ -81,11 +83,32 @@ export class CaptureProcessor {
     return this.whisperCommand !== null;
   }
 
+  /** Wejście samego serwera: nowy zapisek i to, co restart przerwał w połowie. */
   enqueue(captureId: string): void {
     // Zapisek, który właśnie jest przepisywany albo już czeka, nie trafia do kolejki drugi raz.
     if (this.current !== captureId && !this.queue.includes(captureId)) this.queue.push(captureId);
     // Błąd zapisu zdarzenia (np. pełny dysk) nie może zabić serwera jako nieobsłużone odrzucenie.
     void this.drain().catch((error) => console.error("Kolejka przepisywania zapisków stanęła:", error));
+  }
+
+  /**
+   * Prośba autora: „Spróbuj ponownie” po błędzie albo „Przepisz ponownie” na gotowym zapisku. Zapisek od razu
+   * dostaje stan „przepisuję”, także gdy czeka w kolejce za innym: karta pokazuje, że prośba dotarła, a serwer
+   * po restarcie wraca do zapisków w tym stanie, więc prośba nie ginie razem z kolejką w pamięci.
+   */
+  request(captureId: string): void {
+    const capture = entryOf(this.engine.state.captures, captureId);
+    if (!capture || capture.status === "filed" || capture.status === "discarded" || capture.kind === "text") return;
+    if (this.current === captureId) {
+      // Przebieg jeszcze trwa. Przed wynikiem prośba niczego nie dodaje. Po wyniku autor widzi już gotową
+      // kartę, choć serwer czeka jeszcze na propozycję zbioru: zapisek idzie wtedy do kolejki jeszcze raz.
+      if (capture.status === "processing") return;
+      this.again.add(captureId);
+      this.engine.emit("capture.processing", { captureId });
+      return;
+    }
+    if (capture.status !== "processing") this.engine.emit("capture.processing", { captureId });
+    this.enqueue(captureId);
   }
 
   private async drain(): Promise<void> {
@@ -95,6 +118,7 @@ export class CaptureProcessor {
       for (let id = this.queue.shift(); id !== undefined; id = this.queue.shift()) {
         this.current = id;
         await this.process(id);
+        if (this.again.delete(id)) this.queue.push(id);
       }
     } finally {
       this.current = null;
@@ -105,7 +129,8 @@ export class CaptureProcessor {
   private async process(captureId: string): Promise<void> {
     const capture = entryOf(this.engine.state.captures, captureId);
     if (!capture || capture.status === "filed" || capture.status === "discarded" || capture.kind === "text") return;
-    this.engine.emit("capture.processing", { captureId });
+    // Prośba autora nadała już ten stan; drugi raz nie ma czego ogłaszać.
+    if (capture.status !== "processing") this.engine.emit("capture.processing", { captureId });
     try {
       const files = capture.blobs.map((blob) => {
         const found = this.store.getBlob(blob.sha);
@@ -118,11 +143,14 @@ export class CaptureProcessor {
         const engineName = `Claude (${this.ai.choice("photo").model})`;
         const [first, ...rest] = reading.entries;
         if (!first) throw new AiError("Claude nie zwrócił żadnego tekstu.");
+        // Seria raz już podzielona ma swoje dalsze wpisy jako osobne zapiski (także odłożone i odrzucone).
+        // Przepisana ponownie nie dokłada ich drugi raz: z nowego odczytu zostaje tylko jej własny wpis.
+        const alreadySplit = Object.values(this.engine.state.captures).some((other) => other.from === captureId);
         const whole = this.withOwnText(captureId, first.text);
         this.engine.emit("capture.transcribed", { captureId, text: whole, engine: engineName });
         // Kolejne wpisy z tej samej serii stają się osobnymi zapiskami, każdy ze swoimi kartkami.
         const parts = [{ id: captureId, entry: { ...first, text: whole } }];
-        for (const entry of rest) {
+        for (const entry of alreadySplit ? [] : rest) {
           const id = newId();
           const blobs = entry.pages.map((page) => capture.blobs[page - 1]).filter((blob) => blob !== undefined);
           this.engine.emit("capture.added", { captureId: id, kind: "photo", text: "", blobs: blobs.length > 0 ? blobs : capture.blobs, from: captureId });

@@ -294,6 +294,135 @@ test("seria zdjęć: każdy wpis z własną datą staje się osobnym zapiskiem z
   store.close();
 });
 
+test("ponowne przepisanie serii: już podzielona nie dostaje tych samych zapisków drugi raz, niepodzielona dzieli się teraz", async () => {
+  const store = new Store(tempDir("test"));
+  const engine = new Engine(store);
+  const pages = ["pierwsza", "druga"].map((name) => store.putBlob(Buffer.from(name), "image/jpeg", `${name}.jpg`));
+  // Pierwszy odczyt nie rozdziela wpisów, drugi (lepszy model) widzi dwa, trzeci znów dwa.
+  const readings = [
+    [{ text: "Poniedziałek i wtorek razem.", date: "2026-07-20", time: null, pages: [1, 2] }],
+    [
+      { text: "Wpis z poniedziałku.", date: "2026-07-20", time: "20:38", pages: [1] },
+      { text: "Wpis z wtorku.", date: "2026-07-21", time: "06:33", pages: [2] },
+    ],
+    [
+      { text: "Wpis z poniedziałku, czytelniej.", date: "2026-07-20", time: "20:38", pages: [1] },
+      { text: "Wpis z wtorku, czytelniej.", date: "2026-07-21", time: "06:33", pages: [2] },
+    ],
+  ];
+  let asked = 0;
+  const ai = {
+    available: true,
+    model: "próbny",
+    choice: () => ({ model: "próbny", effort: "medium" }),
+    transcribePhotos: async () => ({ entries: readings[asked++] ?? [] }),
+    suggestFiling: async () => ({ shelf: null, title: "", reason: "" }),
+  } as unknown as Ai;
+  const captures = new CaptureProcessor(engine, store, ai, null);
+  let suggested = 0;
+  engine.subscribe((event) => {
+    if (event.type === "capture.suggested") suggested++;
+  });
+  /** Czeka, aż serwer skończy: ostatnim zdarzeniem każdego przepisania jest propozycja dla każdego zapisku. */
+  const settle = async (suggestions: number) => {
+    for (let i = 0; i < 200 && suggested < suggestions; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(suggested, suggestions);
+  };
+  const all = () => Object.values(engine.state.captures).sort((a, b) => (a.from ? 1 : 0) - (b.from ? 1 : 0));
+
+  engine.dispatch([ev("capture.added", { captureId: "c1", kind: "photo", text: "", blobs: pages, split: true })], true);
+  await settle(1);
+  assert.deepEqual(all().map((capture) => capture.text), ["Poniedziałek i wtorek razem."]);
+
+  // Autor prosi o ponowne przepisanie: serii nikt jeszcze nie podzielił, więc dzieli się teraz.
+  captures.request("c1");
+  await settle(3);
+  assert.deepEqual(all().map((capture) => [capture.text, capture.from ?? null]), [
+    ["Poniedziałek i wtorek razem.\n\nWpis z poniedziałku.", null],
+    ["Wpis z wtorku.", "c1"],
+  ]);
+
+  // Wydzielony wpis autor odłożył jako tekst; kolejne przepisanie serii nie dokłada go jeszcze raz.
+  const second = all()[1]?.id ?? "";
+  engine.dispatch([ev("work.created", { workId: "w1", revisionId: "r1", title: "Wtorek", shelf: "", date: null, text: "Wpis z wtorku.", origin: "capture" }), ev("capture.filed", { captureId: second, workId: "w1" })], true);
+  captures.request("c1");
+  await settle(4);
+  assert.equal(asked, 3);
+  assert.deepEqual(all().map((capture) => [capture.text, capture.status]), [
+    ["Poniedziałek i wtorek razem.\n\nWpis z poniedziałku.\n\nWpis z poniedziałku, czytelniej.", "ready"],
+    ["Wpis z wtorku.", "filed"],
+  ]);
+  store.close();
+});
+
+test("ponowne przepisanie potwierdzone, zanim przyszła propozycja zbioru, rusza po niej; prośba z kolejki przeżywa restart", async () => {
+  const dir = tempDir("test");
+  const store = new Store(dir);
+  const engine = new Engine(store);
+  const pages = ["kartka", "inna"].map((name) => store.putBlob(Buffer.from(name), "image/jpeg", `${name}.jpg`));
+  let read = 0;
+  // Propozycja zbioru czeka, aż test ją puści: przez ten czas karta jest już gotowa, a przebieg na serwerze jeszcze trwa.
+  let release: (() => void) | null = null;
+  const ai = {
+    available: true,
+    model: "próbny",
+    choice: () => ({ model: "próbny", effort: "medium" }),
+    transcribePhotos: async () => ({ entries: [{ text: `Odczyt ${++read}.`, date: null, time: null, pages: [1] }] }),
+    suggestFiling: () =>
+      new Promise((resolve) => {
+        release = () => resolve({ shelf: null, title: "Tytuł", reason: "" });
+      }),
+  } as unknown as Ai;
+  const captures = new CaptureProcessor(engine, store, ai, null);
+  const until = async (done: () => boolean, what: string) => {
+    for (let i = 0; i < 400 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.ok(done(), what);
+  };
+  const letGo = () => {
+    const go = release;
+    release = null;
+    go?.();
+  };
+  let announced = 0;
+  engine.subscribe((event) => {
+    if (event.type === "capture.processing" && event.payload.captureId === "c1") announced++;
+  });
+  const processing = () => announced;
+
+  engine.dispatch([ev("capture.added", { captureId: "c1", kind: "photo", text: "", blobs: [pages[0] as (typeof pages)[number]] })], true);
+  await until(() => engine.state.captures.c1?.status === "ready" && release !== null, "pierwszy odczyt gotowy, serwer czeka na propozycję");
+
+  // Autor widzi gotową kartę i potwierdza „Przepisz ponownie”. Prośba nie przepada: karta od razu pokazuje stan.
+  captures.request("c1");
+  assert.equal(engine.state.captures.c1?.status, "processing");
+  // Ta sama prośba drugi raz niczego nie dokłada.
+  captures.request("c1");
+  assert.equal(processing(), 2);
+  letGo();
+  await until(() => read === 2 && engine.state.captures.c1?.status === "ready" && release !== null, "drugi odczyt po zakończeniu pierwszego przebiegu");
+  assert.equal(engine.state.captures.c1?.text, "Odczyt 1.\n\nOdczyt 2.");
+  assert.equal(processing(), 2);
+  letGo();
+  await until(() => engine.state.captures.c1?.suggestion?.title === "Tytuł", "propozycja po drugim odczycie");
+
+  // Prośba o zapisek, który czeka w kolejce za innym: stan widać od razu, a restart serwera jej nie gubi.
+  engine.dispatch([ev("capture.added", { captureId: "c2", kind: "photo", text: "", blobs: [pages[1] as (typeof pages)[number]] })], true);
+  await until(() => engine.state.captures.c2?.status === "ready" && release !== null, "drugi zapisek w toku");
+  captures.request("c1");
+  assert.equal(engine.state.captures.c1?.status, "processing");
+  assert.equal(read, 3);
+  store.close();
+
+  const restarted = new Store(dir);
+  const again = new Engine(restarted);
+  assert.equal(again.state.captures.c1?.status, "processing");
+  new CaptureProcessor(again, restarted, ai, null);
+  await until(() => again.state.captures.c1?.status === "ready", "po restarcie serwer wraca do prośby");
+  assert.equal(again.state.captures.c1?.text, "Odczyt 1.\n\nOdczyt 2.\n\nOdczyt 4.");
+  restarted.close();
+});
+
 test("długa seria zdjęć idzie do Claude w częściach mieszczących się w limicie zapytania", () => {
   const image = (bytes: number) => ({ data: { length: bytes } });
   const small = photoBatches(Array.from({ length: 19 }, () => image(1_500_000)));

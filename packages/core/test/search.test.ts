@@ -63,7 +63,7 @@ function indexOf(lib: Library): SearchIndex {
   return index;
 }
 
-const ids = (index: SearchIndex, query: string, options = {}) => index.search(query, options).hits.map((hit) => hit.id);
+const ids = (index: SearchIndex, query: string | ReturnType<typeof parseQuery>, options = {}) => index.search(query, options).hits.map((hit) => hit.id);
 
 test("stemmer: odmiany jednego słowa mają wspólny rdzeń", () => {
   const sample =
@@ -92,7 +92,7 @@ test("zapytanie: wyrażenia, wykluczenia, filtry i LUB", () => {
     [["latarnia"], ['"we mgle'], ["t:burza"], ["morze", "ocean"]],
   );
   assert.deepEqual(q.excluded.map((clause) => clause.words.join(" ")), ["statek", "biała noc"]);
-  assert.deepEqual(q.filters, { shelves: ["sennik"], notShelves: [], tags: ["sen"], notTags: [], places: [], on: null, from: "2026-01", to: "2026-03-15" });
+  assert.deepEqual(q.filters, { shelves: ["sennik"], notShelves: [], tags: ["sen"], exactTags: [], notTags: [], places: [], statuses: [], notStatuses: [], roles: [], notRoles: [], on: null, from: "2026-01", to: "2026-03-15" });
   assert.equal(q.empty, false);
 
   assert.equal(parseQuery("   ").empty, true);
@@ -535,6 +535,15 @@ test("szukanie: filtry zbioru, etykiety, miejsca i daty, sortowanie i podział n
   assert.deepEqual(ids(index, "latarnia", { shelves: ["Sennik"] }), ["sen"]);
   assert.deepEqual(ids(index, "#sen"), ["sen"]);
   assert.deepEqual(ids(index, "#zwierzeta latarnia"), ["sen"]);
+  // początek etykiety wystarcza; w cudzysłowie liczy się cała nazwa, także wielowyrazowa
+  const tagged = indexOf(library([work("t1", "Teczka", "Jeden", "Pierwszy.", { tags: ["sen"] }), work("t2", "Teczka", "Dwa", "Drugi.", { tags: ["sennik", "Biała noc"] })]));
+  assert.deepEqual(ids(tagged, "#sen").sort(), ["t1", "t2"]);
+  assert.deepEqual(ids(tagged, '#"sen"'), ["t1"]);
+  assert.deepEqual(ids(tagged, '#"biała noc"'), ["t2"]);
+  assert.deepEqual(ids(tagged, "etykieta:„Biala noc”"), ["t2"]);
+  assert.deepEqual(ids(tagged, '#"biała"'), []);
+  assert.deepEqual(parseQuery('#"sen" -#"sennik"').filters.exactTags, ["sen"]);
+  assert.deepEqual(parseQuery('#"sen" -#"sennik"').filters.notTags, ["sennik"]);
   assert.deepEqual(ids(index, "miejsce:hel"), ["latarnia"]);
   assert.deepEqual(ids(index, "data:2026"), ["latarnia", "sen", "rozdzial"]);
   assert.deepEqual(ids(index, "data:2026-07"), ["latarnia"]);
@@ -547,6 +556,63 @@ test("szukanie: filtry zbioru, etykiety, miejsca i daty, sortowanie i podział n
   assert.deepEqual(out.shelves.map((entry) => `${entry.shelf}:${entry.count}`).sort(), ["Dziennik:1", "Listy:1", "Powieść o wyspie:1", "Sennik:1"]);
   assert.equal(index.search("latarnia", { limit: 1 }).hits.length, 1);
   assert.equal(index.search("latarnia", { limit: 1 }).total, 2);
+});
+
+test("szukanie: etap pracy i miejsce w książce jako filtry, także z minusem i w trakcie pisania", () => {
+  const filters = (query: string, typing = false) => {
+    const f = parseQuery(query, typing).filters;
+    return { statuses: f.statuses, notStatuses: f.notStatuses, roles: f.roles, notRoles: f.notRoles };
+  };
+  // nazwy takie, jak pokazuje je aplikacja: z polskimi znakami albo bez, w paru odmianach, wielkość liter dowolna
+  assert.deepEqual(filters("etap:szkic Etap:Pomysł etap:redakcji etap:GOTOWE etap:brak"), { statuses: ["draft", "idea", "revision", "done", "none"], notStatuses: [], roles: [], notRoles: [] });
+  assert.deepEqual(filters("rola:rękopis rola:notatki rola:odlozone -rola:notatka -etap:gotowy"), { statuses: [], notStatuses: ["done"], roles: ["manuscript", "note", "cut"], notRoles: ["note"] });
+  // początek nazwy wystarcza, więc filtr działa, zanim autor skończy pisać
+  assert.deepEqual(filters("etap:sz", true).statuses, ["draft"]);
+  assert.deepEqual(filters("rola:n", true).roles, ["note"]);
+  assert.equal(parseQuery("etap:szkic").empty, false);
+  assert.equal(parseQuery("-rola:notatka").empty, false);
+  // „etap” i „rola” to też zwykłe słowa: z nieznaną nazwą zostają w zapytaniu oba, jak zanim stały się kluczami
+  const words = (query: string, typing = false) => parseQuery(query, typing).groups.map((group) => group[0]?.words[0]);
+  assert.deepEqual(words("etap:kiedyś"), ["etap", "kiedyś"]);
+  assert.deepEqual(words("rola:ojca w rodzinie"), ["rola", "ojca", "w", "rodzinie"]);
+  assert.deepEqual(filters("etap:kiedyś"), { statuses: [], notStatuses: [], roles: [], notRoles: [] });
+  // przecinek albo kropka przyklejone do nazwy nie robią z niej innego słowa
+  assert.deepEqual(filters("etap:gotowe, potem"), { statuses: ["done"], notStatuses: [], roles: [], notRoles: [] });
+  assert.deepEqual(words("etap:gotowe, potem"), ["potem"]);
+  assert.deepEqual(filters("rola:notatka."), { statuses: [], notStatuses: [], roles: ["note"], notRoles: [] });
+  // sam znak po dwukropku nie jest nazwą
+  assert.deepEqual(filters("etap:,"), { statuses: [], notStatuses: [], roles: [], notRoles: [] });
+
+  const szkic = work("a", "Powieść", "Rozdział o burzy", "Burza przyszła od morza.", { status: "draft" });
+  const gotowy = work("b", "Powieść", "Rozdział o ciszy", "Po burzy była cisza.", { status: "done" });
+  const notatka = work("c", "Powieść", "Postacie", "Latarnik boi się burzy.", { role: "note" });
+  const odlozony = work("d", "Powieść", "Wycięta scena", "Burza zrywa dach.", { role: "cut", status: "draft" });
+  const wpis = work("e", "Dziennik", "", "Burza nad zatoką.", { date: "2026-08-01" });
+  const zapisek: Capture = { id: "z", kind: "text", text: "Burza: sprawdzić, jak brzmi grom nad wodą.", blobs: [], status: "ready", at: "2026-08-02T10:00:00.000Z", device: "Telefon" };
+  const index = indexOf(library([szkic, gotowy, notatka, odlozony, wpis], [zapisek]));
+  const found = (query: string) => ids(index, query).sort();
+  assert.deepEqual(found("burza"), ["a", "b", "c", "d", "e", "z"]);
+  assert.deepEqual(found("burza etap:szkic"), ["a", "d"]);
+  assert.deepEqual(found("burza etap:szkic etap:gotowe"), ["a", "b", "d"]);
+  // filtr, który wymaga etapu albo miejsca w książce, zostawia zapiski z boku: mają je tylko teksty
+  assert.deepEqual(found("burza etap:brak"), ["c", "e"]);
+  assert.deepEqual(found("burza rola:rękopis"), ["a", "b", "e"]);
+  assert.deepEqual(found("burza rola:notatka"), ["c"]);
+  assert.deepEqual(found("burza rola:odłożone etap:szkic"), ["d"]);
+  // minus wyklucza teksty, a zapiskowi nie ma czego odmówić
+  assert.deepEqual(found("burza -etap:gotowe"), ["a", "c", "d", "e", "z"]);
+  assert.deepEqual(found("burza -rola:notatka -rola:odłożone"), ["a", "b", "e", "z"]);
+  // sam filtr, bez słów, jest zapytaniem
+  assert.deepEqual(found("etap:gotowe"), ["b"]);
+  assert.deepEqual(found("rola:notatka"), ["c"]);
+  // samo wykluczenie nie jest pytaniem w oknie szukania, ale lista tekstów zawęża nim to, co już pokazuje
+  assert.equal(index.search("-cisza").empty, true);
+  assert.deepEqual(ids(index, { ...parseQuery("-cisza"), empty: false }).sort(), ["a", "c", "d", "e", "z"]);
+  assert.deepEqual(ids(index, { ...parseQuery("-morza -cisza"), empty: false }).sort(), ["c", "d", "e", "z"]);
+
+  // zmiana etapu dociera do indeksu, choć tytuł i treść zostały te same
+  assert.equal(index.sync(library([{ ...szkic, status: "done" }, gotowy, notatka, odlozony, wpis], [zapisek])), true);
+  assert.deepEqual(found("burza etap:gotowe"), ["a", "b"]);
 });
 
 test("szukanie: tekst bez daty i zapisek liczą się pod dniem, który był u autora", () => {

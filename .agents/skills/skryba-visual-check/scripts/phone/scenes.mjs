@@ -208,6 +208,24 @@ await scene("zebrane-odrzuc", "#/zebrane", async (s) => {
   await s.check("najdłuższy komunikat nad zakładkami");
 });
 
+await scene("zebrane-przepisz-ponownie", "#/zebrane", async (s) => {
+  await s.tap("button", "Nowy zapisek");
+  await s.tap("tab", "Zdjęcie");
+  await s.page.locator('input[type="file"][multiple]').setInputFiles([{ name: "kartka.png", mimeType: "image/png", buffer: await sheetPhoto("12 marca. Wiatr od morza, latarnia świeci krócej niż wczoraj.") }]);
+  await s.wait(1500);
+  await s.tap("button", /^Wyślij do przepisania/);
+  await s.wait(3500);
+  await s.check("gotowy zapisek ze zdjęciem", { end: true });
+  await s.tap("button", "Przepisz ponownie");
+  await s.check("pytanie przed ponownym przepisaniem");
+  // Otwarte okno chowa resztę strony przed czytnikiem ekranu, więc przycisk o tej nazwie jest wtedy jeden: ten w oknie.
+  await s.page.getByRole("dialog").getByRole("button", { name: "Przepisz ponownie", exact: true }).tap({ timeout: 4000 });
+  await settle(s.page, 350);
+  await s.check("przepisuję jeszcze raz");
+  await s.wait(3000);
+  await s.check("po ponownym przepisaniu", { end: true });
+});
+
 // --- Tekst --------------------------------------------------------------------------------------------------------
 await scene("tekst-pisanie", "#/w/latarnik", async (s) => {
   await s.check("otwarty tekst", { end: true });
@@ -324,6 +342,20 @@ await scene("tekst-znajdz-i-zamien", "#/w/latarnik", async (s) => {
   await s.tap("button", "Słownik");
   await s.check("narzędzie otwarte przy pasku szukania");
 });
+await scene("tekst-styl", "#/w/latarnik", async (s) => {
+  await s.tap("button", "Styl");
+  await s.check("panel stylu: zdania", { end: true });
+  await s.tap("radio", "do 60 słów");
+  await s.check("powtórzenia w odstępie do 60 słów", { end: true });
+  await s.page.locator('aside[aria-label="Styl"] section[aria-label="Powtórzenia w pobliżu"] li button').first().tap();
+  await settle(s.page, 400);
+  await s.check("powtórzenie wyróżnione w tekście");
+  await s.tap("button", "Styl");
+  await s.check("po powrocie: lista pamięta miejsce");
+  await s.page.locator('aside[aria-label="Styl"] section[aria-label="Najczęstsze słowa"] li button').first().tap();
+  await settle(s.page, 400);
+  await s.check("najczęstsze słowo wyróżnione w tekście");
+});
 await scene("tekst-pobierz", "#/w/pod1", async (s) => {
   await s.tap("button", "Więcej działań");
   await s.tap("menuitem", /Pobierz jako plik/);
@@ -407,6 +439,16 @@ await scene("ksiazka", book, async (s) => {
   await s.check("konspekt", { end: true });
   await s.tap("radio", "Fiszki");
   await s.check("fiszki", { end: true });
+  await s.page.getByRole("button", { name: /^Przestaw rozdział/ }).first().focus();
+  await s.page.keyboard.press("Space");
+  // Podniesiona fiszka zaczyna słuchać strzałek dopiero po chwili.
+  await settle(s.page, 250);
+  await s.page.keyboard.press("ArrowDown");
+  await settle(s.page, 300);
+  await s.check("fiszka podniesiona klawiaturą");
+  await s.page.keyboard.press("Space");
+  await settle(s.page, 300);
+  await s.check("fiszki po przestawieniu");
   await s.tap("radio", "Całość");
   await s.check("całość", { end: true });
   await s.tap("radio", /Konspekt|Lista/).catch(() => {});
@@ -453,6 +495,14 @@ await scene("teczka", folder, async (s) => {
   await s.tap("menuitem", "Zaznacz teksty");
   await s.check("tryb zaznaczania", { end: true });
 });
+await scene("teczka-filtr", folder, async (s) => {
+  await s.page.getByRole("searchbox").first().fill("latarnk #morze");
+  await s.wait(600);
+  await s.check("filtr: poprawiona literówka i etykieta");
+  await s.page.getByRole("searchbox").first().fill("etap:redakcja");
+  await s.wait(600);
+  await s.check("filtr: etap pracy");
+});
 await scene("zbior-ustawienia-dziennik", journal, async (s) => {
   await s.tap("button", "Więcej działań");
   await s.tap("menuitem", "Ustawienia zbioru");
@@ -477,6 +527,12 @@ await scene("nowy-zbior", "#/pisanie", async (s) => {
 // --- Wyszukiwanie, statystyki, ustawienia -----------------------------------------------------------------------
 await scene("szukaj", "#/szukaj", async (s) => {
   await s.check("puste okno", { end: true });
+  await s.tap("button", /^Etykieta do rozwinięcia/);
+  await s.wait(700);
+  await s.check("teksty z etykietą ze spacją", { end: true });
+  await s.page.getByRole("searchbox", { name: "Szukaj w bibliotece" }).fill("etap:pomysł rola:rękopis");
+  await s.wait(700);
+  await s.check("filtry etapu i roli");
   await s.page.getByRole("searchbox", { name: "Szukaj w bibliotece" }).fill("latarnk");
   await s.wait(700);
   await s.check("literówka: poprawione zapytanie", { end: true });

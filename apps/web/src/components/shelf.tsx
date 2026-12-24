@@ -1,6 +1,6 @@
 import { BookOpenText, CalendarDays, Check, FolderInput, FolderOpen, MoreHorizontal, Settings2, Trash2, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useMemo, useRef, useState } from "react";
-import { type ShelfKind, type ShelfView, entryOf, isBlankWork, shelfViews } from "@skryba/core";
+import { type ShelfKind, type ShelfView, entryOf, isBlankWork, replaceWord, shelfViews } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -12,8 +12,33 @@ import { act, createShelf, moveWorks } from "../lib/actions.ts";
 import { plural } from "../lib/history.ts";
 import { KIND_META, TINTS, tintOf } from "../lib/meta.ts";
 import { go } from "../lib/router.ts";
+import type { ListFilter } from "../lib/search.ts";
 import { sync, useSync } from "../sync.ts";
 import { Modal } from "./ui.tsx";
+
+/**
+ * Słowo z filtra listy, którego w bibliotece nie ma: lista pokazuje wtedy teksty z podobnym słowem
+ * i mówi o tym wprost, tak jak okno wyszukiwania.
+ */
+export function FilterNote({ query, filter, onChange }: { query: string; filter: ListFilter | null; onChange(query: string): void }) {
+  if (!filter || filter.corrections.length === 0 || filter.ids.size === 0) return null;
+  return (
+    <p className="text-sm" role="status" data-testid="filter-note">
+      {filter.corrections.map((fix) => (
+        <span key={fix.from} className="mr-2">
+          Nie ma słowa „{fix.from}”. Pokazuję podobne:{" "}
+          {/* Kropka trzyma się słowa: po przycisku przeglądarka może złamać wiersz. */}
+          <span className="whitespace-nowrap">
+            <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" onClick={() => onChange(replaceWord(query, fix.from, fix.to))}>
+              {fix.to}
+            </button>
+            .
+          </span>
+        </span>
+      ))}
+    </p>
+  );
+}
 
 export const KIND_ICON: Record<ShelfKind, typeof BookOpenText> = { book: BookOpenText, journal: CalendarDays, collection: FolderOpen };
 export const KINDS: readonly ShelfKind[] = ["book", "journal", "collection"];

@@ -1,7 +1,7 @@
 import { EditorView } from "@codemirror/view";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
-import { type AnyDraftEvent, type Library, type RevisionMeta, type ServerMessage, type StoredEvent, apply, countWords, emptyLibrary, validate } from "@skryba/core";
+import { type AnyDraftEvent, type Library, type RevisionMeta, type ServerMessage, type StoredEvent, apply, countWords, emptyLibrary, joinTranscript, validate } from "@skryba/core";
 import { App } from "../src/App.tsx";
 import type { Backend, LinkStatus } from "../src/backend/types.ts";
 import { type Sync, initSync } from "../src/sync.ts";
@@ -21,10 +21,12 @@ export const created = (workId: string, title: string, text: string, extra: obje
  * Serwer na niby, który zachowuje się jak prawdziwy: sprawdza zmiany i rozsyła przyjęte kanałem na żywo.
  * `hold` wstrzymuje odpowiedzi na wysyłkę, a `link` zmienia stan połączenia, jak przy utracie sieci.
  */
-export function fakeServer() {
+export function fakeServer(options: { /** Serwer ma Claude: czyta kartki. */ claude?: boolean; /** Serwer umie przepisywać nagrania. */ transcription?: boolean } = {}) {
   let library: Library = emptyLibrary();
   const log: StoredEvent[] = [];
   const posted: AnyDraftEvent[] = [];
+  /** Zapiski, których przepisanie zlecono, w kolejności zleceń. */
+  const processed: string[] = [];
   let onMessage: ((message: ServerMessage) => void) | null = null;
   let onStatus: ((status: LinkStatus) => void) | null = null;
   let gate: Promise<void> | null = null;
@@ -57,7 +59,13 @@ export function fakeServer() {
   const backend = {
     demo: false,
     info: async () => {
-      throw new Error("bez informacji");
+      // Serwer, o którego możliwościach test nic nie mówi, nie odpowiada na pytanie o nie (jak przy starcie bez sieci).
+      if (options.claude === undefined && options.transcription === undefined) throw new Error("bez informacji");
+      return {
+        user: "próba",
+        ai: { available: options.claude === true, model: options.claude ? "próbny" : "" },
+        transcription: { available: options.transcription === true, engine: options.transcription ? "próba" : "" },
+      };
     },
     snapshot: async () => ({ library, seq: log.length }),
     postEvents: async (events: AnyDraftEvent[]) => {
@@ -85,10 +93,16 @@ export function fakeServer() {
       return found.payload.text;
     },
     blobUrl: (sha: string) => `/api/blobs/${sha}`,
+    // Jak serwer: zlecenie od razu oznacza zapisek jako przepisywany; wynik podaje test (`transcribe`).
+    processCapture: async (captureId: string) => {
+      processed.push(captureId);
+      receive([draft("capture.processing", { captureId }, "serwer")], false);
+    },
   } as unknown as Backend;
   return {
     backend,
     posted,
+    processed,
     log,
     library: () => library,
     /** Stan sprzed uruchomienia aplikacji. */
@@ -98,6 +112,9 @@ export function fakeServer() {
     },
     /** Zmiana z innego urządzenia. */
     remote: (event: AnyDraftEvent) => act(async () => void receive([event], false)),
+    /** Serwer skończył przepisywać: wynik staje pod tym, co zapisek ma w tej chwili, jak w `CaptureProcessor`. */
+    transcribe: (captureId: string, text: string, engine = "Claude (próba)") =>
+      act(async () => void receive([draft("capture.transcribed", { captureId, text: joinTranscript(library.captures[captureId]?.text ?? "", text), engine }, "serwer")], false)),
     /** Wersje tekstu, od najstarszej. */
     history: (workId: string) => versions(workId).map((event) => ({ origin: event.payload.origin, note: event.payload.note, base: event.type === "work.revised" ? event.payload.baseRevisionId : null, text: event.payload.text })),
     /** Od tej chwili serwer nie odpowiada na wysyłkę, dopóki test go nie puści. */

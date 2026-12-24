@@ -18,7 +18,8 @@ Interfejs i komunikaty są po polsku.
   - `src/components/ui` — komponenty shadcn/ui (styl radix-nova) z kolorami
     z `src/styles.css`. Nowe elementy interfejsu buduj z nich, nie od zera.
   - `test/harness.tsx` — serwer na niby i działania autora dla testów, które prowadzą całą aplikację
-    (nowe testy biorą je stąd; starsze pliki mają własne kopie).
+    (nowe testy biorą je stąd; starsze pliki mają własne kopie). `fakeServer({ claude, transcription })`
+    mówi, co ten serwer umie; bez tych opcji `info` zawodzi.
 
 ## Pojęcia
 
@@ -27,6 +28,14 @@ Interfejs i komunikaty są po polsku.
 - Książka: kolejność rozdziałów i nagłówki części to `outline` zbioru; tekst ma rolę
   (rękopis, notatka, odłożony), etap pracy i streszczenie. Składanie do plików robi
   `packages/core/src/manuscript.ts` — bez zależności, więc działa też w przeglądarce.
+- Konspekt i fiszki (`views/Book.tsx`) przestawiają rozdziały tym samym kodem (`useOutlineOrder`).
+  Fiszki stoją w miejscu, gdy jedna jest w ręku (`stayPut`): siatka ma kilka kolumn i nagłówki części,
+  więc miejsce upuszczenia pokazuje ramka na fiszce pod spodem, a nie rozsuwanie sąsiadów. Trzy rzeczy
+  trzymają to na telefonie: fiszka w ręku nie wychodzi poza listę (`withinList`), bo inaczej sama
+  powiększa przewijany obszar i lista ucieka spod palca; przewijanie przy krawędzi jest wolniejsze
+  (`CALM_SCROLL`); siatka ma `overflow-anchor: none`, bo przeglądarka trzymająca w miejscu pierwszą
+  widoczną fiszkę przesuwa widok po upuszczeniu. Klawiatura zaczyna słuchać strzałek chwilę po Spacji,
+  więc skrypt, który przestawia fiszkę, czeka między nimi.
 - Dziennik: wpisy mają datę (`date`); widoki liczą się z niej, nie z daty utworzenia.
   Tekst może mieć też godzinę i miejsce pisania (`time`, `place`); wpisy jednego dnia
   układa godzina, a gdy jej brak — godzina, o której wpis powstał, w czasie urządzenia (`byEntryTime`).
@@ -53,6 +62,15 @@ Interfejs i komunikaty są po polsku.
   `capture.added`. Z `split: true` serwer prosi Claude o podział na wpisy z własną datą
   (`transcribePhotos` w `apps/server/src/ai.ts`, paczki po kilka zdjęć) i dla każdego wpisu
   poza pierwszym sam dopisuje zapisek z `from` wskazującym serię. Klient nie może wysłać `from`.
+- „Przepisz ponownie” na gotowym zapisku (`canRedo` w `components/Inbox.tsx`) idzie tym samym wejściem
+  co ponowienie po błędzie (`processCapture`), a nowa treść staje pod obecną (`joinTranscript`).
+  Seria, która ma już zapiski z `from`, nie dzieli się drugi raz (`alreadySplit` w `captures.ts`):
+  z nowego odczytu zostaje tylko jej pierwszy wpis. Pierwszy zapisek serii trzyma wszystkie kartki,
+  więc idą do Claude wszystkie; pytanie przed wysłaniem (`redoNote`) mówi, ile ich jest i co będzie
+  z serią. Przycisk jest tylko wtedy, gdy serwer ma czym przepisać (`serverCan`, z `info`). Prośbę
+  przyjmuje `CaptureProcessor.request`: zapisek od razu dostaje `capture.processing`, więc prośba
+  w kolejce przeżywa restart, a gdy serwer jeszcze pracuje przy tym zapisku (czeka na propozycję
+  zbioru), przepisanie rusza po niej (`again`), zamiast przepaść.
 - Statystyki powstają ze śladu pisania (`Library.activity`): `apply` dopisuje do niego
   zmianę liczby słów przy każdym zapisie, w podziale na godzinę (czas uniwersalny), tekst,
   urządzenie i źródło. Liczy je `packages/core/src/stats.ts`; dni i godziny przelicza na
@@ -119,6 +137,16 @@ Interfejs i komunikaty są po polsku.
 - Literówki wyszukiwarka wybacza tylko słowu, którego w bibliotece nie ma wcale, i zawsze mówi o tym
   wprost (`corrections`). Wyniki mają poziomy: wszystkie słowa, podobne słowa, część słów; przy
   części słów nie liczą się słowa pomocnicze (`stopwords-pl.ts`).
+- Zapytanie zawęża też etap pracy i miejsce w książce (`etap:`, `rola:`); nazwy, które autor może
+  wpisać, są w `STATUS_NAMES` i `ROLE_NAMES` w `query.ts`, więc nowy etap albo rola potrzebuje tam nazwy.
+  Nieznana nazwa po `etap:` albo `rola:` zamienia cały zapis w zwykłe słowa, żeby „rola:ojca” czegoś szukało.
+  Etykieta bez cudzysłowu pasuje po początku nazwy, w cudzysłowie (`#"biała noc"`) tylko cała; przegląd
+  etykiet (`tagCounts` w `shelves.ts`) łączy pisownie tak samo jak wyszukiwarka (`fold`).
+  Filtr listy w dzienniku i w teczce to ta sama wyszukiwarka zawężona do zbiorów widoku (`filterWorks`
+  w `apps/web/src/lib/search.ts`): mówi tylko, które teksty pasują, a kolejność zostaje taka, jaką
+  ma lista. O poprawionej literówce i o filtrze bez wyników mówi `FilterNote` (`components/shelf.tsx`).
+  `parseQuery` uznaje samo wykluczenie (`-cisza`) za puste pytanie, bo okno wyszukiwania nie ma wtedy
+  czego pokazać; filtr listy ma, więc `filterWorks` sam zdejmuje z takiego pytania `empty`.
 - Pytanie do całej biblioteki (`apps/server/src/library.ts`) to dwa wywołania Claude: najpierw słowa
   do szukania, potem odpowiedź z fragmentów, które wybrała ta sama wyszukiwarka (`findPassages`).
   Do Claude idą tylko te fragmenty, nigdy cała biblioteka. Cytat ze źródła jest sprawdzany w tekście
@@ -214,6 +242,25 @@ Interfejs i komunikaty są po polsku.
   obok niego już od `lg` (`dock` w `Panel`, `components/ui.tsx`); pozostałe narzędzia od `xl`.
   Kartki i nagrania leżą na serwerze: gdzie aplikacja je pokazuje, mówi też, że nie dały się wczytać
   (`useLoadFailure` w `components/media.tsx`).
+- Narzędzie „Styl” (`packages/core/src/style.ts`, `components/StylePanel.tsx`) liczy tekst na urządzeniu:
+  długość zdań, powtórzenia słowa w pobliżu i najczęstsze słowa. Nic nie idzie do Claude ani na serwer,
+  i tak mówi notka o prywatności. Słowa łączy ten sam stemmer co w wyszukiwaniu; słowa pomocnicze, imiona
+  i nazwy (słowo pisane wielką literą w środku zdania) nie liczą się, a nagłówki, kod, tabele i przerwy
+  między scenami są pomijane. Stemmer wyszukiwarki zdejmuje polskie znaki, bo autor szuka też bez nich;
+  tu to byłby błąd, więc `marksOf` rozdziela rodzinę, w której formy różnią się znakiem w rdzeniu
+  („sąd” i „sad”), a wymianę w odmianie („ręka” – „rąk”) zostawia razem. Koniec zdania to kompromis
+  (`endsSentence`): skrót, po którym bywa i liczba, i nowe zdanie, jest skrótem tylko przed cyfrą
+  (`BEFORE_NUMBER`), a pojedyncza wielka litera kończy zdanie po słowie pisanym małą („plan B.”).
+  Fałszywy podział jest tu łagodniejszym błędem niż sklejenie dwóch zdań w „najdłuższe”.
+  Wyrażenia w `style.ts` muszą być liniowe, jak przy czytaniu plików: tekst
+  jest liczony przy pisaniu. Wskazane miejsca edytor wyróżnia przez `setMarks`; na wąskim ekranie panel
+  ustępuje tekstowi, a wyróżnienia zostają do pierwszej zmiany tekstu albo otwarcia innego narzędzia
+  (`dropStyleMarks` w `WorkView.tsx`). Panel pamięta ostatnio wskazane miejsce każdego tekstu
+  (`remembered`), razem z odstępem, przy którym je wskazano, i po zmianie tekstu odnajduje je po rdzeniu
+  i położeniu (`resolvePick`); wybrany odstęp zostaje na urządzeniu (`NEAR_KEY`).
+- Edytor ma własny kontekst warstw (`isolate` na jego pojemniku w `components/Editor.tsx`): pasek
+  „znajdź i zamień” ma w CodeMirror wysoki `z-index` i bez tego wychodzi na wierzch narzędzia, które
+  na telefonie zakrywa cały ekran.
 - Składanie do pliku (`views/Compile.tsx`) ma cztery cele (`CompileTarget`): książkę z konspektu,
   dziennik z okresu, teczkę i jeden tekst. Każdy cel buduje `BookSource`, a pliki robi ten sam
   `manuscript.ts`. To, co program dopisuje do treści autora, idzie osobnym polem rozdziału, nie

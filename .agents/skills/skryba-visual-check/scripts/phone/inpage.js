@@ -79,7 +79,8 @@
     for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
       if (n.classList.contains("sr-only")) return true;
       const s = cs(n);
-      if (s.position === "absolute" && s.overflowX !== "visible" && n.offsetWidth <= 2 && n.offsetHeight <= 2) return true;
+      // Komunikaty przeciągania (dnd-kit) stoją w pudełku `fixed`, nie `absolute`.
+      if ((s.position === "absolute" || s.position === "fixed") && s.overflowX !== "visible" && n.offsetWidth <= 2 && n.offsetHeight <= 2) return true;
     }
     return false;
   }

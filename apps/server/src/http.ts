@@ -322,7 +322,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.post("/api/captures/:id/process", (c) => {
     const capture = entryOf(engine.state.captures, c.req.param("id"));
     if (!capture) return c.json({ error: "Nie ma takiego zapisku." }, 404);
-    captures.enqueue(capture.id);
+    captures.request(capture.id);
     return c.json({ ok: true });
   });
 

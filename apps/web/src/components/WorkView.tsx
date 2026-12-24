@@ -1,5 +1,6 @@
 import {
   ArrowLeft,
+  AudioLines,
   BookOpen,
   Check,
   ChevronDown,
@@ -15,6 +16,7 @@ import {
   MessageCircleQuestion,
   Minimize2,
   MoreHorizontal,
+  Plus,
   Replace,
   Save,
   ScanSearch,
@@ -38,6 +40,7 @@ import {
   countChars,
   countWords,
   entryOf,
+  fold,
   isBlankWork,
   isIsoDate,
   manuscript,
@@ -45,6 +48,7 @@ import {
   newId,
   shelfViews,
   sourcesOf,
+  tagCounts,
 } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -70,11 +74,12 @@ import { Editor, type EditorHandle } from "./Editor.tsx";
 import { FormatBar } from "./FormatBar.tsx";
 import { HistoryPanel, RevisionDiff, useRevisions } from "./HistoryPanel.tsx";
 import { SourcePanel } from "./SourcePanel.tsx";
+import { StylePanel } from "./StylePanel.tsx";
 import { StatusMenu } from "./bits.tsx";
 import { MoveDialog, ShelfMark } from "./shelf.tsx";
 import { Modal } from "./ui.tsx";
 
-type PanelName = "history" | "proofread" | "dictionary" | "coherence" | "ask" | "source";
+type PanelName = "history" | "proofread" | "dictionary" | "coherence" | "ask" | "style" | "source";
 
 /** Po tylu milisekundach bez pisania powstaje nowa wersja. */
 const IDLE_SAVE_MS = 8_000;
@@ -93,6 +98,8 @@ const TOOLS: Tool[] = [
   { name: "dictionary", label: "Słownik", icon: BookOpen },
   { name: "coherence", label: "Spójność", icon: ScanSearch },
   { name: "ask", label: "Zapytaj", icon: MessageCircleQuestion },
+  // Jedyne narzędzie liczone na urządzeniu: działa bez sieci i bez Claude.
+  { name: "style", label: "Styl", icon: AudioLines },
 ];
 
 /** Narzędzie tylko dla tekstów, które powstały z kartki albo nagrania. */
@@ -210,6 +217,15 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
     [workId],
   );
 
+  // Panel stylu na wąskim ekranie ustępuje tekstowi i zostawia w nim wyróżnienia wskazanego miejsca.
+  // Znikają przy pierwszej zmianie tekstu albo gdy autor sięga po narzędzie: dalej byłyby już nieaktualne.
+  const styleMarks = useRef(false);
+  const dropStyleMarks = useCallback(() => {
+    if (!styleMarks.current) return;
+    styleMarks.current = false;
+    editor.current?.setMarks([]);
+  }, []);
+
   // Trafienia wyszukiwania w tym tekście. Bieżące to zawsze to, przy którym stoi kursor.
   const highlighter = useMemo(() => (find ? highlighterFor(find, workId, at) : null), [find, workId, at]);
   const [hitCount, setHitCount] = useState(0);
@@ -255,6 +271,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
   const onChange = useCallback(
     (text: string) => {
       latest.current = text;
+      dropStyleMarks();
       setWords(countWords(text));
       setChars(countChars(text));
       setDirty(text !== committed.current);
@@ -267,7 +284,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
         hitsTimer.current = setTimeout(() => paintHits(underCursor, false), HITS_REFRESH_MS);
       }
     },
-    [commit, highlighter, paintHits, underCursor],
+    [commit, highlighter, paintHits, underCursor, dropStyleMarks],
   );
 
   /** Podmienia treść edytora na wersję z biblioteki; od tej chwili to ona jest podstawą dalszego pisania. */
@@ -468,6 +485,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
   };
 
   const toggle = (name: PanelName) => {
+    dropStyleMarks();
     setPanel((current) => (current === name ? null : name));
     setSelectedRevision(null);
   };
@@ -879,6 +897,17 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
       {panel === "dictionary" && <DictionaryPanel work={work} editor={editor} onClose={() => setPanel(null)} />}
       {panel === "coherence" && <CoherencePanel work={work} editor={editor} onClose={() => setPanel(null)} />}
       {panel === "ask" && <AskPanel work={work} editor={editor} onClose={() => setPanel(null)} />}
+      {panel === "style" && (
+        <StylePanel
+          work={work}
+          editor={editor}
+          onClose={() => setPanel(null)}
+          onLeave={() => {
+            styleMarks.current = true;
+            setPanel(null);
+          }}
+        />
+      )}
       {panel === "source" && sources.length > 0 && <SourcePanel sources={sources} editor={editor} onClose={() => setPanel(null)} />}
 
       {dialog === "details" && <DetailsDialog work={work} shelf={shelf} onClose={() => setDialog(null)} />}
@@ -1021,6 +1050,14 @@ function DetailsDialog({ work, shelf, onClose }: { work: Work; shelf: ShelfView 
   const [initial] = useState(() => ({ synopsis: work.synopsis ?? "", tags: work.tags, date: work.date, time: work.time ?? "", place: work.place ?? "", role: work.role ?? ("manuscript" as WorkRole) }));
   const [synopsis, setSynopsis] = useState(initial.synopsis);
   const [tags, setTags] = useState(initial.tags.join(", "));
+  const { library } = useSync();
+  // Najczęstsze etykiety biblioteki, których tego tekstu jeszcze nie ma w polu; wielkość liter i polskie znaki nie różnią nazw.
+  const offered = useMemo(() => {
+    const typed = new Set(tags.split(",").map((tag) => fold(tag.trim().replace(/^#/, ""))));
+    return tagCounts(Object.values(library.works))
+      .filter(({ tag }) => !typed.has(fold(tag)))
+      .slice(0, 8);
+  }, [tags, library.works]);
   const [date, setDate] = useState(initial.date ?? "");
   const [time, setTime] = useState(initial.time);
   const [place, setPlace] = useState(initial.place);
@@ -1056,6 +1093,17 @@ function DetailsDialog({ work, shelf, onClose }: { work: Work; shelf: ShelfView 
           <Label htmlFor="work-tags">Etykiety</Label>
           <Input id="work-tags" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="np. morze, dzieciństwo" />
           <p className="text-xs text-muted-foreground">Oddziel przecinkami. Po etykietach można filtrować listy tekstów.</p>
+          {offered.length > 0 && (
+            // Etykiety już używane w bibliotece: jedno naciśnięcie zamiast pisania tej samej nazwy trochę inaczej.
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Etykiety używane w bibliotece">
+              {offered.map(({ tag }) => (
+                <Button key={tag} type="button" variant="outline" size="sm" className="max-w-full" onClick={() => setTags((before) => [before.trim().replace(/,$/, "").trim(), tag].filter(Boolean).join(", "))} aria-label={`Dodaj etykietę ${tag}`}>
+                  <Plus data-icon="inline-start" />
+                  <span className="truncate">{tag}</span>
+                </Button>
+              ))}
+            </div>
+          )}
         </div>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="flex flex-col gap-1.5">

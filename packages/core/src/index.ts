@@ -7,6 +7,7 @@ export * from "./typography.ts";
 export * from "./portable.ts";
 export * from "./sources.ts";
 export * from "./stats.ts";
+export * from "./style.ts";
 export * from "./api.ts";
 export * from "./assistant.ts";
 export * from "./search/engine.ts";

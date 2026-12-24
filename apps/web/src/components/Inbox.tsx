@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 import { BackendError } from "../backend/types.ts";
 import { act, createShelf, today } from "../lib/actions.ts";
 import { useHold } from "../lib/busy.ts";
-import { formatDay, formatRelative, plural } from "../lib/history.ts";
+import { formatDay, formatRelative, plural, pluralForm } from "../lib/history.ts";
 import { localStamp } from "../lib/media.ts";
 import { KIND_META } from "../lib/meta.ts";
 import { go } from "../lib/router.ts";
@@ -16,7 +16,7 @@ import { sync, useSync } from "../sync.ts";
 import { Page, PageHeader } from "./bits.tsx";
 import { Sound, useBlobUrl, useLoadFailure } from "./media.tsx";
 import { KINDS } from "./shelf.tsx";
-import { Chip, ErrorNote, Hint, Spinner } from "./ui.tsx";
+import { Chip, ErrorNote, Hint, Modal, Spinner } from "./ui.tsx";
 
 function Photo({ blob, index }: { blob: BlobRef; index: number }) {
   const url = useBlobUrl(blob);
@@ -185,15 +185,42 @@ export function Inbox() {
   );
 }
 
+/**
+ * Co stanie się po „Przepisz ponownie”: autor czyta to, zanim kartki pójdą do Claude drugi raz.
+ * `alreadySplit`: seria ma już osobne zapiski dla dalszych wpisów, więc serwer nie dołoży ich ponownie.
+ */
+export function redoNote(capture: Pick<Capture, "kind" | "blobs" | "from" | "split">, alreadySplit: boolean): string {
+  const pages = capture.blobs.length;
+  const sent =
+    capture.kind !== "photo"
+      ? "Nagranie zostanie przepisane od nowa."
+      : pages === 1
+        ? "Kartka pójdzie do Claude jeszcze raz i przeczyta ją model wybrany teraz w ustawieniach."
+        : `${pages} ${pluralForm(pages, "kartka pójdzie", "kartki pójdą", "kartek pójdzie")} do Claude jeszcze raz i przeczyta je model wybrany teraz w ustawieniach.`;
+  const series = capture.from
+    ? ` To wpis wydzielony z serii zdjęć: Claude przeczyta ${pages === 1 ? "jego kartkę jako jeden tekst, razem z tym, co na niej" : "jego kartki jako jeden tekst, razem z tym, co na nich"} należy do sąsiedniego wpisu.`
+    : !capture.split || capture.kind !== "photo"
+      ? ""
+      : alreadySplit
+        ? " Dalsze wpisy tej serii są już osobnymi zapiskami i nie zmienią się: nowa treść dotyczy tylko tego zapisku."
+        : ` Jeśli Claude znajdzie teraz na ${pages === 1 ? "kartce" : "kartkach"} kilka wpisów, dalsze staną się osobnymi zapiskami.`;
+  return `${sent}${series} Nowa treść stanie pod obecną, więc nic nie zniknie: zostaw lepszą, a drugą usuń. Gdy wynik niczym się nie różni, treść zostaje bez zmian.`;
+}
+
 function CaptureCard({ capture, lastDiscard }: { capture: Capture; lastDiscard: { current: number } }) {
-  const { library, link } = useSync();
+  const { library, link, info } = useSync();
   const shelves = useMemo(() => shelfViews(library), [library]);
   const suggestion = capture.suggestion;
   const suggested = shelves.find((s) => s.name === suggestion?.shelf);
   const written = writtenLabel(capture);
   const [text, setText] = useState(capture.text);
   const [mode, setMode] = useState<"idle" | "new" | "append">("idle");
+  const [again, setAgain] = useState(false);
   const kind = KIND[capture.kind];
+  // Gotowy zapisek ze zdjęciem albo nagraniem da się przepisać jeszcze raz, na przykład po wyborze innego modelu.
+  // Tylko gdy serwer to umie: bez Claude (kartki) albo bez programu do nagrań prośba zamieniłaby gotową kartę w nieudaną.
+  const serverCan = capture.kind === "photo" ? info?.ai.available === true : info?.transcription.available === true;
+  const canRedo = capture.kind !== "text" && capture.status === "ready" && capture.blobs.length > 0 && serverCan;
   const field = useRef<HTMLTextAreaElement>(null);
   /** Tekst zapisku w bibliotece, o którym ta karta już wie: ostatni stąd zapisany albo ostatni, który przyszedł. */
   const known = useRef(capture.text);
@@ -311,7 +338,38 @@ function CaptureCard({ capture, lastDiscard }: { capture: Capture; lastDiscard: 
         </span>
         {capture.from && <span>· z tej samej serii zdjęć</span>}
         {capture.engine && <span className="text-ink-3">· przepisał {capture.engine}</span>}
+        {canRedo && (
+          <button type="button" className="btn-ghost ml-auto" onMouseDown={keepFocus} onClick={() => setAgain(true)} disabled={link !== "online"} title={link === "online" ? undefined : "Przepisuje serwer: spróbuj, gdy wróci połączenie."}>
+            <RefreshCw className="size-4" aria-hidden /> Przepisz ponownie
+          </button>
+        )}
       </header>
+      {again && (
+        <Modal
+          title="Przepisać jeszcze raz?"
+          description={redoNote(
+            capture,
+            Object.values(library.captures).some((other) => other.from === capture.id),
+          )}
+          onClose={() => setAgain(false)}
+        >
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="ghost" onClick={() => setAgain(false)}>
+              Anuluj
+            </Button>
+            <Button
+              onClick={() => {
+                setAgain(false);
+                // Poprawki z pola idą do biblioteki najpierw: serwer dokłada nową treść pod tym, co tam zastanie.
+                saveText();
+                retry();
+              }}
+            >
+              <RefreshCw data-icon="inline-start" /> Przepisz ponownie
+            </Button>
+          </div>
+        </Modal>
+      )}
 
       {capture.kind === "photo" && (
         <div className="flex gap-2 overflow-x-auto pb-1">
