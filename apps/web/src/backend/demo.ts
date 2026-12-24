@@ -17,7 +17,7 @@ import {
   newId,
   validate,
 } from "@skryba/core";
-import type { Backend } from "./types.ts";
+import { type Backend, BackendError } from "./types.ts";
 
 /**
  * Wersja pokazowa: cały „serwer” działa w pamięci przeglądarki, na zmyślonych
@@ -540,6 +540,13 @@ export function createDemoBackend(): Backend {
 
   for (const event of seed()) append(event);
 
+  // Wersja pokazowa nie ma serwera, ale słucha przeglądarki: gdy ta traci sieć, „serwer” milknie, zmiany czekają
+  // w kolejce, a historia wersji pokazuje tylko to, co jest na urządzeniu. Tak da się tu obejrzeć pracę bez sieci.
+  const offline = () => typeof navigator !== "undefined" && navigator.onLine === false;
+  const needServer = () => {
+    if (offline()) throw new BackendError("Brak połączenia z serwerem.", 0);
+  };
+
   return {
     demo: true,
     info: async () => ({
@@ -550,6 +557,7 @@ export function createDemoBackend(): Backend {
     snapshot: async () => ({ library, seq: log.length }),
 
     async postEvents(events) {
+      needServer();
       await delay(120);
       const accepted: string[] = [];
       const rejected: { id: string; reason: string }[] = [];
@@ -583,17 +591,32 @@ export function createDemoBackend(): Backend {
     },
 
     connect(after, onMessage, onStatus) {
-      const start = after();
-      queueMicrotask(() => {
-        for (const event of log) if (event.seq > start) onMessage({ t: "event", event });
-        listeners.add(onMessage);
-        onStatus("online");
-        onMessage({ t: "hello", seq: log.length });
-      });
-      return () => listeners.delete(onMessage);
+      const open = () =>
+        queueMicrotask(() => {
+          if (offline()) return onStatus("offline");
+          // Także to, co „serwer” dopisał, gdy przeglądarka była bez sieci.
+          const start = after();
+          for (const event of log) if (event.seq > start) onMessage({ t: "event", event });
+          listeners.add(onMessage);
+          onStatus("online");
+          onMessage({ t: "hello", seq: log.length });
+        });
+      const close = () => {
+        listeners.delete(onMessage);
+        onStatus("offline");
+      };
+      open();
+      globalThis.addEventListener?.("online", open);
+      globalThis.addEventListener?.("offline", close);
+      return () => {
+        listeners.delete(onMessage);
+        globalThis.removeEventListener?.("online", open);
+        globalThis.removeEventListener?.("offline", close);
+      };
     },
 
     async revisions(workId) {
+      needServer();
       const labels = new Map<string, string | null>();
       for (const e of log) if (e.type === "revision.labeled" && e.payload.workId === workId) labels.set(e.payload.revisionId, e.payload.label);
       const list: RevisionMeta[] = [];
@@ -616,12 +639,37 @@ export function createDemoBackend(): Backend {
     },
 
     async revisionText(workId, revisionId) {
+      needServer();
       for (const e of log) {
         if ((e.type === "work.created" || e.type === "work.revised") && e.payload.workId === workId && e.payload.revisionId === revisionId) {
           return e.payload.text;
         }
       }
       throw new Error("Nie ma takiej wersji.");
+    },
+
+    // Zmyślona biblioteka po kilku latach pisania: wersja pokazowa nie ma dysku, a bez liczb nie byłoby czego pokazać.
+    // Zdarzeń i wersji przybywa razem z tym, co oglądający tu napisze.
+    async storage() {
+      needServer();
+      await delay(250);
+      const MB = 1024 * 1024;
+      const revisions = log.filter((e) => e.type === "work.created" || e.type === "work.revised").length;
+      return {
+        log: { bytes: Math.round(86.4 * MB), events: 18_400 + log.length, revisions: 15_200 + revisions },
+        attachments: [
+          { kind: "photo", state: "waiting", files: 6, bytes: Math.round(14.2 * MB) },
+          { kind: "photo", state: "filed", files: 212, bytes: 698 * MB },
+          { kind: "photo", state: "discarded", files: 17, bytes: 36 * MB },
+          { kind: "photo", state: "text", files: 48, bytes: 131 * MB },
+          { kind: "photo", state: "loose", files: 3, bytes: Math.round(5.1 * MB) },
+          { kind: "recording", state: "waiting", files: 2, bytes: Math.round(9.6 * MB) },
+          { kind: "recording", state: "filed", files: 31, bytes: 284 * MB },
+          { kind: "recording", state: "discarded", files: 4, bytes: 22 * MB },
+        ],
+        files: { missing: 0, stray: { files: 0, bytes: 0 } },
+        disk: { free: Math.round(21.4 * 1024 * MB), total: 40 * 1024 * MB },
+      };
     },
 
     async uploadBlob(blob, name) {

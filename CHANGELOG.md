@@ -14,6 +14,66 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.23.0 — 2026-12-24
+
+Historia wersji działa bez sieci, ustawienia mówią, ile miejsca zajmuje biblioteka, a serwer
+umie odkładać kopię tekstów do repozytorium Git.
+
+### Nowe
+
+Edytor:
+
+- **Historia wersji bez sieci.** Historia tekstu, który otwierasz przy połączeniu, zostaje na
+  urządzeniu: lista wersji i treść tych, do których najpewniej wrócisz (najnowsze, nazwane,
+  ostatnia z każdej sesji pisania i każda, którą sam otworzyłeś). Bez sieci panel „Historia”
+  pokazuje to, co urządzenie ma, pozwala porównywać wersje i przywracać je; przywrócona wersja
+  idzie na serwer zwykłą drogą, gdy sieć wróci. Wersje zapisane na tym urządzeniu, które jeszcze
+  nie wyszły, są na liście od razu, z dopiskiem „czeka na wysłanie”. Panel mówi wprost, czego
+  nie ma: przy wersji, której treści urządzenie nie pobrało, przy liście, na której czegoś
+  brakuje, i przy tekście, którego historii nigdy tu nie było.
+  Na serwerze historia jest zawsze cała. Na urządzeniu ma granice: treść najwyżej 40 wersji
+  jednego tekstu, a gdy zbierze się jej dużo, ustępują teksty najdawniej otwierane. Przy
+  włączonym w przeglądarce oszczędzaniu danych aplikacja pobiera na zapas samą listę wersji;
+  treść zostaje tylko po wersjach, które otworzysz albo zapiszesz.
+
+Ustawienia:
+
+- **Historia wersji bez sieci** w „To urządzenie”: ile miejsca zajmuje zachowana historia, z ilu
+  tekstów i wersji się składa, i przycisk „Wyczyść”. Czyszczenie niczego nie usuwa z serwera,
+  a historia zbiera się potem od nowa; bez połączenia przycisk pyta drugi raz, bo wtedy nie da
+  się jej pobrać z powrotem.
+- **Miejsce na dysku** w „Biblioteka”: rozmiar dziennika zdarzeń z liczbą zdarzeń i wersji,
+  zdjęcia i nagrania z liczbą plików i rozmiarem — według rodzaju i według tego, co się stało
+  z zapiskiem (czeka w Zebranych, odłożony do tekstu, odrzucony) — oraz wolne miejsce na dysku
+  serwera. Osobno stoją zdjęcia wstawione do wpisów przy imporcie i pliki, na które nie wskazuje
+  już żaden zapisek ani tekst. Obok jest to, co o tym urządzeniu mówi przeglądarka, i liczba
+  zmian, które czekają na wysłanie. Zestawienie mówi też, gdy na dysku serwera brakuje pliku,
+  o którym wie biblioteka. Liczby są tylko do czytania: nic stąd nie znika, a zdjęcia i nagrania
+  zostają na serwerze także po odrzuceniu zapisku.
+
+Wersja pokazowa:
+
+- Bez sieci zachowuje się jak aplikacja bez serwera: historia wersji pokazuje to, co karta
+  zdążyła zobaczyć, a „Miejsce na dysku” ma przykładowe liczby i mówi, że są przykładowe.
+
+### Dla prowadzących serwer
+
+- Wydanie nie dodaje nowych zdarzeń ani pól, więc powrót do wcześniejszego wydania jest bezpieczny.
+  Zachowana historia leży w osobnej bazie przeglądarki (`skryba-historia`), obok kopii biblioteki
+  i kolejki zmian, których to wydanie nie rusza; po takim powrocie zostaje tam nieużywana.
+- Nowe wejście tylko do czytania, `GET /api/storage`, podaje liczby do „Miejsca na dysku”. Nie
+  czyta treści dziennika, więc odpowiada od razu także przy dużej bibliotece. Plików zdjęć
+  i nagrań szuka w zapiskach i w bieżącej treści tekstów; starszych wersji tekstów nie sprawdza.
+- **Kopia biblioteki w repozytorium Git.** `pnpm run export:git --data <katalog danych> --repo
+  <katalog w repozytorium> [--push]` robi eksport do plików Markdown i dopisuje wpis do historii
+  repozytorium tylko wtedy, gdy coś się zmieniło, z datą i liczbą zmienionych plików w opisie.
+  Zapisuje wyłącznie pliki eksportu (cudze pliki w tym samym repozytorium zostawia, a te, które
+  wyklucza `.gitignore`, pomija i liczy), nie zakłada repozytorium, nie zna i nie zapisuje haseł
+  ani kluczy, a wysyła (`git push`) tylko z `--push`. Odmawia repozytorium z kodem Skryby,
+  repozytorium w połowie scalania i bez gałęzi. Kopia nie zastępuje kopii zapasowej katalogu
+  danych: nie ma w niej zapisków, zdjęć, nagrań ani historii wersji. Jak uruchamiać ją co noc
+  (przykład jednostek systemd), opisuje skill `skryba-deploy`; nic nie włącza się samo.
+
 ## 0.22.0 — 2026-12-24
 
 Edytor: dzielenie, wycinanie i łączenie tekstów, drugi tekst obok do czytania, widok do czytania

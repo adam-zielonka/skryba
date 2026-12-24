@@ -21,10 +21,12 @@ const REPLACED_GAP = 1_000_000_000;
  */
 export class Store {
   readonly db: DatabaseSync;
+  private readonly dataDir: string;
   private readonly blobDir: string;
 
   constructor(dataDir: string) {
     fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    this.dataDir = dataDir;
     this.blobDir = path.join(dataDir, "blobs");
     fs.mkdirSync(this.blobDir, { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(path.join(dataDir, "skryba.sqlite"));
@@ -237,6 +239,70 @@ export class Store {
 
   private blobPath(sha: string): string {
     return path.join(this.blobDir, sha.slice(0, 2), sha);
+  }
+
+  /**
+   * Rozmiar dziennika na dysku i liczba jego wpisów. Baza to trzy pliki: do samej bazy dochodzi plik zapisu
+   * z wyprzedzeniem, który między porządkowaniami bywa duży. Liczby wpisów SQLite bierze z indeksów,
+   * więc treści zdarzeń nikt przy tym nie czyta.
+   */
+  logUsage(): { bytes: number; events: number; revisions: number } {
+    const file = path.join(this.dataDir, "skryba.sqlite");
+    let bytes = 0;
+    for (const suffix of ["", "-wal", "-shm"]) bytes += fs.statSync(file + suffix, { throwIfNoEntry: false })?.size ?? 0;
+    const count = (table: "events" | "revisions") => Number((this.db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n);
+    return { bytes, events: count("events"), revisions: count("revisions") };
+  }
+
+  /** Wszystkie załączniki, o których wie baza: tyle, ile trzeba, żeby policzyć zajmowane miejsce. */
+  blobSizes(): { sha: string; mime: string; size: number }[] {
+    return this.db.prepare("SELECT sha, mime, size FROM blobs").all() as unknown as { sha: string; mime: string; size: number }[];
+  }
+
+  /**
+   * Katalog załączników w porównaniu z bazą: ilu plików z `known` w nim nie ma i ile leży w nim plików, o których
+   * baza nie wie (zapis przerwany w połowie, plik po odtworzeniu starszej bazy). Czyta same nazwy, a rozmiar
+   * sprawdza tylko plikom spoza bazy: przy tysiącach załączników to kilkaset odczytów katalogów, nie tysiące
+   * pytań o każdy plik z osobna.
+   */
+  blobFiles(known: ReadonlySet<string>): { missing: number; stray: { files: number; bytes: number } } {
+    const stray = { files: 0, bytes: 0 };
+    let found = 0;
+    const strayAt = (file: string) => {
+      stray.files++;
+      stray.bytes += fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0;
+    };
+    for (const entry of readDir(this.blobDir)) {
+      const dir = path.join(this.blobDir, entry.name);
+      if (!entry.isDirectory()) {
+        strayAt(dir);
+        continue;
+      }
+      for (const file of readDir(dir)) {
+        if (file.isFile() && file.name.startsWith(entry.name) && known.has(file.name)) found++;
+        else if (!file.isDirectory()) strayAt(path.join(dir, file.name));
+      }
+    }
+    return { missing: Math.max(0, known.size - found), stray };
+  }
+
+  /** Wolne i całe miejsce na dysku, na którym leżą dane; `null`, gdy system tego nie podaje. */
+  diskSpace(): { free: number; total: number } | null {
+    try {
+      const stat = fs.statfsSync(this.dataDir);
+      const total = stat.blocks * stat.bsize;
+      return total > 0 ? { free: stat.bavail * stat.bsize, total } : null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+function readDir(dir: string): fs.Dirent[] {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
   }
 }
 

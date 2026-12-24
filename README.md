@@ -153,6 +153,10 @@ pnpm run import onenote ~/notes-html/Notes --data /var/lib/skryba --shelf "Pami�
 
 # Eksport do plików Markdown (np. do repozytorium z kopią).
 pnpm run export --data /var/lib/skryba --out ~/kopia-tekstow
+
+# Ten sam eksport wprost do repozytorium Git, które już masz: wpis w jego historii powstaje tylko
+# wtedy, gdy coś się zmieniło, a --push wysyła je dalej. Skrypt nie zna i nie zapisuje haseł.
+pnpm run export:git --data /var/lib/skryba --repo ~/kopia-tekstow --push
 ```
 
 Eksport całego Dziennika Apple nie zapisuje, do którego dziennika należał wpis,

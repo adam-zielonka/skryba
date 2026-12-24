@@ -1,6 +1,6 @@
 ---
 name: skryba-deploy
-description: Deploy a Skryba release on the machine that hosts it with scripts/deploy-local.sh, verify it, or roll it back. Use for authorized production updates of a self-hosted Skryba. Excludes imports of texts, the GitHub Pages demo build and server administration outside the Skryba service.
+description: Deploy a Skryba release on the machine that hosts it with scripts/deploy-local.sh, verify it, or roll it back; also how to set up the scheduled copy of the library into a private Git repository (apps/server/scripts/export-git.ts with a systemd timer). Use for authorized production updates of a self-hosted Skryba and when the owner asks for the Git copy to be switched on, checked or repaired. Excludes imports of texts, the GitHub Pages demo build and server administration outside the Skryba service.
 ---
 
 # Deploying Skryba on its host
@@ -86,6 +86,130 @@ changes under its own key (`skryba.pending.<tab>` in IndexedDB, plus
 sent yet stay on it unread until a 0.15.0 or newer app is served again. Before
 such a rollback ask the owner to open the app on every device while the newer
 server still runs and wait until nothing is waiting to be sent.
+
+## A copy of the library in a Git repository
+
+Optional, and switched on only when the owner asks for it: the copy holds every
+text in the clear, and with `--push` it leaves the machine.
+
+```
+pnpm run export:git --data <data dir> --repo <directory in a Git repository> [--push]
+```
+
+`apps/server/scripts/export-git.ts` runs the export (`export.ts`: one Markdown
+file per text, a directory per zbiór, texts in the trash left out) into the
+given directory and commits when something changed since the last copy. The
+commit is named after the day and the number of files in it
+(`Kopia biblioteki Skryby z 2026-11-03: 3 zmienione pliki`). It may run while
+the server runs. What it guarantees, and what its test
+(`apps/server/test/export-git.test.ts`) checks:
+
+- It commits only the files the export wrote or removed and the export's own
+  list (`.skryba-export.json`). Other files in the repository stay as they
+  were, staged or not, and files excluded by the repository's `.gitignore` are
+  left out and counted in the output, so a zbiór can be kept out of the copy
+  with one line there.
+- It never creates a repository, changes its settings or stores a password,
+  token or key. `--push` is a plain `git push` with the access the invoking
+  user already has, and it runs on every start with that flag, so a copy that
+  could not be sent goes out with the next run. A failed push exits 1 with the
+  commit kept locally.
+- It refuses a directory that is not a Git work tree, a repository in the
+  middle of a merge or rebase, a detached HEAD, and the repository that holds
+  Skryba's own code (any work tree of it).
+
+The copy is not a backup of the data directory: it has no captures, no photos
+or recordings, no history of versions and no texts from the trash. The backup
+under "Before" stays necessary.
+
+### Setting it up (the owner's steps; do not run them unasked)
+
+1. A private repository for the copy, in a directory only the user that will
+   run the copy can read (`install -d -m 700 <copy repo>`, `git init`). Never
+   the repository with the code, and never a public one.
+2. For sending: a remote and a key that can write to that one repository only
+   (a deploy key), named in the repository's own settings so that nothing has
+   to be set for the user or in the unit:
+   `git -C <copy repo> config core.sshCommand "ssh -i <key file> -o IdentitiesOnly=yes"`.
+   Set `user.name` and `user.email` the same way; without them commits are
+   signed `Skryba <skryba@localhost>`.
+3. The first run by hand, then the first push by hand:
+   `git -C <copy repo> push --set-upstream origin <branch>`. This is the step
+   that ties the branch to the remote and records the host key; the script
+   does neither.
+4. Only then the timer.
+
+### Running it on a schedule
+
+Two unit files, as an example to adapt. They are not part of
+`scripts/deploy-local.sh` and nothing installs them.
+
+```ini
+# /etc/systemd/system/skryba-kopia.service
+[Unit]
+Description=Skryba: kopia biblioteki w repozytorium Git
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# A checkout of this repository with dependencies installed (pnpm install),
+# at the deployed version or newer.
+WorkingDirectory=<checkout>
+ExecStart=/opt/skryba/runtime/node apps/server/scripts/export-git.ts --data /var/lib/skryba --repo <copy repo> --push
+# Without a limit a push that hangs would hold back every later run.
+TimeoutStartSec=15min
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/skryba <copy repo>
+```
+
+```ini
+# /etc/systemd/system/skryba-kopia.timer
+[Unit]
+Description=Skryba: codzienna kopia biblioteki w repozytorium Git
+
+[Timer]
+OnCalendar=*-*-* 03:40:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+`systemctl daemon-reload`, start the service once
+(`systemctl start skryba-kopia.service`) and read its log
+(`journalctl -u skryba-kopia.service`) before `systemctl enable --now
+skryba-kopia.timer`. Afterwards `systemctl list-timers skryba-kopia.timer`
+shows the next run, and a run that failed (export, commit or push) leaves the
+service in the failed state with the reason in its log.
+
+Things that decide whether this works:
+
+- The scripts are TypeScript run from a checkout, not part of the release under
+  `/opt/skryba`: the unit needs a checkout it can read, with `node_modules`.
+  Keep that checkout at the deployed version or newer. Older code skips event
+  types it does not know, and the copy would silently lack what they changed.
+- The export opens the database the way the server does, so its user must be
+  able to write in the data directory (SQLite keeps `-wal` and `-shm` files
+  there even for a reader). As root, as in the example, that holds, and SQLite
+  gives files it creates the owner of the database, so the service user is not
+  locked out (checked with `node:sqlite` on a database owned by another user).
+  The same user must own the copy repository, or Git refuses it as unsafe.
+- `ProtectSystem=strict` makes everything but the two listed directories
+  read-only for the unit. If the checkout or the key lives under a home
+  directory, do not add `ProtectHome=true`.
+- A system service has no `HOME`, so user-level Git settings (name, e-mail,
+  credential helpers) are not read. Keep what the copy needs in the copy
+  repository itself, as in the steps above.
+- Nobody else should commit to the copy's branch on the remote: the script
+  does not pull, and a push that is not a fast-forward fails until someone
+  sorts it out by hand.
+- A release that changes the file format (`workFile` in
+  `packages/core/src/portable.ts`) makes the next copy touch every file once.
 
 ## Pitfalls
 

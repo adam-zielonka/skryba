@@ -7,6 +7,7 @@ import type {
   ServerInfo,
   ServerMessage,
   Snapshot,
+  StorageReport,
 } from "@skryba/core";
 import { type Backend, BackendError, type LinkStatus } from "./types.ts";
 
@@ -156,6 +157,7 @@ export const remoteBackend: Backend = {
   async revisionText(workId, revisionId) {
     return (await request<RevisionText>(`/api/works/${encodeURIComponent(workId)}/revisions/${encodeURIComponent(revisionId)}`)).text;
   },
+  storage: () => request<StorageReport>("/api/storage"),
   uploadBlob: (blob: Blob, name: string) =>
     request<BlobRef>("/api/blobs", {
       method: "POST",

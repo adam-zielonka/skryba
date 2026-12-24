@@ -189,6 +189,33 @@ async function deviceState(page) {
   };
 }
 const hasWaiting = (state) => /[1-9]/.test(state.waiting.replace("Niewysłane zmiany", ""));
+
+/**
+ * Klucze historii wersji zachowanej na urządzeniu, prosto z IndexedDB przeglądarki. Pytanie nie może samo
+ * założyć bazy: pusta baza w tej wersji nie dostałaby już od aplikacji swojego magazynu.
+ */
+const keptKeys = (page) =>
+  page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const request = indexedDB.open("skryba-historia");
+        request.onupgradeneeded = () => request.transaction.abort();
+        request.onerror = () => resolve([]);
+        request.onsuccess = () => {
+          const db = request.result;
+          const all = db.transaction("wersje").objectStore("wersje").getAllKeys();
+          const done = (keys) => {
+            db.close();
+            resolve(keys.map(String));
+          };
+          all.onsuccess = () => done(all.result);
+          all.onerror = () => done([]);
+        };
+      }),
+  );
+const keptTexts = async (page) => (await keptKeys(page)).filter((key) => key.startsWith('["t"')).length;
+const historyRows = (page) => page.locator('aside[aria-label="Historia zmian"] ol > li > button');
+const editorText = (page) => page.evaluate(() => document.querySelector(".cm-content")?.innerText.trim() ?? "");
 const noticeText = (page) => page.evaluate(() => document.querySelector("[data-notice]")?.textContent ?? "");
 
 // ——— Pośrednik, który podmienia Host i nie podaje X-Forwarded-Host ———
@@ -327,6 +354,11 @@ try {
     } catch {
       outcome.read = "zablokowany";
     }
+    try {
+      outcome.storage = `odczyt się udał (${(await fetch(`${target}api/storage`)).status})`;
+    } catch {
+      outcome.storage = "zablokowany";
+    }
     outcome.socket = await new Promise((resolve) => {
       const socket = new WebSocket(`${target.replace("http", "ws")}api/ws?after=0`);
       const timer = setTimeout(() => resolve("bez odpowiedzi"), 5000);
@@ -346,6 +378,7 @@ try {
   const strangerFirst = strangerHandshakes[0] ?? {};
   note("obca strona nie dopisuje zdarzenia", after === before, `żądanie ${tried.post}; numer zdarzenia ${before} → ${after}`);
   note("obca strona nie czyta biblioteki", tried.read === "zablokowany", tried.read);
+  note("obca strona nie czyta zestawienia zajętości dysku", tried.storage === "zablokowany", tried.storage);
   note("obca strona nie otwiera kanału zmian", tried.socket === "odmowa", `${tried.socket}; Origin: ${strangerFirst.origin ?? "brak"}; Sec-Fetch-Site: ${strangerFirst["sec-fetch-site"] ?? "brak"}`);
   note("odmowa zostawia wiersz w dzienniku serwera", /Odmowa: /.test(log), log.match(/Odmowa: [^(]*/)?.[0]?.trim() ?? "");
   // To samo zdarzenie wysłane bez przeglądarki (bez Origin) serwer przyjmuje: powyżej odmówił stronie, nie treści.
@@ -387,6 +420,153 @@ try {
   note("komunikat o zamkniętym kanale znika", !(await noticeText(d1.page)).includes("nie otwiera połączenia"));
   await seesCapture(b1.page, "Zdanie wpisane, gdy pośrednik odcinał zmiany.", 40000);
   note("zmiana zza pośrednika dociera na inne urządzenie po ponownym starcie serwera", true);
+
+  // ——— 6. Historia wersji bez sieci: zostaje na urządzeniu, daje się porównać i przywrócić ———
+  const workId = `historia-${Date.now()}`;
+  const versions = ["Latarnik liczył fale.", "Latarnik liczył fale i mewy.", "Latarnik liczył fale, mewy i statki."];
+  const hour = 3600_000;
+  const written = versions.map((text, index) => ({
+    id: `${workId}-e${index}`,
+    at: new Date(Date.now() - (versions.length - index) * 26 * hour).toISOString(),
+    device: "próba",
+    type: index === 0 ? "work.created" : "work.revised",
+    payload:
+      index === 0
+        ? { workId, revisionId: `${workId}-r0`, title: "Latarnia z próby", shelf: "Próby", date: null, text, origin: "editor" }
+        : { workId, revisionId: `${workId}-r${index}`, baseRevisionId: `${workId}-r${index - 1}`, text, origin: "editor" },
+  }));
+  const seeded = await (await fetch(`${app}api/events`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ events: written }) })).json();
+  note("serwer przyjmuje tekst z trzema wersjami", (seeded.accepted ?? []).length === 3, JSON.stringify(seeded.rejected ?? []));
+
+  const E = await device({ width: 1440, height: 900 });
+  const e1 = await open(E, "urządzenie E");
+  await until("kanał zmian na urządzeniu E", async () => e1.opened.includes(101));
+  await until("tekst z próby w bibliotece urządzenia E", async () => {
+    await goto(e1.page, `#/w/${workId}`);
+    return (await editorText(e1.page)).includes("statki");
+  });
+  // Historia idzie na urządzenie po cichu, chwilę po otwarciu tekstu.
+  await until("historia tekstu w IndexedDB", async () => (await keptTexts(e1.page)) >= 3, 20000);
+  note("po otwarciu tekstu przy połączeniu jego historia jest w IndexedDB urządzenia", true, `klucze: ${(await keptKeys(e1.page)).length}`);
+
+  await E.setOffline(true);
+  await e1.page.reload();
+  await e1.page.getByRole("button", { name: "Nowy zapisek", exact: true }).first().waitFor({ timeout: 10000 });
+  await until("edytor po przeładowaniu bez sieci", async () => (await editorText(e1.page)).includes("statki"));
+  await e1.page.getByRole("button", { name: "Historia", exact: true }).click();
+  await until("lista wersji bez sieci", async () => (await historyRows(e1.page).count()) === 3);
+  const offlineHint = await e1.page.locator('aside[aria-label="Historia zmian"]').innerText();
+  note("bez sieci, po przeładowaniu strony, panel pokazuje wersje zachowane na urządzeniu", offlineHint.includes("Bez połączenia z serwerem: to wersje zachowane na tym urządzeniu."), offlineHint.split("\n")[1]?.slice(0, 90) ?? "");
+  note("żadna z zachowanych wersji nie jest oznaczona jako brakująca", !offlineHint.includes("treści nie ma na tym urządzeniu") && !offlineHint.includes("Na liście brakuje"));
+
+  await historyRows(e1.page).filter({ hasText: "5 słów" }).click();
+  await until("porównanie wersji bez sieci", async () => (await e1.page.locator(".diff ins").count()) > 0);
+  const added = (await e1.page.locator(".diff ins").allInnerTexts()).join("");
+  note("porównanie pokazuje, co dopisała wybrana wersja", added.includes("i mewy"), added.trim());
+
+  // Druga karta tej samej przeglądarki widzi tę samą historię: baza jest wspólna.
+  const e2 = await open(E, "urządzenie E, druga karta");
+  await until("tekst w drugiej karcie", async () => {
+    await goto(e2.page, `#/w/${workId}`);
+    return (await editorText(e2.page)).includes("statki");
+  });
+  await e2.page.getByRole("button", { name: "Historia", exact: true }).click();
+  await until("lista wersji w drugiej karcie", async () => (await historyRows(e2.page).count()) === 3);
+  note("druga karta bez sieci pokazuje tę samą zachowaną historię", true);
+  await e2.page.close();
+
+  await historyRows(e1.page).filter({ hasText: "3 słowa" }).click();
+  await until("treść pierwszej wersji", async () => (await e1.page.locator(".diff").innerText()).includes("Latarnik liczył fale."));
+  await e1.page.getByRole("button", { name: "Przywróć", exact: true }).click();
+  await until("przywrócona treść w edytorze", async () => (await editorText(e1.page)) === versions[0]);
+  await until("przywrócona wersja na liście", async () => (await historyRows(e1.page).count()) === 4);
+  const queued = await historyRows(e1.page).first().innerText();
+  note("przywrócona bez sieci wersja czeka w kolejce i jest w historii od razu", queued.includes("czeka na wysłanie") && queued.includes("przywrócenie"), queued.replace(/\s+/g, " "));
+
+  await E.setOffline(false);
+  const onServer = await until(
+    "przywrócona wersja na serwerze",
+    async () => {
+      const list = (await (await fetch(`${app}api/works/${encodeURIComponent(workId)}/revisions`)).json()).revisions ?? [];
+      return list.length === 4 && list[0].origin === "restore" ? list : null;
+    },
+    40000,
+  );
+  const restored = await (await fetch(`${app}api/works/${encodeURIComponent(workId)}/revisions/${encodeURIComponent(onServer[0].id)}`)).json();
+  note("po powrocie sieci przywrócona wersja dociera na serwer zwykłą kolejką", restored.text === versions[0], `wersji na serwerze: ${onServer.length}`);
+  await until("wersja potwierdzona na liście", async () => !(await historyRows(e1.page).first().innerText()).includes("czeka na wysłanie"), 20000);
+  // Wersja, którą urządzenie samo wysłało, wraca kanałem na żywo i zostaje na nim razem z treścią.
+  const keptAfter = await until("przywrócona wersja zachowana na urządzeniu", async () => ((await keptTexts(e1.page)) >= 4 ? keptTexts(e1.page) : null), 20000);
+  note("wersja wysłana z tego urządzenia zostaje na nim bez pytania serwera", keptAfter === 4, `treści w IndexedDB: ${keptAfter}`);
+
+  await goto(e1.page, "#/ustawienia/urzadzenie");
+  const row = e1.page.getByText("Historia wersji bez sieci", { exact: true }).locator("xpath=ancestor::div[2]");
+  await until("wiersz o historii w ustawieniach", async () => (await row.innerText()).includes("Teraz: 1 tekst, 4 wersje"));
+  const before6 = (await row.innerText()).replace(/\s+/g, " ");
+  await row.getByRole("button", { name: "Wyczyść", exact: true }).click();
+  await until("potwierdzenie wyczyszczenia", async () => (await row.innerText()).includes("Wyczyszczono."));
+  const left = await keptKeys(e1.page);
+  note("Ustawienia → To urządzenie podają rozmiar historii i czyszczą ją z IndexedDB", left.length === 0 && /Teraz: 1 tekst, \d+ wersj/.test(before6), `${before6.match(/Teraz:[^.]*\./)?.[0] ?? ""} po wyczyszczeniu kluczy: ${left.length}`);
+  await e1.page.keyboard.press("Escape");
+  await E.close();
+
+  // ——— 7. Miejsce na dysku: serwer liczy dziennik i załączniki, przeglądarka to urządzenie ———
+  const upload = async (mime, bytes, name) => (await fetch(`${app}api/blobs`, { method: "POST", headers: { "content-type": mime, "x-filename": name }, body: bytes })).json();
+  // Najmniejszy prawdziwy obrazek (jeden punkt) i wymyślone bajty zamiast nagrania.
+  const photo = await upload("image/png", Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64"), "kartka.png");
+  const sound = await upload("audio/webm", Buffer.alloc(3000, 7), "nagranie.webm");
+  const stamp = Date.now();
+  const event = (n, type, payload) => ({ id: `miejsce-${stamp}-${n}`, at: new Date().toISOString(), device: "próba", type, payload });
+  const attached = await (
+    await fetch(`${app}api/events`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        events: [
+          event(1, "capture.added", { captureId: `kartka-${stamp}`, kind: "photo", text: "", blobs: [photo] }),
+          event(2, "capture.added", { captureId: `nagranie-${stamp}`, kind: "audio", text: "", blobs: [sound] }),
+          event(3, "capture.discarded", { captureId: `nagranie-${stamp}` }),
+        ],
+      }),
+    })
+  ).json();
+  note("serwer przyjmuje zdjęcie i nagranie z zapiskami", (attached.accepted ?? []).length === 3 && photo.size > 0 && sound.size === 3000, JSON.stringify(attached.rejected ?? []));
+  // Serwer bez Claude sam dopisuje do zapisków, że nie ma ich czym przepisać: liczby czytamy, gdy dziennik ucichnie.
+  let settled = await seq();
+  await until("cisza w dzienniku serwera", async () => {
+    await sleep(700);
+    const now = await seq();
+    const quiet = now === settled;
+    settled = now;
+    return quiet;
+  });
+  const report = await (await fetch(`${app}api/storage`)).json();
+  const share = (kind, state) => report.attachments.find((line) => line.kind === kind && line.state === state) ?? { files: 0, bytes: 0 };
+  note(
+    "serwer liczy zdarzenia, rozmiar dziennika i załączniki według rodzaju i losu zapisku",
+    report.log.events === settled && report.log.bytes > 0 && report.log.revisions >= 4 && share("photo", "waiting").files === 1 && share("photo", "waiting").bytes === photo.size && share("recording", "discarded").bytes === 3000 && report.attachments.length === 2 && report.files.missing === 0 && report.files.stray.files === 0,
+    `zdarzeń ${report.log.events}, dziennik ${report.log.bytes} B, wersji ${report.log.revisions}, załączniki ${JSON.stringify(report.attachments)}`,
+  );
+  note("serwer podaje wolne miejsce na dysku z danymi", report.disk !== null && report.disk.total >= report.disk.free && report.disk.free > 0, JSON.stringify(report.disk));
+
+  await goto(a1.page, "#/ustawienia/biblioteka");
+  const disk = a1.page.locator("section", { has: a1.page.getByRole("heading", { name: "Miejsce na dysku" }) });
+  const diskText = async () => (await disk.innerText()).replace(/\s+/g, " ");
+  await until("zestawienie zajętości w ustawieniach", async () => (await diskText()).includes("Zdjęcia i nagrania"));
+  const shown = await diskText();
+  note("Ustawienia → Biblioteka pokazują liczby prawdziwego serwera", new RegExp(`: ${settled} zdarze`).test(shown) && shown.includes("2 pliki na serwerze") && /Czeka w Zebranych 1 plik /.test(shown) && /Odrzucony 1 plik /.test(shown) && /Zdjęcia 1 plik /.test(shown) && /Nagrania 1 plik 2,9 kB/.test(shown) && shown.includes("Wolne miejsce na serwerze"), shown.match(/Wszystkie teksty[^.]*\./)?.[0] ?? shown.slice(0, 120));
+  const own = shown.match(/To urządzenie.*?(\d[\d,]* (?:B|kB|MB|GB)) Szczegóły/)?.[1] ?? "";
+  note("przeglądarka podaje, ile miejsca Skryba zajmuje na tym urządzeniu", own !== "" && own !== "0 B" && shown.includes("Przeglądarka pozwala na") && shown.includes("Wszystkie zmiany są na serwerze."), own);
+
+  // „Odśwież” pyta serwer jeszcze raz: zdarzenie dopisane obok jest w liczbach dopiero po naciśnięciu.
+  const one = await (await fetch(`${app}api/events`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ events: [event(4, "capture.added", { captureId: `dopisek-${stamp}`, kind: "text", text: "Zdanie dopisane po zestawieniu.", blobs: [] })] }) })).json();
+  await sleep(1200);
+  const stale = (await diskText()).includes(`: ${settled} zdarze`);
+  await disk.getByRole("button", { name: "Odśwież", exact: true }).click();
+  const fresh = await seq();
+  await until("odświeżone liczby", async () => new RegExp(`: ${fresh} zdarze`).test(await diskText()));
+  note("„Odśwież” pyta serwer jeszcze raz, a zestawienie samo niczego nie zmienia", (one.accepted ?? []).length === 1 && stale && fresh === settled + 1 && (await seq()) === fresh, `zdarzeń ${settled} → ${fresh}`);
+  await a1.page.keyboard.press("Escape");
 
   for (const [label, errors] of consoles) {
     // Zerwane połączenia są częścią próby; liczą się błędy samej aplikacji.

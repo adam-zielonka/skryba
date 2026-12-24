@@ -43,6 +43,7 @@ import {
   type Library,
   REMINDER_FILE,
   type ShelfView,
+  type StorageReport,
   aiBudget,
   aiChoice,
   aiStats,
@@ -74,10 +75,14 @@ import { KIND_ICON, ShelfMenuButton } from "../components/shelf.tsx";
 import { deviceName, setDeviceName } from "../device.ts";
 import { act, today } from "../lib/actions.ts";
 import { markBudgetTold } from "../lib/budget.ts";
+import { formatBytes } from "../lib/bytes.ts";
 import { saveFile } from "../lib/download.ts";
 import { libraryArchive } from "../lib/files.ts";
 import { useShell } from "../shell/context.ts";
-import { formatRelative, plural } from "../lib/history.ts";
+import { BackendError } from "../backend/types.ts";
+import { formatRelative, plural, pluralForm } from "../lib/history.ts";
+import type { KeptUsage } from "../lib/kept.ts";
+import { type StorageLine, deviceStorage, summarizeStorage } from "../lib/storage.ts";
 import { KIND_META, titleOf } from "../lib/meta.ts";
 import snowballLicense from "../../../../LICENSES/snowball.txt?raw";
 import { DEFAULT_PREFS, FONTS, LIMITS, PALETTES, type Palette, resetTypography, setPrefs, usePrefs } from "../lib/prefs.ts";
@@ -98,8 +103,8 @@ interface SectionMeta {
 const SECTIONS: SectionMeta[] = [
   { id: "wyglad", label: "Wygląd", icon: PaletteIcon, group: "Aplikacja", keywords: "motyw jasny ciemny papier przy świecy paleta kolor akcent" },
   { id: "pisanie", label: "Pisanie", icon: Type, group: "Aplikacja", keywords: "krój pisma czcionka font rozmiar tekstu szerokość kolumny interlinia pisownia typografia cudzysłowy myślnik pauza wielokropek dzienny tygodniowy miesięczny cel słów dni wolne weekend seria ściąga markdown skróty klawiszowe klawiatura pomoc nagłówek kursywa pogrubienie lista cytat" },
-  { id: "urzadzenie", label: "To urządzenie", icon: MonitorSmartphone, group: "Aplikacja", keywords: "nazwa urządzenia synchronizacja połączenie niewysłane zmiany offline" },
-  { id: "biblioteka", label: "Biblioteka", icon: LibraryBig, group: "Warsztat", keywords: "zbiory książki dzienniki teczki liczba tekstów słów rodzaj zbioru kopia zapasowa pobierz bibliotekę eksport import wgraj pliki archiwum zip markdown word docx" },
+  { id: "urzadzenie", label: "To urządzenie", icon: MonitorSmartphone, group: "Aplikacja", keywords: "nazwa urządzenia synchronizacja połączenie niewysłane zmiany offline historia wersji bez sieci miejsce wyczyść" },
+  { id: "biblioteka", label: "Biblioteka", icon: LibraryBig, group: "Warsztat", keywords: "zbiory książki dzienniki teczki liczba tekstów słów rodzaj zbioru kopia zapasowa pobierz bibliotekę eksport import wgraj pliki archiwum zip markdown word docx miejsce na dysku zajętość rozmiar bazy zdjęcia nagrania załączniki" },
   { id: "claude", label: "Claude i dyktowanie", icon: Sparkles, group: "Warsztat", keywords: "claude api klucz model rozumowanie namysł haiku sonnet opus fable korekta słownik spójność zdjęcia przepisywanie nagrań whisper zużycie koszt próg wydatków budżet limit kosztów dolary ostrzeżenie logowanie konto" },
   { id: "kosz", label: "Kosz", icon: Trash, group: "Warsztat", keywords: "usunięte teksty odrzucone zapiski zebrane przywróć" },
   { id: "o-projekcie", label: "O projekcie", icon: Info, group: "Skryba", keywords: "wersja aktualizacja aktualizacje sprawdź nowa wersja prywatność serwer licencja licencje snowball wolne oprogramowanie kod źródłowy github historia zmian błąd pomysł wersja pokazowa" },
@@ -625,11 +630,68 @@ function Device() {
       <Row title="Niewysłane zmiany" hint={pendingCount > 0 ? "Nie czyść danych przeglądarki, dopóki się nie wyślą." : "Wszystkie zmiany są na serwerze."}>
         <span className="text-sm font-medium tabular-nums">{pendingCount}</span>
       </Row>
+      <KeptHistoryRow />
       <Row
         title="Wejście z innych aplikacji"
         hint="Skryba zainstalowana na Androidzie, a na komputerze z Chrome albo Edge, staje w systemowym „Udostępnij”, jeśli system na to pozwala: zaznaczony tekst albo adres strony otwiera okno nowego zapisku, a zapisek powstaje dopiero po „Zapisz w Zebranych”. Pod ikoną są też skróty do nowego zapisku, Zebranych i wyszukiwania. iPhone nie daje stronom takiej możliwości."
       />
     </Group>
+  );
+}
+
+/**
+ * Historia wersji zachowana na urządzeniu (`lib/kept.ts`): ile zajmuje i przycisk, który ją czyści.
+ * To kopia podręczna; na serwerze historia jest zawsze cała, więc czyszczenie niczego autorowi nie zabiera,
+ * poza tym, co miał pod ręką bez sieci.
+ */
+function KeptHistoryRow() {
+  const online = useSync().link === "online";
+  const [usage, setUsage] = useState<KeptUsage | null>(null);
+  const [status, setStatus] = useState("");
+  /** Bez połączenia wyczyszczonej historii nie da się pobrać z powrotem, więc przycisk pyta drugi raz. */
+  const [sure, setSure] = useState(false);
+  useEffect(() => {
+    let closed = false;
+    void sync()
+      .history.usage()
+      .then((next) => {
+        if (!closed) setUsage(next);
+      });
+    return () => {
+      closed = true;
+    };
+  }, []);
+  const empty = usage !== null && usage.works === 0 && usage.versions === 0;
+  const clear = async () => {
+    if (!online && !sure) {
+      setSure(true);
+      setStatus("Bez połączenia z serwerem nie da się jej pobrać z powrotem. Naciśnij jeszcze raz, żeby wyczyścić mimo to.");
+      return;
+    }
+    await sync().history.forget();
+    const left = await sync().history.usage();
+    setUsage(left);
+    setSure(false);
+    setStatus(
+      left.works === 0 && left.versions === 0
+        ? "Wyczyszczono. Historia zbierze się od nowa z tekstów otwieranych przy połączeniu."
+        : "Przeglądarka nie dała wyczyścić wszystkiego.",
+    );
+  };
+  const counts = usage && !empty ? ` Teraz: ${plural(usage.works, "tekst", "teksty", "tekstów")}, ${plural(usage.versions, "wersja", "wersje", "wersji")} z treścią.` : "";
+  const where = !usage?.volatile ? "" : sync().backend.demo ? " W wersji pokazowej zostaje tylko do zamknięcia karty." : " W tej przeglądarce zostaje tylko do zamknięcia karty.";
+  const refused = usage?.refused ? ` Przeglądarka nie zapisała ostatnio historii na tym urządzeniu (${usage.refused}).` : "";
+  return (
+    <Row
+      title="Historia wersji bez sieci"
+      hint={`Historia tekstu otwieranego przy połączeniu zostaje na tym urządzeniu, żeby dało się ją czytać, porównywać i przywracać wersje także bez sieci. Na serwerze jest zawsze cała; tutaj teksty najdawniej otwierane ustępują miejsca same.${counts}${where}${refused}`}
+      status={status}
+    >
+      <span className="text-sm font-medium tabular-nums">{usage ? formatBytes(usage.bytes) : "…"}</span>
+      <Button variant="outline" size="sm" onClick={() => void clear()} disabled={!usage || empty}>
+        {sure ? "Wyczyść mimo to" : "Wyczyść"}
+      </Button>
+    </Row>
   );
 }
 
@@ -687,7 +749,190 @@ function LibrarySection({ library, shelves }: { library: Library; shelves: Shelf
           </Button>
         </Row>
       </Group>
+      <StorageGroup />
     </>
+  );
+}
+
+/** Liczba z odstępami między tysiącami i rzeczownik w dobrej formie: „18 404 zdarzenia”. */
+const counted = (n: number, one: string, few: string, many: string) => `${formatCount(n)} ${pluralForm(n, one, few, many)}`;
+const filesOf = (n: number) => counted(n, "plik", "pliki", "plików");
+
+function storageError(error: unknown): string {
+  // Serwer sprzed tego wydania odpowiada na nieznany adres kodem 404.
+  if (error instanceof BackendError && error.status === 404) return "Serwer w tej wersji nie podaje jeszcze, ile miejsca zajmuje biblioteka.";
+  if (error instanceof BackendError) return error.message;
+  return "Serwer nie podał, ile miejsca zajmuje biblioteka.";
+}
+
+/**
+ * Miejsce na dysku: liczby z serwera (`GET /api/storage`) i to, co o tym urządzeniu mówi przeglądarka.
+ * Wyłącznie do czytania: nic stąd nie znika, a przycisk tylko pyta jeszcze raz.
+ */
+function StorageGroup() {
+  const { link, pendingCount } = useSync();
+  const online = link === "online";
+  const [server, setServer] = useState<{ report: StorageReport } | { error: string } | null>(null);
+  const [loading, setLoading] = useState(false);
+  /** `undefined`, dopóki przeglądarka nie odpowie; `null`, gdy nie podaje zajętości. */
+  const [device, setDevice] = useState<{ usage: number; quota: number | null } | null | undefined>(undefined);
+  const [asked, setAsked] = useState(0);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `asked` to prośba autora o ponowne policzenie
+  useEffect(() => {
+    let closed = false;
+    void deviceStorage().then((next) => {
+      if (!closed) setDevice(next);
+    });
+    return () => {
+      closed = true;
+    };
+  }, [asked]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: jak wyżej
+  useEffect(() => {
+    if (!online) return;
+    let closed = false;
+    setLoading(true);
+    Promise.resolve()
+      .then(() => sync().backend.storage())
+      .then(
+        (report) => {
+          if (!closed) setServer({ report });
+        },
+        (error: unknown) => {
+          if (!closed) setServer({ error: storageError(error) });
+        },
+      )
+      .finally(() => {
+        if (!closed) setLoading(false);
+      });
+    return () => {
+      closed = true;
+    };
+  }, [online, asked]);
+
+  const report = server && "report" in server ? server.report : null;
+  const summary = useMemo(() => (report ? summarizeStorage(report) : null), [report]);
+  const state = (key: string) => summary?.states.find((line) => line.key === key)?.files ?? 0;
+  const waiting = pendingCount > 0 ? ` ${pendingCount} ${pluralForm(pendingCount, "zmiana czeka", "zmiany czekają", "zmian czeka")} na wysłanie.` : " Wszystkie zmiany są na serwerze.";
+  const value = "text-sm font-medium tabular-nums whitespace-nowrap";
+  return (
+    <Group
+      title="Miejsce na dysku"
+      action={
+        <Button variant="ghost" size="sm" onClick={() => setAsked((n) => n + 1)} disabled={!online || loading}>
+          <RefreshCw /> Odśwież
+        </Button>
+      }
+    >
+      {!report && (
+        <Row
+          title="Serwer"
+          status={
+            server && "error" in server
+              ? server.error
+              : online
+                ? "Pytam serwer, ile miejsca zajmuje biblioteka…"
+                : "Brak połączenia z serwerem. Liczby z serwera pojawią się, gdy wróci."
+          }
+        />
+      )}
+      {report && summary && (
+        <>
+          <Row
+            title="Dziennik zdarzeń"
+            hint={`Wszystkie teksty razem z całą historią wersji: ${counted(report.log.events, "zdarzenie", "zdarzenia", "zdarzeń")}, w tym ${counted(report.log.revisions, "wersja tekstu", "wersje tekstów", "wersji tekstów")}.${sync().backend.demo ? " W wersji pokazowej liczby z serwera są przykładowe." : ""}`}
+          >
+            <span className={value}>{formatBytes(report.log.bytes)}</span>
+          </Row>
+          <div className="px-4 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
+              <div className="min-w-0 flex-1 basis-56">
+                <p className="text-sm font-medium">Zdjęcia i nagrania</p>
+                <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-muted-foreground">
+                  {summary.total.files === 0
+                    ? "Na serwerze nie ma żadnych zdjęć ani nagrań."
+                    : `${filesOf(summary.total.files)} na serwerze. Zostają tam także po odrzuceniu zapisku: nic nie jest usuwane.`}
+                </p>
+              </div>
+              <span className={value}>{formatBytes(summary.total.bytes)}</span>
+            </div>
+            {summary.total.files > 0 && (
+              // Nazwa w atrybucie, nie w ukrytym podpisie: element ukryty przez `sr-only` jest pozycjonowany względem
+              // całego okna ustawień i na telefonie robi z niego warstwę, którą przeglądarka umie przewinąć.
+              <table aria-label="Zdjęcia i nagrania na serwerze: liczba plików i rozmiar" className="mt-2 w-full text-[0.8125rem]">
+                <StorageLines title="Według rodzaju" lines={summary.kinds} />
+                <StorageLines title="Według tego, co się stało z zapiskiem" lines={summary.states} />
+              </table>
+            )}
+            {(state("text") > 0 || state("loose") > 0 || report.files.missing > 0 || report.files.stray.files > 0) && (
+              <div className="mt-2 flex flex-col gap-1 text-[0.8125rem] leading-relaxed text-muted-foreground">
+                {state("text") > 0 && <p>„W treści tekstu” to zdjęcia wstawione do wpisów przy imporcie: nie mają zapisku, ale tekst je pokazuje.</p>}
+                {state("loose") > 0 && (
+                  <p>„Bez zapisku” znaczy, że na plik nie wskazuje dziś żaden zapisek ani bieżąca treść tekstu. Starszych wersji tekstów to zestawienie nie sprawdza.</p>
+                )}
+                {report.files.missing > 0 && (
+                  <p className="text-warn">
+                    Na dysku serwera brakuje {filesOf(report.files.missing)}, o których wie dziennik: takie zdjęcie albo nagranie się nie otworzy.
+                  </p>
+                )}
+                {report.files.stray.files > 0 && (
+                  <p>
+                    Poza tym w katalogu załączników {pluralForm(report.files.stray.files, "leży", "leżą", "leży")} {filesOf(report.files.stray.files)} ({formatBytes(report.files.stray.bytes)}), o których dziennik nie
+                    wie.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+          {report.disk && (
+            <Row title="Wolne miejsce na serwerze" hint="Na dysku, na którym serwer trzyma bibliotekę.">
+              <span className={value}>
+                {formatBytes(report.disk.free)} z {formatBytes(report.disk.total)}
+              </span>
+            </Row>
+          )}
+        </>
+      )}
+      <Row
+        title="To urządzenie"
+        hint={
+          device === null
+            ? `Ta przeglądarka nie podaje, ile miejsca zajmuje u niej Skryba.${waiting}`
+            : `Kopia biblioteki do pracy bez sieci, zmiany, które czekają na wysłanie, i zachowana historia wersji.${device?.quota ? ` Przeglądarka pozwala na ${formatBytes(device.quota)}.` : ""}${waiting}`
+        }
+      >
+        <span className={value}>{device ? formatBytes(device.usage) : device === null ? "—" : "…"}</span>
+        <Button asChild variant="outline" size="sm">
+          <a href={href({ name: "settings", section: "urzadzenie" })}>
+            <MonitorSmartphone /> Szczegóły
+          </a>
+        </Button>
+      </Row>
+    </Group>
+  );
+}
+
+/** Część zestawienia załączników: nagłówek i wiersze z liczbą plików i rozmiarem. */
+function StorageLines({ title, lines }: { title: string; lines: StorageLine[] }) {
+  return (
+    <tbody>
+      <tr>
+        <th colSpan={3} scope="rowgroup" className="pt-2 pb-1 text-left text-xs font-medium text-muted-foreground">
+          {title}
+        </th>
+      </tr>
+      {lines.map((line) => (
+        <tr key={line.key}>
+          <th scope="row" className="py-1 pr-3 text-left font-normal">
+            {line.label}
+          </th>
+          <td className="py-1 pr-3 text-right whitespace-nowrap text-muted-foreground tabular-nums">{line.files > 0 ? filesOf(line.files) : "brak"}</td>
+          <td className="w-[4.75rem] py-1 text-right whitespace-nowrap tabular-nums">{line.files > 0 ? formatBytes(line.bytes) : ""}</td>
+        </tr>
+      ))}
+    </tbody>
   );
 }
 

@@ -5,8 +5,11 @@
  *   PLAYWRIGHT_CORE=/ścieżka/do/node_modules/playwright-core \
  *     node .agents/skills/skryba-visual-check/scripts/shoot.mjs <katalog-wyjściowy> '<zadania JSON>'
  *
- * Najpierw `pnpm build:demo`. Zadanie: { name, hash?, w?, h?, dark?, prefs?, steps? }.
- * Krok: { click, role? } | { fill, text } | { press } | { files, path } | { hover, at? } | { scroll, y? } | { into } | { go } | { wait }.
+ * Najpierw `pnpm build:demo`. Zadanie: { name, hash?, w?, h?, dark?, prefs?, dataSaver?, steps? }.
+ * Krok: { click, role? } | { tap, nth? } | { fill, text } | { press } | { files, path } | { hover, at? } |
+ * { scroll, y? } | { into } | { go } | { offline } | { wait }. `tap` naciska element wskazany selektorem CSS,
+ * `go` zmienia adres bez przeładowania strony (wersja pokazowa trzyma stan w pamięci), `offline` odcina albo
+ * przywraca sieć, a `dataSaver` udaje przeglądarkę z włączonym oszczędzaniem danych.
  * Dla każdego zadania wypisuje, czy strona wystaje w poziomie i czy konsola zgłosiła błędy.
  */
 import { readFile } from "node:fs/promises";
@@ -69,11 +72,13 @@ for (const job of JSON.parse(jobsJson)) {
   page.on("console", (message) => message.type() === "error" && errors.push(message.text()));
   // Ustawienia urządzenia (paleta, skład tekstu) trzyma localStorage pod kluczem skryba.prefs.
   if (job.prefs) await page.addInitScript((prefs) => localStorage.setItem("skryba.prefs", prefs), JSON.stringify(job.prefs));
+  if (job.dataSaver) await page.addInitScript(() => Object.defineProperty(navigator, "connection", { get: () => ({ saveData: true }) }));
   await page.goto(base + (job.hash ?? ""));
   await page.waitForTimeout(900);
   let filled = null;
   for (const step of job.steps ?? []) {
     if (step.click) await page.getByRole(step.role ?? "button", { name: step.click, exact: true }).first().click();
+    if (step.tap) await page.locator(step.tap).nth(step.nth ?? 0).click();
     // Wpisuje tekst do pola i wychodzi z niego: pola ustawień zapisują się przy wyjściu.
     if (step.fill) {
       filled = page.locator(step.fill).first();
@@ -85,6 +90,7 @@ for (const job of JSON.parse(jobsJson)) {
       if (filled) await filled.focus();
       await page.keyboard.press(step.press);
     }
+    if (step.offline !== undefined) await context.setOffline(Boolean(step.offline));
     if (step.files) await page.locator(step.files).first().setInputFiles(step.path);
     if (step.hover) await page.locator(step.hover).first().hover({ position: step.at });
     if (step.scroll) await page.locator(step.scroll).first().evaluate((element, y) => element.scrollTo(0, y), step.y ?? 99999);

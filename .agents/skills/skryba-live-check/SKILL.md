@@ -1,6 +1,6 @@
 ---
 name: skryba-live-check
-description: Run the built Skryba server on an empty temporary library and drive the real web app in a headless browser - two devices syncing, work without network across a page reload, two tabs of one browser, a foreign page being refused, a proxy that rewrites Host, and a device moving from the previous release to the new one with unsent changes. Use before a release that touches how changes travel or are kept on the device (apps/web/src/sync.ts, backend/remote.ts, the service worker settings, apps/server/src/http.ts, live.ts, engine.ts or lock.ts), and when asked whether sync, offline work, an upgrade or the same-origin rule really work in a browser. Not a replacement for the test suite, for the visual check of the demo build, or for the rehearsal on a copy of production data before a deploy.
+description: Run the built Skryba server on an empty temporary library and drive the real web app in a headless browser - two devices syncing, work without network across a page reload, two tabs of one browser, a foreign page being refused, a proxy that rewrites Host, the history of a text read and restored without network, the disk-space report, and a device moving from the previous release to the new one with unsent changes. Use before a release that touches how changes travel or are kept on the device (apps/web/src/sync.ts, lib/kept.ts, backend/remote.ts, the service worker settings, apps/server/src/http.ts, live.ts, engine.ts or lock.ts), and when asked whether sync, offline work, an upgrade or the same-origin rule really work in a browser. Not a replacement for the test suite, for the visual check of the demo build, or for the rehearsal on a copy of production data before a deploy.
 ---
 
 # Trying the real server with a real browser
@@ -54,12 +54,27 @@ after a failure.
    the remaining tab sends both. Both devices end with the same captures and
    no duplicates.
 4. A page from another origin can neither add an event (a no-preflight POST),
-   nor read the library, nor open the live channel, and the refusal leaves an
-   `Odmowa:` line in the server log.
+   nor read the library or the disk-space report, nor open the live channel,
+   and the refusal leaves an `Odmowa:` line in the server log.
 5. A proxy that rewrites `Host` and sends no `X-Forwarded-Host`: the app says
    the server answers but does not open the connection, the sidebar does not
    call it a missing network, the change waits on the device; after a restart
    with `SKRYBA_PUBLIC_HOST` the same page connects and sends it.
+6. History of a text without network: a text with three versions is opened
+   online, its history lands in the device's IndexedDB (database
+   `skryba-historia`, read by the script without creating it), and after a
+   reload without network the panel lists the kept versions, compares them, a
+   second tab shows the same history, and a restored version waits in the
+   normal queue, reaches the server when the network returns and is itself
+   kept on the device. Ustawienia → To urządzenie reports the size and
+   „Wyczyść” empties the database.
+7. Disk space: a photo and a recording are uploaded, the recording's capture
+   is discarded, and `GET /api/storage` of the built server counts the events,
+   the size of the database, both files by kind and by what happened to their
+   capture, and the free space of the disk. Ustawienia → Biblioteka shows the
+   same numbers together with what this browser reports for the device
+   (`navigator.storage.estimate()`), and „Odśwież” asks again without adding
+   anything to the log.
 
 When a scenario here changes meaning (a renamed button, a new notice text),
 update the script in the same change; it finds elements by their Polish labels.

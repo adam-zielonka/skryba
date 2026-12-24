@@ -24,7 +24,7 @@ it has installed; the repository does not depend on it, so point
 `PLAYWRIGHT_CORE` at a copy that exists on the machine. Write screenshots to a
 temporary directory, not into the repository.
 
-A job is `{ "name", "hash", "w", "h", "dark", "prefs", "steps" }`:
+A job is `{ "name", "hash", "w", "h", "dark", "prefs", "dataSaver", "steps" }`:
 
 - `hash` is the route, for example `#/statystyki`, `#/ustawienia/pisanie`,
   `#/zebrane`, `#/z/<collection>`; routes are in `apps/web/src/lib/router.ts`.
@@ -32,18 +32,30 @@ A job is `{ "name", "hash", "w", "h", "dark", "prefs", "steps" }`:
   headers, 360×740.
 - `prefs` presets device settings (palette, editor font and size).
 - `steps` run in order: `{ "click": "accessible name", "role": "button" }`
-  (toggle items are `radio`, tabs are `tab`), `{ "fill": "css selector",
-  "text": "5" }` (types into a field and leaves it, because settings fields
-  save on leaving), `{ "press": "Control+Enter" }` (a key, sent to the field
-  filled last), `{ "files": "css selector", "path": "file" }` for file
-  inputs, `{ "hover": "css selector" }`,
-  `{ "scroll": "css selector", "y": 800 }`, `{ "into": "css selector" }`
-  (scrolls that element to the middle of the screen, whatever container holds
-  it: the settings and statistics windows have two scrolling areas, so a
-  container selector easily picks the wrong one), `{ "go": "#/statystyki" }`
-  (moves to another route without reloading, so what earlier steps changed in
-  the demo library stays), `{ "wait": 3000 }`. A step may carry its own
-  `"wait"` (milliseconds after it), for an answer that takes a moment.
+  (toggle items are `radio`, tabs are `tab`), `{ "tap": "css selector",
+  "nth": 1 }` to click an element without a stable name (a row of the history
+  list), `{ "fill": "css selector", "text": "5" }` (types into a field and
+  leaves it, because settings fields save on leaving),
+  `{ "press": "Control+Enter" }` (a key, sent to the field filled last),
+  `{ "files": "css selector", "path": "file" }` for file inputs,
+  `{ "hover": "css selector" }`, `{ "scroll": "css selector", "y": 800 }`,
+  `{ "into": "css selector" }` (scrolls that element to the middle of the
+  screen, whatever container holds it: the settings and statistics windows
+  have two scrolling areas, so a container selector easily picks the wrong
+  one), `{ "go": "#/statystyki" }` (moves to another route without reloading:
+  the demo keeps its state in memory, so what earlier steps changed stays and
+  a reload starts over), `{ "offline": true }` to cut the network and `false`
+  to bring it back, `{ "wait": 3000 }`. A step may carry its own `"wait"`
+  (milliseconds after it), for an answer that takes a moment.
+- `dataSaver` makes the browser report the data-saver setting: the app then
+  keeps the list of a text's versions on the device but not their texts, which
+  is how to see a history with versions missing.
+
+States without network work in the demo because its fake server follows the
+browser: with the network cut, sending and reading history fail as they would
+against a real server. The history of a text reaches the device a second and
+a half after the text is opened online, so wait about three seconds before
+cutting the network.
 
 Each line of output says whether the page overflows horizontally and whether
 the console reported errors; the exit code is non-zero when either happened.
@@ -70,7 +82,7 @@ pnpm build:demo
 export PLAYWRIGHT_CORE=<dir of playwright-core>
 node .agents/skills/skryba-visual-check/scripts/phone/crawl.mjs <out>/crawl     # about 20 minutes on 2 CPUs
 node .agents/skills/skryba-visual-check/scripts/phone/scenes.mjs <out>/scenes   # about 4 minutes
-pnpm build && node .agents/skills/skryba-visual-check/scripts/phone/empty.mjs <out>/empty   # under a minute
+pnpm build && node .agents/skills/skryba-visual-check/scripts/phone/empty.mjs <out>/empty   # about a minute
 node .agents/skills/skryba-visual-check/scripts/phone/report.mjs <out>/crawl --skip='cel-ponizej|skrocony|pasek-przewijany|natywna-kontrolka'
 node .agents/skills/skryba-visual-check/scripts/phone/sheet.mjs <out>/scenes <out>/sheet.png 0059,0060,0072k --cols=3
 ```
@@ -90,9 +102,14 @@ node .agents/skills/skryba-visual-check/scripts/phone/sheet.mjs <out>/scenes <ou
 - `empty.mjs` covers what the demo cannot show, because the demo is never
   empty and always has Claude: empty views, a first collection and a first
   text, tools and captures without Claude or dictation, work without network
-  and with the server gone. It starts the built server itself on a free local
-  port with an empty temporary library, sign-in off and no keys, and stops it
-  and deletes that library when done. It never touches an existing library.
+  and with the server gone (including the disk-space group in settings and the
+  history of a text with a version still waiting to be sent). In its
+  no-network step the browser fails new requests but keeps the live channel
+  open, so the app still believes it is connected; the states of a closed
+  channel are in the scenes and in the live check. It starts the built server
+  itself on a free local port with an empty temporary library, sign-in off and
+  no keys, and stops it and deletes that library when done. It never touches
+  an existing library.
 - `report.mjs` groups what was measured by kind and element. Read the kinds
   that mean "does not fit" first: `strona-szersza-niz-ekran`,
   `przewija-sie-w-poziomie-niechcacy`, `tekst-uciety-*`, `element-uciety`,

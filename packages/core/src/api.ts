@@ -47,6 +47,43 @@ export interface RevisionText {
   text: string;
 }
 
+/** Rodzaj pliku załącznika: zdjęcie, nagranie albo plik innego rodzaju (zdarza się po imporcie). */
+export type AttachmentKind = "photo" | "recording" | "other";
+
+/**
+ * Co dziś wskazuje na plik załącznika: zapisek czekający w Zebranych, zapisek odłożony do tekstu (plik jest
+ * wtedy oryginałem tekstu), zapisek odrzucony, sama treść tekstu albo zapisku (obraz wstawiony przez import)
+ * albo nic. Plik, na który wskazuje kilka rzeczy naraz (kartki serii zdjęć należą do kilku zapisków), liczy
+ * się raz, pod pierwszym z tych stanów w podanej tu kolejności.
+ */
+export type AttachmentState = "waiting" | "filed" | "discarded" | "text" | "loose";
+
+export const ATTACHMENT_KINDS: readonly AttachmentKind[] = ["photo", "recording", "other"];
+export const ATTACHMENT_STATES: readonly AttachmentState[] = ["waiting", "filed", "discarded", "text", "loose"];
+
+/** Liczba plików i ich łączny rozmiar w bajtach. */
+export interface StorageShare {
+  files: number;
+  bytes: number;
+}
+
+/**
+ * Ile miejsca zajmuje biblioteka na serwerze. Same liczby: serwer niczego na ich podstawie nie usuwa.
+ */
+export interface StorageReport {
+  /** Baza z dziennikiem zdarzeń: rozmiar jej plików na dysku, liczba zdarzeń i ile z nich to wersje tekstów. */
+  log: { bytes: number; events: number; revisions: number };
+  /** Załączniki, o których wie baza, każdy plik raz; grupy bez plików są pominięte. */
+  attachments: (StorageShare & { kind: AttachmentKind; state: AttachmentState })[];
+  /**
+   * Katalog załączników na dysku w porównaniu z bazą: ilu plików z bazy w nim brakuje (`missing`) i co leży w nim
+   * ponad to, o czym baza wie (`stray`: przerwany zapis albo plik po odtworzeniu starszej bazy).
+   */
+  files: { missing: number; stray: StorageShare };
+  /** Dysk, na którym leżą dane serwera; `null`, gdy system tego nie podaje. */
+  disk: { free: number; total: number } | null;
+}
+
 export type ServerMessage =
   | { t: "hello"; seq: number }
   | { t: "event"; event: StoredEvent }

@@ -13,6 +13,7 @@ import {
   type RevisionText,
   type ServerInfo,
   type Snapshot,
+  type StorageReport,
   type Work,
   entryOf,
   exchangesFrom,
@@ -26,6 +27,7 @@ import type { Verifier } from "./auth.ts";
 import type { CaptureProcessor } from "./captures.ts";
 import type { Engine } from "./engine.ts";
 import { askLibrary } from "./library.ts";
+import { storageReporter } from "./storage.ts";
 import type { Store } from "./store.ts";
 
 const BLOB_MIME = /^(image\/(jpeg|png|webp|gif)|audio\/[\w.+-]+|video\/(webm|mp4))$/;
@@ -261,6 +263,10 @@ export function createApp(deps: AppDeps): Hono<Env> {
   });
 
   app.get("/api/snapshot", (c) => c.json(engine.snapshot() satisfies Snapshot));
+
+  // Zajętość dysku: same liczby, do czytania. Niczego nie usuwa i nie czyta treści dziennika (`storage.ts`).
+  const storage = storageReporter(engine, store);
+  app.get("/api/storage", (c) => c.json(storage() satisfies StorageReport));
 
   app.post("/api/events", async (c) => {
     const list = (await jsonBody(c)).events;

@@ -92,6 +92,9 @@ try {
   await page.waitForSelector("#root *", { timeout: 10000 });
   await settle(page, 1200);
 
+  /** Adres tekstu założonego w kroku 3: krok bez sieci wraca do jego historii. */
+  let firstText = null;
+
   // 1. Puste widoki.
   for (const [hash, label] of [
     ["#/", "pusta: Dziś"],
@@ -145,6 +148,7 @@ try {
     await page.keyboard.press("Enter");
     await settle(page, 900);
     await check("nowy pusty tekst w edytorze");
+    firstText = await page.evaluate(() => location.hash);
     await page.locator(".cm-content").tap();
     await page.keyboard.type("Latarnik liczył stopnie. Dziś zgubił rachubę przy setnym.", { delay: 2 });
     await check("tekst po wpisaniu");
@@ -178,6 +182,23 @@ try {
     await check("bez sieci: To urządzenie z czekającą zmianą");
     await go("#/ustawienia/claude");
     await check("bez sieci: Claude i dyktowanie");
+    // Miejsce na dysku bez sieci: liczby serwera ustępują komunikatowi, wiersz o urządzeniu zostaje.
+    await go("#/ustawienia/biblioteka");
+    await check("bez sieci: Biblioteka, miejsce na dysku");
+    // Historia tekstu napisanego przed chwilą: wersje z serwera i ta, która jeszcze nie wyszła. Przeglądarka w tej
+    // próbie zrywa nowe żądania, ale otwartego kanału na żywo nie zamyka, więc aplikacja ma się za połączoną:
+    // panel pokazuje błąd pytania o listę, a pod nim to, co ma urządzenie. Panel przy zamkniętym kanale
+    // („Bez połączenia z serwerem: to wersje zachowane…”) pokazują sceny wersji pokazowej i próba na żywo.
+    if (firstText) {
+      await go(firstText);
+      await page.locator(".cm-content").tap();
+      await page.keyboard.type(" Policzył jeszcze raz, już bez sieci.", { delay: 2 });
+      // Autozapis przychodzi po ośmiu sekundach bez pisania; skrót klawiszowy zależy od tego, za co przeglądarka się podaje.
+      await settle(page, 9000);
+      await tap("button", /Historia/);
+      await check("bez sieci: historia tekstu z wersją, która czeka na wysłanie");
+      await tap("button", "Zamknij panel");
+    }
     await context.setOffline(false);
     await settle(page, 3000);
     await go("#/ustawienia/urzadzenie");
@@ -192,6 +213,8 @@ try {
     await check("serwer zatrzymany: Dziś");
     await go("#/ustawienia/urzadzenie");
     await check("serwer zatrzymany: To urządzenie");
+    await go("#/ustawienia/biblioteka");
+    await check("serwer zatrzymany: Biblioteka, miejsce na dysku");
     await go("#/zebrane");
     await tap("button", "Nowy zapisek");
     await page.getByRole("textbox").first().fill("Zapisek przy zatrzymanym serwerze.");

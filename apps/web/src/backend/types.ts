@@ -14,6 +14,7 @@ import type {
   ServerInfo,
   ServerMessage,
   Snapshot,
+  StorageReport,
 } from "@skryba/core";
 
 export type LinkStatus = "online" | "offline" | "auth";
@@ -35,6 +36,8 @@ export interface Backend {
   connect(after: () => number, onMessage: (message: ServerMessage) => void, onStatus: (status: LinkStatus, blocked?: boolean) => void): () => void;
   revisions(workId: string): Promise<RevisionMeta[]>;
   revisionText(workId: string, revisionId: string): Promise<string>;
+  /** Ile miejsca zajmuje biblioteka na serwerze: same liczby, do pokazania w ustawieniach. */
+  storage(): Promise<StorageReport>;
   uploadBlob(blob: Blob, name: string): Promise<BlobRef>;
   blobUrl(sha: string): string;
   processCapture(captureId: string): Promise<void>;

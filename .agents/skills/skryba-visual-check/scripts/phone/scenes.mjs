@@ -371,6 +371,67 @@ await scene("tekst-historia", "#/w/latarnik", async (s) => {
     await s.check("porównanie ze starszą wersją", { end: true });
   }
 });
+// Historia bez sieci. Wersja pokazowa słucha przeglądarki, więc `setOffline` robi z niej aplikację bez połączenia;
+// historia tekstu trafia na urządzenie po cichu, półtorej sekundy po jego otwarciu, i scena na to czeka.
+const versionRows = (page) => page.locator('aside[aria-label="Historia zmian"] ol > li > button');
+await scene("tekst-historia-bez-sieci", "#/w/latarnik", async (s) => {
+  await s.wait(3000);
+  await s.page.context().setOffline(true);
+  await s.tap("button", "Historia");
+  await s.check("wersje zachowane na urządzeniu", { end: true });
+  await versionRows(s.page).nth(1).tap();
+  await settle(s.page, 500);
+  await s.check("porównanie bez sieci", { end: true });
+  await s.tap("button", "Przywróć");
+  await s.check("po przywróceniu bez sieci");
+  await s.tap("button", "Historia");
+  await s.check("przywrócona wersja czeka na wysłanie", { end: true });
+  await s.page.context().setOffline(false);
+  await s.wait(1200);
+  await s.check("po powrocie sieci", { end: true });
+});
+await scene("tekst-historia-bez-tresci", "#/w/latarnik", async (s) => {
+  // Tryb oszczędzania danych: urządzenie bierze listę wersji, ale nie treść na zapas.
+  await s.page.context().addInitScript(() => Object.defineProperty(navigator, "connection", { get: () => ({ saveData: true }) }));
+  await s.page.reload();
+  await s.page.waitForSelector("#root *", { timeout: 10000 });
+  await s.wait(3000);
+  await s.page.context().setOffline(true);
+  await s.tap("button", "Historia");
+  await s.check("część wersji bez treści na urządzeniu", { end: true });
+  await versionRows(s.page).nth(1).tap();
+  await settle(s.page, 500);
+  await s.check("wersja, której treści nie ma na urządzeniu");
+  await s.tap("button", "Wróć do pisania");
+  await s.tap("button", "Historia");
+  await versionRows(s.page).first().tap();
+  await settle(s.page, 500);
+  await s.check("bieżąca wersja bez poprzedniej na urządzeniu", { end: true });
+});
+await scene("tekst-historia-niepobrana", "#/w/latarnik", async (s) => {
+  // Bez sieci, zanim historia zdążyła przyjść: panel mówi wprost, że jej tu nie ma, a wersję napisaną teraz pokazuje.
+  await s.page.context().setOffline(true);
+  await s.tap("button", "Historia");
+  await s.check("historii nie ma na urządzeniu");
+  await s.tap("button", "Zamknij panel");
+  await s.page.locator(".cm-content").tap();
+  await s.page.keyboard.press("Control+End");
+  await s.type(" Zdanie dopisane bez sieci.");
+  // Edytor zapisuje wersję po ośmiu sekundach ciszy; dopiero wtedy jest co pokazać.
+  await s.wait(9000);
+  await s.tap("button", "Historia");
+  await s.check("tylko wersja napisana bez sieci", { end: true });
+});
+await scene("ustawienia-historia-na-urzadzeniu", "#/w/latarnik", async (s) => {
+  await s.wait(3000);
+  await s.go("#/ustawienia/urzadzenie");
+  await s.check("z zachowaną historią", { end: true });
+  await s.page.context().setOffline(true);
+  await s.tap("button", "Wyczyść");
+  await s.check("bez sieci przycisk pyta drugi raz", { end: true });
+  await s.tap("button", "Wyczyść mimo to");
+  await s.check("po wyczyszczeniu", { end: true });
+});
 await scene("tekst-szczegoly-ksiazka", "#/w/kp1", async (s) => {
   await s.tap("button", "Więcej działań");
   await s.tap("menuitem", "Szczegóły tekstu");
@@ -1097,6 +1158,34 @@ for (const section of ["", "wyglad", "pisanie", "urzadzenie", "biblioteka", "cla
     }
   });
 }
+// Miejsce na dysku: przykładowe liczby serwera, najdłuższe wartości, jakie mogą stanąć w wierszach, i stan bez sieci.
+const diskGroup = (page) => page.locator("section", { has: page.getByRole("heading", { name: "Miejsce na dysku" }) });
+await scene("ustawienia-miejsce-na-dysku", "#/ustawienia/biblioteka", async (s) => {
+  await diskGroup(s.page).evaluate((element) => element.scrollIntoView({ block: "start" }));
+  await s.check("zestawienie z serwera", { end: true });
+  // Wersja pokazowa ma liczby jednej biblioteki; wiersze muszą pomieścić także największe.
+  await diskGroup(s.page).evaluate((element) => {
+    for (const row of element.querySelectorAll("tbody tr")) {
+      const [, files, size] = row.children;
+      if (files && size) {
+        files.textContent = "123\u00a0456 plików";
+        size.textContent = "1023\u00a0GB";
+      }
+    }
+    for (const value of element.querySelectorAll("span.tabular-nums")) value.textContent = value.textContent.includes(" z ") ? "999,9\u00a0GB z 1023\u00a0GB" : "1023\u00a0GB";
+  });
+  await diskGroup(s.page).evaluate((element) => element.scrollIntoView({ block: "start" }));
+  await s.check("najdłuższe liczby", { end: true });
+});
+await scene("ustawienia-miejsce-bez-sieci", "#/ustawienia/urzadzenie", async (s) => {
+  await s.page.context().setOffline(true);
+  await s.go("#/ustawienia/biblioteka");
+  await diskGroup(s.page).evaluate((element) => element.scrollIntoView({ block: "start" }));
+  await s.check("bez połączenia z serwerem", { end: true });
+  await s.page.context().setOffline(false);
+  await s.wait(900);
+  await s.check("liczby wracają razem z połączeniem", { end: true });
+});
 
 // --- Cele i statystyki --------------------------------------------------------------------------------------------
 await scene("cele-dlugie-liczby", "#/ustawienia/pisanie", async (s) => {

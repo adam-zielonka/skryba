@@ -23,6 +23,8 @@ import { type Backend, BackendError, type LinkStatus } from "./backend/types.ts"
 import { deviceName } from "./device.ts";
 import { saveFile } from "./lib/download.ts";
 import { plural } from "./lib/history.ts";
+import { openDisk } from "./lib/kept-disk.ts";
+import { KeptHistory, type Unsent, unsentOf } from "./lib/kept.ts";
 
 /** Komunikat na dole ekranu. */
 export interface Notice {
@@ -217,10 +219,13 @@ export class Sync {
   private locks: LockManager | null = null;
   readonly backend: Backend;
   private readonly persist: boolean;
+  /** Historia wersji zachowana na urządzeniu, w osobnej bazie obok kolejki: panel historii czyta ją bez sieci. */
+  readonly history: KeptHistory;
 
   constructor(backend: Backend) {
     this.backend = backend;
     this.persist = !backend.demo;
+    this.history = new KeptHistory(backend, this.persist ? openDisk() : null);
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -482,6 +487,8 @@ export class Sync {
       this.keepOrphans(snapshot.library);
       this.foreign = false;
       this.inFlight.clear();
+      // Zachowana historia opisuje wersje dziennika, którego serwer już nie ma.
+      void this.history.forget();
     } else if (this.stale && this.state.ready && snapshot.seq < this.seq) {
       // Zdarzenie, które przyszło kanałem na żywo w trakcie pobierania, jest nowsze niż migawka: zostajemy przy nim.
       return;
@@ -573,6 +580,7 @@ export class Sync {
         }
         this.seq = next.seq;
         this.settle(next.id);
+        this.history.saw(next);
       }
       if (this.ahead.size === 0) clearTimeout(this.gapTimer);
     }
@@ -627,6 +635,11 @@ export class Sync {
     this.saveQueue();
     void this.flush();
     return null;
+  }
+
+  /** Wersje i nazwy wersji tekstu, które czekają w kolejce: historia pokazuje je bez sieci. Kolejki nie zmienia. */
+  queuedRevisions(workId: string): Unsent {
+    return unsentOf(this.pending, workId);
   }
 
   /**

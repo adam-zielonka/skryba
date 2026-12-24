@@ -314,6 +314,10 @@ Interfejs i komunikaty są po polsku.
   schodzą do następnego wiersza. Siatka z kolumnami dopiero od szerszego ekranu dostaje `grid-cols-1`:
   bez tego tytuł obcięty wielokropkiem rozpycha stronę poza ekran. Reguł pilnuje
   `apps/web/test/phone.test.tsx`, a to, czy widok się mieści, mierzy przeglądarka (skill `skryba-visual-check`).
+- Element ukryty klasą `sr-only` jest pozycjonowany względem najbliższego przodka z pozycją. W oknie nad widokiem
+  (`Overlay`, np. ustawienia) jest nim całe okno, więc taki element w treści robi z okna warstwę, którą przeglądarka
+  umie przewinąć, a pomiar widoków na telefonie zgłasza ucięte elementy. Nazwę dla czytnika ekranu dawaj tam
+  atrybutem (`aria-label`), nie ukrytym podpisem.
 - Pliki w obie strony: `packages/core/src/portable.ts` zapisuje tekst jako plik Markdown z nagłówkiem
   (`workFile`, ten sam zapis co skrypt `apps/server/scripts/export.ts`), całą bibliotekę jako katalogi
   ze spisem `skryba.json` (`libraryFiles`) i czyta pliki z powrotem (`parseTextFile`, `parseManifest`,
@@ -361,6 +365,19 @@ Interfejs i komunikaty są po polsku.
 - Wersja zapisana na życzenie autora (Ctrl/⌘S, „Zapisz wersję”) kończy scalanie autozapisów
   (`keepLast` w `sync.ts`): inaczej następny autozapis zastąpiłby ją w kolejce, zanim wyjdzie, a nazwa
   wersji wskazywałaby coś, czego nie ma.
+- Historia wersji bez sieci (`apps/web/src/lib/kept.ts`, `Sync.history`): listy wersji i treść części z nich leżą
+  w osobnej bazie IndexedDB (`skryba-historia`, `lib/kept-disk.ts`), nigdy w kolejce zmian ani w jej magazynach.
+  To pamięć podręczna, nie źródło prawdy: wolno ją skasować w każdej chwili, odmowa dysku nie jest błędem dla
+  autora (mówi o niej tylko wiersz w Ustawienia → To urządzenie), a gdy serwer wraca z innym dziennikiem, znika
+  przy przyjęciu jego migawki (`forget` w `fetchSnapshot`). Zasilają ją odpowiedzi serwera i kanał na żywo (`saw`);
+  chwilę po otwarciu tekstu przy połączeniu aplikacja dociąga po cichu treść wersji w kolejności `ranked` (`visit`),
+  a przy oszczędzaniu danych w przeglądarce samą listę. Czy lista jest cała, mówi `Work.revisionCount`, nie magazyn.
+  Granice są w `KEPT_LIMITS`; ustępują teksty najdawniej otwierane. Wersje zapisane na urządzeniu i jeszcze
+  niewysłane panel bierze z kolejki tylko do odczytu (`queuedRevisions`, `unsentOf`). Widok tekstu woła
+  `useRevisions` (`components/HistoryPanel.tsx`) także przy zamkniętym panelu, bo ten hak zaczyna ciche dociąganie,
+  ale magazynu słucha tylko przy otwartym (`watching`): inaczej każda zachowana wersja rysowałaby edytor od nowa.
+  Wersja pokazowa i przeglądarka bez IndexedDB trzymają historię w pamięci karty (`volatile`), a serwer na niby
+  odmawia bez sieci (`needServer` w `backend/demo.ts`), żeby stany bez połączenia dało się obejrzeć.
 - Oryginał tekstu (`sourcesOf` w `packages/core/src/sources.ts`): zapiski ze zdjęciem albo nagraniem
   odłożone do tego tekstu. Liczy się `workId` zapisku, nie jego stan: zapisek odrzucony na drugim
   urządzeniu tuż po odłożeniu dalej jest oryginałem tekstu, który z niego powstał. Pokazuje je panel
@@ -369,6 +386,17 @@ Interfejs i komunikaty są po polsku.
   obok niego już od `lg` (`dock` w `Panel`, `components/ui.tsx`); pozostałe narzędzia od `xl`.
   Kartki i nagrania leżą na serwerze: gdzie aplikacja je pokazuje, mówi też, że nie dały się wczytać
   (`useLoadFailure` w `components/media.tsx`).
+- Zdjęcia i nagrania zostają na serwerze na zawsze, także po odrzuceniu zapisku: nic ich dziś nie usuwa. Ile
+  zajmują, mówi `GET /api/storage` (`apps/server/src/storage.ts`, kształt w `packages/core/src/api.ts`) i grupa
+  „Miejsce na dysku” w Ustawienia → Biblioteka (`StorageGroup`; `summarizeStorage` w `apps/web/src/lib/storage.ts`,
+  rozmiary przez `formatBytes` z `lib/bytes.ts`). Sprawozdanie ma odpowiadać od razu, więc nie czyta dziennika:
+  zapiski i teksty bierze ze stanu w pamięci, pliki z tabeli `blobs`, a odnośników `/api/blobs/<sha>` w treści
+  (tak import Dziennika Apple wstawia zdjęcia do wpisów) szuka raz dla każdego obiektu, bo `apply` zostawia
+  nietknięte teksty tymi samymi obiektami. Plik liczy się raz, pod najmocniejszym ze stanów (czeka, odłożony,
+  odrzucony, w treści tekstu, bez wskazania). „Bez wskazania” nie znaczy „wolno usunąć”: usuwanie musiałoby
+  sprawdzić także starsze wersje tekstów w dzienniku (przywrócenie wersji przywraca odnośnik), `capture.added`
+  w kolejkach urządzeń (plik wychodzi przed zdarzeniem), `capture.restored` na odrzuconym zapisku, zapiski
+  z `workId` (oryginał tekstu także po odrzuceniu) i serię zdjęć, której zapiski dzielą te same kartki.
 - Narzędzie „Styl” (`packages/core/src/style.ts`, `components/StylePanel.tsx`) liczy tekst na urządzeniu:
   długość zdań, powtórzenia słowa w pobliżu i najczęstsze słowa. Nic nie idzie do Claude ani na serwer,
   i tak mówi notka o prywatności. Słowa łączy ten sam stemmer co w wyszukiwaniu; słowa pomocnicze, imiona
@@ -452,6 +480,16 @@ Interfejs i komunikaty są po polsku.
 - Serwer ma jednego pisarza. Skrypty piszące do bazy (`apps/server/scripts/import.ts`)
   działają tylko przy zatrzymanym serwerze; pilnuje tego plik `server.pid` w katalogu danych
   (`apps/server/src/lock.ts`).
+- Kopia biblioteki w repozytorium Git (`apps/server/scripts/export-git.ts`, `pnpm run export:git`) uruchamia
+  `export.ts` i dopisuje wpis do historii repozytorium tylko wtedy, gdy coś się zmieniło. Zapisuje wyłącznie pliki
+  ze spisu eksportu (`.skryba-export.json`, z tego i z poprzedniego razu), podane Gitowi dosłownie i przez wejście
+  (`--literal-pathspecs`, `--pathspec-from-file`), bo tytuł tekstu bywa wzorcem („[szkic]”); cudzych plików, także
+  przygotowanych do zapisania, nie rusza. Nie zakłada repozytorium, nie zmienia jego ustawień i nie zna haseł;
+  `git push` tylko z `--push`. Zmienne, które wskazują Gitowi inne repozytorium (`GIT_DIR` i pokrewne), zdejmuje
+  z otoczenia, a repozytorium z kodem Skryby odmawia. Test (`apps/server/test/export-git.test.ts`) trzyma Gita
+  w katalogu tymczasowym (`cleanEnv`: bez ustawień użytkownika, z `GIT_CEILING_DIRECTORIES`) i nigdy nie wskazuje
+  prawdziwego repozytorium, także po to, żeby sprawdzić odmowę. Włączenie kopii i zegara to decyzja właściciela
+  (skill `skryba-deploy`).
 - Ciasteczko logowania przeglądarka dołącza także cudzej stronie, więc żądania zmieniające dane
   i kanał na żywo (`apps/server/src/live.ts`) przechodzą tylko z adresu samej aplikacji
   (`sameOrigin` w `apps/server/src/http.ts`; adres za pośrednikiem podaje `SKRYBA_PUBLIC_HOST`).
