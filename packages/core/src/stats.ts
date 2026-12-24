@@ -179,6 +179,24 @@ function localTrail(lib: Library): { list: LocalEntry[]; timedFrom: string | nul
 const localEntries = (lib: Library): LocalEntry[] => localTrail(lib).list;
 
 /**
+ * Zmiana liczby słów wskazanych tekstów w kolejnych dniach, z każdego wpisu śladu bez względu na pochodzenie:
+ * także z przywróconej wersji i z treści przeniesionej między tekstami, których „napisane słowa” nie liczą,
+ * bo nie są pisaniem. Dzień jest ten sam co w statystykach (import i zapisek stoją pod własną datą tekstu).
+ * Suma wpisów tekstu to jego dzisiejsza liczba słów; `byWork` pozwala sprawdzić, czy tak jest.
+ */
+export function wordChanges(lib: Library, workIds: ReadonlySet<string>): { byDay: Map<string, number>; byWork: Map<string, number> } {
+  const byDay = new Map<string, number>();
+  const byWork = new Map<string, number>();
+  for (const entry of localEntries(lib)) {
+    if (!workIds.has(entry.workId)) continue;
+    const change = entry.added - entry.removed;
+    byDay.set(entry.day, (byDay.get(entry.day) ?? 0) + change);
+    byWork.set(entry.workId, (byWork.get(entry.workId) ?? 0) + change);
+  }
+  return { byDay, byWork };
+}
+
+/**
  * Pierwszy dzień, z którego biblioteka ma zmierzony czas pisania, na dowolnym urządzeniu i w dowolnym zbiorze;
  * `null`, gdy nie ma go wcale. Wcześniejsze pisanie nie ma czasu: to brak pomiaru, nie zero minut.
  */

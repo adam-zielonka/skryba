@@ -283,7 +283,7 @@ function plainText(bytes: Uint8Array): Content {
  */
 function isEmpty(parsed: ImportedText): boolean {
   if (parsed.text.trim()) return false;
-  const kept = parsed.title || parsed.synopsis || parsed.tags.length > 0 || parsed.status || parsed.time || parsed.place || parsed.aliases?.length;
+  const kept = parsed.title || parsed.synopsis || parsed.tags.length > 0 || parsed.status || parsed.time || parsed.place || parsed.aliases?.length || parsed.goal || parsed.limit;
   return !(parsed.id && !parsed.capture && kept);
 }
 
@@ -949,6 +949,10 @@ export class ImportRun {
     }
     if (parsed.tags.length > 0 || parsed.synopsis) {
       this.send(`${row.name} (etykiety i streszczenie)`, "work.updated", { workId, ...(parsed.tags.length > 0 ? { tags: parsed.tags } : {}), ...(parsed.synopsis ? { synopsis: parsed.synopsis } : {}) });
+    }
+    // Osobną zmianą, żeby odmowa jednej nie zabrała drugiej: etykiety i streszczenie nie zależą od celu ani limitu.
+    if (parsed.goal || parsed.limit) {
+      this.send(`${row.name} (cel i limit)`, "work.updated", { workId, ...(parsed.goal ? { goal: parsed.goal } : {}), ...(parsed.limit ? { limit: parsed.limit } : {}) });
     }
   }
 

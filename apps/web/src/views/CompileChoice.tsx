@@ -7,12 +7,14 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { Label } from "@/components/ui/label";
 import type { Forgotten } from "../lib/choice.ts";
 import { STATUS_META, formatNumber } from "../lib/meta.ts";
-import type { Piece } from "./Compile.tsx";
 
 /** Tyle wierszy lista pokazuje od razu; dłuższa (dziennik z kilku lat) rozwija się na życzenie. */
 const SHOWN = 60;
 
-type Text = Extract<Piece, { type: "text" }>;
+/** Pozycja listy: nagłówek części albo tekst do zaznaczenia. */
+export type ChoicePiece = { type: "part"; title: string } | { type: "text"; id: string; label: string; words: number; status?: WorkStatus };
+
+type Text = Extract<ChoicePiece, { type: "text" }>;
 
 /** Stan pola wyboru nad grupą tekstów: wszystkie, żaden albo część. */
 function stateOf(ids: readonly string[], skipped: ReadonlySet<string>): boolean | "indeterminate" {
@@ -21,7 +23,8 @@ function stateOf(ids: readonly string[], skipped: ReadonlySet<string>): boolean 
 }
 
 /**
- * Lista tekstów, które trafią do pliku, w jego kolejności. Autor odznacza to, co ma zostać poza plikiem:
+ * Lista tekstów, które trafią do pliku, w jego kolejności; tą samą listą wybiera się rozdziały do sprawdzenia
+ * przez Claude (`views/BookCheck.tsx`). Autor odznacza to, co ma zostać poza plikiem:
  * pojedynczo, całą częścią albo wszystkie teksty na danym etapie pracy. Lista jest zwinięta, dopóki plik
  * ma wszystko; z wyborem zapamiętanym poprzednim razem otwiera się sama, żeby było widać, czego w pliku nie będzie.
  */
@@ -33,7 +36,7 @@ export function Chooser({
   onChange,
 }: {
   title: string;
-  pieces: readonly Piece[];
+  pieces: readonly ChoicePiece[];
   /** Teksty zostawione poza plikiem. */
   skipped: ReadonlySet<string>;
   /** Powód, dla którego urządzenie nie zapamiętało wyboru. */

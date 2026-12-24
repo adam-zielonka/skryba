@@ -115,7 +115,7 @@ export function Modal({ title, description, wide, onClose, children }: { title: 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
-        className={`max-h-[92dvh] gap-4 overflow-y-auto ${wide ? "sm:max-w-3xl" : "sm:max-w-xl"}`}
+        className={`window-fit gap-4 overflow-y-auto ${wide ? "sm:max-w-3xl" : "sm:max-w-xl"}`}
         onInteractOutside={keepOpenForNotice}
         onCloseAutoFocus={returnFocus}
       >

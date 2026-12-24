@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type AnyDraftEvent, MANIFEST_NAME, apply, docxOmissions, docxToMarkdown, emptyLibrary, libraryFiles, parseManifest, parseTextFile, readDocx, safeName, sourcesOf, validate, workFile } from "../src/index.ts";
-import { cpuMs } from "./cpu.ts";
+import { cpuMs, cpuNow } from "./cpu.ts";
 
 let n = 0;
 function ev<T extends AnyDraftEvent["type"]>(type: T, payload: Extract<AnyDraftEvent, { type: T }>["payload"], at = "2026-12-20T10:00:00.000Z"): AnyDraftEvent {
@@ -146,6 +146,83 @@ test("plik zapisany przez Skrybę wraca tym samym tekstem", () => {
   assert.equal(parseTextFile("w1.md", workFile(lib.works.w1!)).created, "2026-12-01T08:00:00.000Z");
 });
 
+test("cel rozdziału i limit tekstu jadą w nagłówku pliku i wracają takie same", () => {
+  const made = (id: string, role?: "note") => ev("work.created", { workId: id, revisionId: `${id}r`, title: `Tekst ${id}`, shelf: "Latarnia", date: null, text: "Treść.", origin: "editor", ...(role ? { role } : {}) });
+  const lib = library([
+    ev("shelf.set", { shelf: "Latarnia", kind: "book" }),
+    made("g"),
+    ev("work.updated", { workId: "g", goal: 3000 }),
+    made("b"),
+    ev("work.updated", { workId: "b", goal: 1_000_000, limit: { count: 2.5, unit: "pages" } }),
+    made("w"),
+    ev("work.updated", { workId: "w", limit: { count: 4000, unit: "words" } }),
+    made("c"),
+    ev("work.updated", { workId: "c", limit: { count: 2_000_000, unit: "chars" } }),
+    // Notatka nie jest rozdziałem, ale cel zapisany przy tekście jedzie z nim: wróci, gdy tekst wróci do rękopisu.
+    made("n", "note"),
+    ev("work.updated", { workId: "n", goal: 800 }),
+    made("z"),
+  ]);
+  assert.equal(
+    workFile(lib.works.b!),
+    ["---", 'id: "b"', 'title: "Tekst b"', 'shelf: "Latarnia"', "goal: 1000000 words", "limit: 2.5 pages", "revisions: 1", "created: 2026-12-20T10:00:00.000Z", "updated: 2026-12-20T10:00:00.000Z", "---", "# Tekst b", "", "Treść.", ""].join("\n"),
+  );
+  for (const id of ["g", "b", "w", "c", "n", "z"]) {
+    const work = lib.works[id]!;
+    const read = parseTextFile(`${id}.md`, workFile(work));
+    assert.equal(read.goal, work.goal, `cel: ${id}`);
+    assert.deepEqual(read.limit, work.limit, `limit: ${id}`);
+    assert.equal(read.text, "Treść.", id);
+    assert.equal(read.title, work.title, id);
+    // Co wróciło z pliku, biblioteka przyjmuje bez zastrzeżeń.
+    assert.equal(validate(lib, ev("work.updated", { workId: id, ...(read.goal ? { goal: read.goal } : {}), ...(read.limit ? { limit: read.limit } : {}) }), true), null, id);
+  }
+  // Tekst bez celu i bez limitu nie dostaje pustych wierszy nagłówka.
+  assert.equal(/^(?:goal|limit):/m.test(workFile(lib.works.z!)), false);
+  // Spis biblioteki niesie te same pliki.
+  const files = libraryFiles(lib, { exportedAt: "2026-12-23T12:00:00.000Z" }).files;
+  assert.equal(parseTextFile("b.md", files.find((file) => file.path === "Latarnia/Tekst b.md")!.content).goal, 1_000_000);
+});
+
+test("cel i limit wpisane w nagłówek ręką: polskie jednostki, przecinek, odstęp w tysiącach; czego nie da się zrozumieć, jest pomijane", () => {
+  const read = (lines: string) => parseTextFile("plik.md", `---\ntitle: "Ręcznie"\n${lines}\n---\nTreść.`);
+  assert.equal(read("goal: 3000").goal, 3000);
+  assert.equal(read("goal: 3 000 słów").goal, 3000);
+  assert.equal(read('goal: "3000 words"').goal, 3000);
+  assert.equal(read("goal: 3.000 słów").goal, 3000);
+  assert.equal(read("goal: 3,000 words").goal, 3000);
+  assert.equal(read("goal: 12\u00a0500 słów").goal, 12_500);
+  assert.deepEqual(read("limit: 2,5 strony").limit, { count: 2.5, unit: "pages" });
+  assert.deepEqual(read("limit: 2.5 pages").limit, { count: 2.5, unit: "pages" });
+  assert.deepEqual(read("limit: 1 strona").limit, { count: 1, unit: "pages" });
+  assert.deepEqual(read("limit: 18 000 znaków").limit, { count: 18_000, unit: "chars" });
+  assert.deepEqual(read("limit: 500 Słów").limit, { count: 500, unit: "words" });
+  assert.deepEqual(read("goal: 900\nlimit: 1200 words"), { title: "Ręcznie", text: "Treść.", date: null, tags: [], goal: 900, limit: { count: 1200, unit: "words" } });
+
+  // Cel liczy się w słowach; limit bez jednostki nie mówi, czego jest limitem.
+  for (const bad of ["goal: 10 stron", "goal: 2000 znaków", "goal: 0", "goal: -5", "goal: 2,5 słowa", "goal: 1000001", "goal: dużo", "goal: 3000 słów mniej więcej", "goal: [3000]", "goal:", `goal: ${"9".repeat(80)}`]) {
+    assert.equal(read(bad).goal, undefined, bad);
+    assert.equal(read(bad).text, "Treść.", bad);
+  }
+  for (const bad of ["limit: 500", "limit: 0 słów", "limit: 2000001 znaków", "limit: 0,25 strony", "limit: 10001 stron", "limit: 1.2.3 słów", "limit: pięć stron", "limit: 5 wierszy", "limit: constructor", "limit: 5 constructor", "limit: 5 __proto__"]) {
+    assert.equal(read(bad).limit, undefined, bad);
+    assert.equal(read(bad).text, "Treść.", bad);
+  }
+  // Zła wartość jednego pola nie zabiera drugiego ani reszty nagłówka.
+  const mixed = parseTextFile("plik.md", '---\ntitle: "Ręcznie"\ntags: [morze]\ngoal: bez miary\nlimit: 3 strony\nsynopsis: "O morzu."\n---\nTreść.');
+  assert.deepEqual(mixed, { title: "Ręcznie", text: "Treść.", date: null, tags: ["morze"], synopsis: "O morzu.", limit: { count: 3, unit: "pages" } });
+});
+
+test("wiersz „Limit: …” albo „Goal: …” między przerwami scen jest treścią, nie nagłówkiem pliku", () => {
+  // Te dwa klucze nie wystarczają, żeby początek tekstu uznać za nagłówek: słowo „limit” jest też polskie.
+  for (const opening of ["---\nLimit: 3 strony\n---\n\nDalej tekst.", "---\ngoal: 3000\nlimit: 5 pages\n---\nDalej tekst.", "---\nLimit: do piątku\n---"]) {
+    const read = parseTextFile("plik.md", opening);
+    assert.equal(read.text, opening, opening);
+    assert.equal(read.goal, undefined);
+    assert.equal(read.limit, undefined);
+  }
+});
+
 test("kopia nie zmienia tego, co autor napisał: wcięcie, krzyżyk w tytule, nagłówek w zapisku, rzadkie znaki", () => {
   const lib = library([
     ev("work.created", { workId: "a", revisionId: "a1", title: "Sonata F#", shelf: "Nuty", date: null, text: "    Wcięty pierwszy wiersz.\nDrugi.\n\n", origin: "editor" }),
@@ -231,9 +308,9 @@ test("spis niesie oś czasu książki taką, jaka leży przy zbiorze, i czyta j�
   for (const bad of [undefined, null, "w1", 7, {}, [], [null, 5, "x"]]) assert.equal(Object.hasOwn(odd(bad) ?? {}, "timeline"), false, JSON.stringify(bad));
   // Lista dłuższa, niż przyjmie dziennik, jest przycinana, a długi ciąg odstępów w „kiedy” nie zawiesza czytania.
   assert.equal(odd(Array.from({ length: 6000 }, (_, index) => ({ work: `w${index}` })))?.timeline?.length, 5000);
-  const started = Date.now();
+  const started = cpuNow();
   assert.deepEqual(odd([{ work: "a", when: `przed${" ".repeat(600_000)}wojną${"\t ".repeat(300_000)}` }])?.timeline, [{ work: "a", when: "przed wojną" }]);
-  assert.ok(Date.now() - started < 2000, `czytanie trwało ${Date.now() - started} ms`);
+  assert.ok(cpuNow() - started < 2000, `czytanie trwało ${cpuNow() - started} ms`);
 });
 
 test("spis archiwum wraca taki, jaki został zapisany, a zepsuty jest brakiem spisu", () => {

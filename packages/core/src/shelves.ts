@@ -158,6 +158,43 @@ export function goalProgress(goal: ShelfGoal, written: number, today: string): G
 }
 
 /**
+ * Cel rozdziału, o ile tekst jest dziś rozdziałem rękopisu książki. Notatka, tekst odłożony, wpis dziennika,
+ * tekst w teczce i tekst w koszu celu nie pokazują: zapisana wartość czeka i wraca z tekstem do rękopisu.
+ */
+export function chapterGoalOf(work: Pick<Work, "goal" | "role" | "trashed">, kind: ShelfKind | undefined): number | undefined {
+  return kind === "book" && !work.trashed && (work.role ?? "manuscript") === "manuscript" ? work.goal : undefined;
+}
+
+/** Cele rozdziałów rękopisu razem: ile słów zapowiadają i ile rozdziałów celu nie ma. */
+export interface ChapterGoals {
+  /** Rozdziały rękopisu. */
+  chapters: number;
+  /** Rozdziały z własnym celem. */
+  set: number;
+  /** Rozdziały bez celu. */
+  unset: number;
+  /** Suma celów rozdziałów, w słowach. */
+  words: number;
+  /** Rozdziały, które swój cel już osiągnęły. */
+  reached: number;
+}
+
+/** Dostaje rozdziały rękopisu (`manuscript(...).chapters`), więc o miejsce tekstu w książce już nie pyta. */
+export function chapterGoals(chapters: readonly Work[]): ChapterGoals {
+  const summary: ChapterGoals = { chapters: chapters.length, set: 0, unset: 0, words: 0, reached: 0 };
+  for (const work of chapters) {
+    if (!work.goal) {
+      summary.unset++;
+      continue;
+    }
+    summary.set++;
+    summary.words += work.goal;
+    if (wordsOf(work) >= work.goal) summary.reached++;
+  }
+  return summary;
+}
+
+/**
  * Miejsce wpisu w jego dniu: dzień i godzina podane przez autora, a bez godziny — chwila, w której wpis
  * powstał (dzień i godzina w czasie urządzenia). Sama godzina powstania by nie wystarczyła: wpis dopisany
  * po północy pod wczorajszą datą otwierałby tamten dzień, zamiast go zamykać.

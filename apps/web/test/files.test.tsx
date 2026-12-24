@@ -824,6 +824,62 @@ test("kopia oddaje też pusty zbiór, chwilę złapania zapisku, kolejność pow
   expect(summary()).toContain("5 plików: 0 do wgrania, 5 pominiętych.");
 });
 
+test("kopia oddaje cel rozdziału i limit tekstu, także pustemu rozdziałowi, który ma tylko cel", async () => {
+  const source = libraryOf([
+    draft("shelf.set", { shelf: "Latarnia", kind: "book", goal: { words: 60000, deadline: null } }),
+    draft("shelf.set", { shelf: "Konkursy", kind: "collection" }),
+    created("w1", "Mgła", "Rano była mgła.", { shelf: "Latarnia" }, "2026-03-01T10:00:00.000Z"),
+    draft("work.updated", { workId: "w1", goal: 3000, tags: ["morze"], synopsis: "Bohater budzi się we mgle." }),
+    // Rozdział zaplanowany: bez tytułu i treści, z samym celem.
+    created("w2", "", "", { shelf: "Latarnia" }, "2026-03-01T11:00:00.000Z"),
+    draft("work.updated", { workId: "w2", goal: 4500 }),
+    created("w3", "Sztorm", "Wiało od północy.", { shelf: "Latarnia" }, "2026-03-01T12:00:00.000Z"),
+    draft("work.updated", { workId: "w3", goal: 2000, limit: { count: 20, unit: "pages" } }),
+    // Notatka z celem z czasów, gdy była rozdziałem: cel jedzie z nią.
+    created("n1", "Postacie", "Latarnik, jego córka.", { shelf: "Latarnia", role: "note" }, "2026-03-01T13:00:00.000Z"),
+    draft("work.updated", { workId: "n1", goal: 800 }),
+    created("k1", "Na konkurs", "Latarnik liczył fale.", { shelf: "Konkursy" }, "2026-03-02T10:00:00.000Z"),
+    draft("work.updated", { workId: "k1", limit: { count: 1.5, unit: "pages" } }),
+    created("k2", "Drabble", "Sto słów.", { shelf: "Konkursy" }, "2026-03-02T11:00:00.000Z"),
+    draft("work.updated", { workId: "k2", limit: { count: 100, unit: "words" } }),
+    created("k3", "", "", { shelf: "Konkursy" }, "2026-03-02T12:00:00.000Z"),
+    draft("work.updated", { workId: "k3", limit: { count: 18000, unit: "chars" } }),
+  ]);
+  const { files } = libraryFiles(source, { exportedAt: "2026-12-23T12:00:00.000Z" });
+  const copy = () => file("kopia.zip", zip(Object.fromEntries(files.map((entry) => [entry.path, entry.content]))));
+  const server = fakeServer();
+  await launch(server.backend, "#/ustawienia/biblioteka");
+  await click(button("Wgraj pliki"));
+  await give([copy()]);
+  await reviewed();
+  expect(summary()).toContain("7 plików: 7 do wgrania.");
+  await click(button("Wgraj 7 plików"));
+  await finished();
+  expect(result()).toBe("Wgrano: 7 nowych tekstów.");
+  await settled();
+
+  const measures = (lib: Library) =>
+    Object.values(lib.works)
+      .map((work) => ({ shelf: work.shelf, title: work.title, role: work.role, goal: work.goal, limit: work.limit, tags: work.tags, synopsis: work.synopsis }))
+      .sort((a, b) => `${a.shelf}${a.title}${a.goal}${a.limit?.count}`.localeCompare(`${b.shelf}${b.title}${b.goal}${b.limit?.count}`));
+  expect(measures(server.library())).toEqual(measures(source));
+  expect(measures(sync.getState().library)).toEqual(measures(source));
+  expect(measures(server.library()).filter((work) => work.goal || work.limit)).toHaveLength(7);
+  // Cel i limit idą osobną zmianą szczegółów, po etykietach i streszczeniu.
+  const fog = Object.values(server.library().works).find((work) => work.title === "Mgła");
+  expect(server.posted.filter((event) => event.type === "work.updated" && event.payload.workId === fog?.id).map((event) => event.payload)).toEqual([
+    { workId: fog?.id, tags: ["morze"], synopsis: "Bohater budzi się we mgle." },
+    { workId: fog?.id, goal: 3000 },
+  ]);
+
+  // Ponowne wgranie niczego nie dubluje: puste teksty z samym celem albo limitem też są rozpoznane.
+  await click(button("Zamknij", dialog()));
+  await click(button("Wgraj pliki"));
+  await give([copy()]);
+  await reviewed();
+  expect(summary()).toContain("7 plików: 0 do wgrania, 7 pominiętych.");
+});
+
 test("bez spisu: rola z pliku mówi, że zbiór jest książką, zepsuty spis jest nazwany, a dwa spisy składają się w jeden", async () => {
   const header = (id: string, title: string, shelf: string, extra = "") => `---\nid: "${id}"\ntitle: "${title}"\nshelf: "${shelf}"\n${extra}revisions: 1\ncreated: 2026-03-01T10:00:00.000Z\nupdated: 2026-03-01T10:00:00.000Z\n---\n# ${title}\n\nTreść: ${title}.\n`;
   const server = fakeServer();

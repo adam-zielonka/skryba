@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type AnyDraftEvent, type Library, apply, cutText, emptyLibrary, firstWords, joinText, leadingHeading, manuscript, nextPartTitle, outlineAfter, pieceTitle, splitText, validate } from "../src/index.ts";
+import { cpuNow } from "./cpu.ts";
 
 /** Dzieli treść w miejscu znaku `|`. */
 const split = (marked: string) => splitText(marked.replace("|", ""), marked.indexOf("|"));
@@ -92,7 +93,7 @@ test("nic poza odstępem nie znika przy żadnym miejscu podziału", () => {
 test("bardzo długi tekst dzieli się szybko, także gdy jest jednym wierszem", () => {
   const line = "słowo ".repeat(600_000);
   const lines = "Zdanie w akapicie.\n\n".repeat(200_000);
-  const started = Date.now();
+  const started = cpuNow();
   // W środku słowa nie znika nic, a pierwsza część kończy się końcem wiersza.
   const one = splitText(line, 1_800_003);
   assert.equal(one.head.length + one.tail.length, line.length + 1);
@@ -103,7 +104,7 @@ test("bardzo długi tekst dzieli się szybko, także gdy jest jednym wierszem", 
   const piece = cutText(lines, 1_000_000, 3_000_000);
   assert.equal(piece.piece.length, 2_000_000 - 1);
   assert.equal(joinText(many.head, many.tail).text.length, lines.length - 1);
-  assert.ok(Date.now() - started < 2000, "podział nie może zamrozić karty");
+  assert.ok(cpuNow() - started < 2000, "podział nie może zamrozić karty");
 });
 
 test("nagłówek na początku drugiej części staje się propozycją tytułu", () => {

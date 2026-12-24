@@ -1,4 +1,5 @@
 import type { AnyDraftEvent, Origin, StoredEvent } from "./events.ts";
+import type { ContextSummary } from "./preceding.ts";
 import type { Library } from "./state.ts";
 
 /** Kształty odpowiedzi serwera, wspólne dla serwera i przeglądarki. */
@@ -128,6 +129,12 @@ export interface CoherenceFinding {
 export interface CoherenceResult {
   summary: string;
   findings: CoherenceFinding[];
+  /**
+   * Co poszło do Claude jako tło, gdy rozdział książki oceniano razem z tym, co stoi przed nim: ile
+   * rozdziałów w całości, ile jako streszczenie autora i ilu zabrakło. Serwer sprzed tej zmiany pola nie
+   * zwraca i tła rozdziałów nie dokłada, więc aplikacja wie, że ocena ich nie uwzględnia.
+   */
+  context?: ContextSummary;
 }
 
 export interface AskResult {

@@ -15,15 +15,24 @@ export interface KeptDisk {
 const DATABASE = "skryba-historia";
 const STORE = "wersje";
 
-/** Baza w przeglądarce; `null` tam, gdzie IndexedDB nie ma wcale. */
+/** Baza historii wersji w przeglądarce; `null` tam, gdzie IndexedDB nie ma wcale. */
 export function openDisk(): KeptDisk | null {
+  return openDatabase(DATABASE, STORE);
+}
+
+/**
+ * Osobna baza IndexedDB o podanej nazwie, z jednym magazynem. Tak samo trzymają swoje rzeczy wyniki
+ * sprawdzania rozdziałów (`lib/results.ts`): każda pamięć podręczna ma własną bazę, żeby skasowanie jednej
+ * nie ruszało drugiej ani kolejki zmian.
+ */
+export function openDatabase(dbName: string, storeName: string): KeptDisk | null {
   if (typeof indexedDB === "undefined") return null;
   let opening: Promise<IDBDatabase> | null = null;
   const database = (): Promise<IDBDatabase> => {
     opening ??= new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(DATABASE, 1);
+      const request = indexedDB.open(dbName, 1);
       request.onupgradeneeded = () => {
-        if (!request.result.objectStoreNames.contains(STORE)) request.result.createObjectStore(STORE);
+        if (!request.result.objectStoreNames.contains(storeName)) request.result.createObjectStore(storeName);
       };
       request.onsuccess = () => {
         const db = request.result;
@@ -50,8 +59,8 @@ export function openDisk(): KeptDisk | null {
   const run = async <T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => IDBRequest<T> | undefined): Promise<T | undefined> => {
     const db = await database();
     return new Promise<T | undefined>((resolve, reject) => {
-      const transaction = db.transaction(STORE, mode);
-      const request = work(transaction.objectStore(STORE));
+      const transaction = db.transaction(storeName, mode);
+      const request = work(transaction.objectStore(storeName));
       transaction.oncomplete = () => resolve(request?.result);
       // Pełny dysk przychodzi jako przerwana transakcja, nie jako błąd pojedynczego zapisu.
       transaction.onabort = () => reject(transaction.error ?? request?.error ?? new Error("Przeglądarka przerwała zapis."));

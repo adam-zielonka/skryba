@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { SPEECH_PIECE, parseBlocks, speechLine, speechPieces, typesetBlocks } from "../src/index.ts";
+import { cpuNow } from "./cpu.ts";
 
 /** Kawałki tekstu tak, jak czyta je widok: po złożeniu z polską typografią. */
 const pieces = (markdown: string, max?: number) => speechPieces(typesetBlocks(parseBlocks(markdown)), max);
@@ -121,13 +122,13 @@ test("nieznany rodzaj bloku jest ciszą, a nie błędem", () => {
 });
 
 test("dziwny i bardzo długi tekst liczy się szybko", () => {
-  const started = Date.now();
+  const started = cpuNow();
   // Długi ciąg odstępów, przecinków, kresek i otwartych znaczników: żadne wyrażenie nie może się na nim zapętlić.
   const odd = [`a${" ".repeat(200_000)}b`, `a${",".repeat(200_000)}b`, `a${"|".repeat(200_000)}b`, `<a ${"<a ".repeat(100_000)}`, `${"słowo ".repeat(150_000)}koniec`, `${"x".repeat(300_000)}`, `${". ".repeat(150_000)}`].join("\n\n");
   const out = speechPieces(parseBlocks(odd));
   assert.ok(out.length > 1000);
   for (const piece of out) assert.ok(piece.text.length <= SPEECH_PIECE);
-  assert.ok(Date.now() - started < 4000, `trwało ${Date.now() - started} ms`);
+  assert.ok(cpuNow() - started < 4000, `trwało ${cpuNow() - started} ms`);
 });
 
 test("przypisy, uwagi i obrazy: głos czyta same zdania", () => {

@@ -43,7 +43,11 @@ export interface Backend {
   processCapture(captureId: string): Promise<void>;
   proofread(workId: string, text: string): Promise<ProofreadResult>;
   define(word: string, context: string): Promise<DefinitionResult>;
-  coherence(workId: string, text: string, focus: string | null, withShelf: boolean): Promise<CoherenceResult>;
+  /**
+   * Ocena spójności. `withShelf` dokłada inne teksty zbioru; `preceding` (rozdział książki sprawdzany w serii)
+   * prosi serwer o tło z rozdziałów stojących przed nim w książce, a odpowiedź mówi wtedy w `context`, co poszło.
+   */
+  coherence(workId: string, text: string, focus: string | null, withShelf: boolean, preceding?: boolean): Promise<CoherenceResult>;
   /** Pytanie o tekst; `history` to wcześniejsze pytania i odpowiedzi tej samej rozmowy, które mają pójść razem z nim. */
   ask(workId: string, text: string, question: string, history?: Exchange[]): Promise<AskResult>;
   /**

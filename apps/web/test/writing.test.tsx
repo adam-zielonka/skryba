@@ -811,13 +811,13 @@ test("spójność: zaznaczenie zrobione przy otwartym panelu się liczy, a zdję
   await click(box());
   expect(box().checked).toBe(true);
   await click(button("Sprawdź spójność"));
-  expect(asked).toHaveBeenLastCalledWith("latarnik", shown(), shown().slice(0, 60), false);
+  expect(asked).toHaveBeenLastCalledWith("latarnik", shown(), shown().slice(0, 60), false, false);
 
   // Autor zdejmuje zaznaczenie: następne sprawdzenie dotyczy całego tekstu.
   await select(0);
   expect(box().disabled).toBe(true);
   await click(button("Sprawdź ponownie"));
-  expect(asked).toHaveBeenLastCalledWith("latarnik", shown(), null, false);
+  expect(asked).toHaveBeenLastCalledWith("latarnik", shown(), null, false, false);
 });
 
 test("konspekt: przestawienie rozdziałów nie gubi miejsca rozdziału odłożonego na bok", async () => {

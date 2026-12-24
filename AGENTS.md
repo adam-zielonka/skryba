@@ -157,7 +157,8 @@ Interfejs i komunikaty są po polsku.
   zdarzeń (`keepOrphans`); komunikat liczy wtedy pozycje list (`JournalWriting.count`), nie dzienniki. Kopia
   biblioteki je niesie (`portable.ts`), a wgrywanie oddaje je tylko dziennikowi, który samo założyło.
 - Zbiór bez tekstów bywa więc niepusty. „Usuń zbiór” (`ShelfSettingsDialog` w `components/shelf.tsx`) pyta, zanim
-  usunie taki, który ma szablony, pytania albo strony dodatkowe książki, i mówi, ile ich zniknie; liczy to, co leży
+  usunie taki, który ma szablony, pytania, strony dodatkowe książki albo jej migawki, i mówi, ile ich zniknie
+  (migawki zostają w dzienniku, tylko bez książki nie ma ich skąd otworzyć); liczy to, co leży
   w bibliotece, nie rodzaj zbioru, bo dziennik zmieniony w teczkę dalej je trzyma. To okno ma też drugie pytanie,
   o porzucenie niezapisanych stron i okładki (`asking`); pytanie o usunięcie ma własny stan (`removing`).
   To strażnik w interfejsie: `validate` dla `shelf.removed` zostaje,
@@ -262,6 +263,18 @@ Interfejs i komunikaty są po polsku.
 - Limit tekstu (`Work.limit` z `work.updated`: liczba i jednostka — słowa, znaki ze spacjami albo strony po
   1800 znaków) liczy `limitState` w `text.ts`, a stopka edytora mówi o nim słowami (`components/limit.tsx`).
   Limit niczego nie blokuje. Tekst z limitem nie jest pusty (`isBlankWork`), więc nie znika sam.
+- Cel rozdziału (`Work.goal` z `work.created` i `work.updated`, sama liczba słów) to co innego niż limit i cel
+  książki (`ShelfGoal`). Liczy się tylko w rękopisie książki (`chapterGoalOf` w `shelves.ts`); poza nim leży
+  przy tekście i czeka. Tekst z celem nie jest pusty. Mówią o nim konspekt, fiszka i stopka
+  (`components/chapter-goal.tsx`); stopka mierzy naraz do jednej miary, a druga jest krótkim dopiskiem
+  (`ChapterMeter`). W pliku Markdown cel i limit to wiersze `goal: 3000 words` i `limit: 1800 chars`,
+  bez cudzysłowu (`measureOf` w `portable.ts`).
+- Wykres postępu (`packages/core/src/progress.ts`, `components/BookProgress.tsx`, zdania w `lib/progress.ts`)
+  liczy, jak rosły rozdziały, które dziś tworzą rękopis: sumuje cały ich ślad pisania, także wpisy `restore`
+  i `move`, których statystyki nie liczą, bo bez nich podzielony rozdział skracałby książkę. Krzywa kończy się
+  zawsze dokładnie na dzisiejszej sumie rękopisu; różnicę między śladem a tekstem (tekst z odpowiedzi Claude)
+  stawia w dniu powstania tekstu. Pilnuje tego test na całej bibliotece pokazowej. Tempo to ostatnie
+  czternaście dni kalendarzowych, a poniżej trzech dni historii żadne.
 - Próg wydatków na Claude (`prefs.aiBudget`, dolary z dokładnością do centa) to ostrzeżenie, nie blokada:
   serwer niczego nie odmawia. `aiBudget` w `stats.ts` liczy koszt z `ai.used` w miesiącu kalendarzowym
   urządzenia i poziomy 80% i 100%. Mówią o nim statystyki Claude, ustawienia, `BudgetNote` przy przycisku
@@ -329,10 +342,34 @@ Interfejs i komunikaty są po polsku.
   Gdy wychodzi nowsze wydanie modelu w tej samej cenie, zastępuje poprzednie na liście `AI_MODELS`,
   a poprzednie trafia do `AI_SUCCESSORS`: dziennik i kolejki urządzeń mogą dalej nieść stary
   identyfikator, więc `validate` go przyjmuje, a `apply` i `aiChoice` zamieniają na następcę.
-  Przy takiej zmianie dopisz ceny w `PRICES` (`apps/server/src/ai.ts`), także dla modeli, na które
+  Przy takiej zmianie dopisz ceny w `AI_PRICES` (`packages/core/src/pricing.ts`), także dla modeli, na które
   API przechodzi po odmowie, i sprawdź identyfikatory w Models API zamiast je zgadywać.
+  Z tej samej tabeli serwer liczy `ai.used`, a okno sprawdzania rozdziałów szacuje koszt (`estimateCost`):
+  od krótkiej odpowiedzi do odpowiedzi dociągniętej do `AI_MAX_TOKENS`. Szacunek to zawsze przedział.
   Jedno wywołanie bywa kilkoma płatnymi podejściami (model odmówił, odpowiedział następny):
   `billedAttempts` zapisuje `ai.used` dla każdego, które API policzyło, w cenie jego modelu.
+- Korekta i spójność wielu rozdziałów (`views/BookCheck.tsx`, seria w `lib/bulk.ts`, wyniki w `lib/results.ts`,
+  plan i tło w `packages/core/src/preceding.ts`). Serię prowadzi urządzenie, poza drzewem widoków: rozdział po
+  rozdziale, przez te same wejścia co narzędzie przy jednym tekście, więc serwer o serii nic nie wie i nic z niej
+  nie trafia do dziennika poza `ai.used`. Jedno zapytanie naraz i jedna seria naraz. Błąd rozdziału nie zatrzymuje
+  reszty; błąd, który rozdziału nie dotyczy (brak sieci, logowanie, limit, brak klucza, dwa błędy serwera z rzędu),
+  wstrzymuje serię, zamiast psuć każdy następny. Po powrocie sieci seria rusza sama, ale tylko raz przy tym samym
+  rozdziale: urwane zapytanie mogło już kosztować. Rozdziały sprawdza tuż przed wysłaniem (`skipReason`: kosz,
+  inny zbiór, notatka, pusty), a za książką, której zmieniono nazwę, idzie (`followShelf`). Seria zgłasza zajętość
+  (`hold`), więc aplikacja się pod nią nie przeładuje; przeładowanie przez autora kończy serię, wyniki zostają.
+- Tło spójności (`precedingChapters`) liczy ten sam kod na serwerze i na urządzeniu, więc zapowiedź w oknie mówi
+  to, co naprawdę pójdzie. Najbliższe rozdziały idą całe, dalsze jako streszczenia autora, a te bez streszczenia
+  są wymienione w `omitted`. Granica przesuwa się skokami (`CONTEXT_STEPS`), a serwer dzieli tło na bloki ze
+  znacznikami pamięci podręcznej (`precedingBlocks` w `ai.ts`): granica ruszana z każdym rozdziałem kazałaby za
+  każdym razem płacić za całe tło od nowa. Odpowiedź niesie `context`, czyli co poszło; odpowiedź bez tego pola
+  jest z serwera sprzed tej funkcji i aplikacja to mówi.
+- Wyniki korekty i spójności (`lib/results.ts`) leżą na urządzeniu w osobnej bazie IndexedDB (`skryba-wyniki`,
+  otwierana przez `openDatabase` z `lib/kept-disk.ts`), także te z panelu przy jednym tekście. Jeden, ostatni wynik
+  na tekst i narzędzie, najwyżej `RESULTS_LIMIT`. To pamięć podręczna: odmowa dysku zostawia wynik w pamięci karty
+  i nic więcej. Czy wynik dotyczy dzisiejszej treści, mówi jej odcisk (`printOf`), a przyjęta poprawka przesuwa go
+  razem z tekstem (`markDone`), więc „zmieniony” znaczy: zmieniony przez autora. Ocena samego zaznaczenia nie jest
+  zapamiętywana. Zapytanie w drodze też jest pamiętane poza panelem (`during`, `waiting`): panel otwarty ponownie
+  dalej czeka na odpowiedź, zamiast dać autorowi zapłacić drugi raz. Wersja pokazowa i jsdom trzymają wyniki w pamięci karty (`volatile`).
 - Wyszukiwanie (`packages/core/src/search`) działa na kopii biblioteki w przeglądarce, więc także bez
   sieci i w wersji pokazowej. `SearchIndex` to słownik słów i tablice ich numerów dla każdego tekstu;
   `sync` dogania bibliotekę po tożsamości obiektów (`apply` zostawia nietknięte teksty tymi samymi
@@ -447,7 +484,8 @@ Interfejs i komunikaty są po polsku.
   Wersja pokazowa nie ma manifestu (`disable: demo`), więc nie staje w „Udostępnij”. iPhone tego nie obsługuje.
 - Telefon. Strona ma `viewport-fit=cover`, więc sama odsuwa treść od wycięcia ekranu i paska u dołu
   iPhone'a: `safe-top`, `safe-bottom` i `safe-x` w `styles.css`, a menu, listy wyboru i dymki przez
-  `EDGE_PADDING` z `apps/web/src/lib/edges.ts` (Radix przyjmuje odstęp w pikselach). Lista wyboru na ekranie
+  `EDGE_PADDING` z `apps/web/src/lib/edges.ts` (Radix przyjmuje odstęp w pikselach). Okno na środku ekranu
+  (`Modal`) ma wysokość z `window-fit`: najwyżej 92% ekranu i nigdy w pasie u dołu. Lista wyboru na ekranie
   dotykowym otwiera się przy polu (`popper`), bo tylko tak ułożona liczy się z tym odstępem. Pole do pisania
   ma na ekranie dotykowym pismo co najmniej 16 px (`pointer-coarse:text-base`, w edytorze `max(16px, …)`):
   przy mniejszym iPhone powiększa stronę i sam jej nie oddala. Pola daty i godziny nie mają natywnego

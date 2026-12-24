@@ -752,6 +752,12 @@ mark.hit[data-active] {
   padding-right: env(safe-area-inset-right, 0px);
 }
 
+/* Okno na środku ekranu kończy się nad paskiem u dołu iPhone'a i pod wycięciem: stoi symetrycznie, więc odejmuje
+   po obu stronach ten z odstępów, który jest większy. */
+@utility window-fit {
+  max-height: min(92dvh, calc(100dvh - 2 * max(env(safe-area-inset-top, 0px), env(safe-area-inset-bottom, 0px))));
+}
+
 @keyframes pulse-dot {
   0%,
   100% {

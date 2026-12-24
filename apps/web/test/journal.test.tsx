@@ -1440,6 +1440,11 @@ test("pytanie przed usunięciem liczy szablony, pytania i strony dodatkowe ksią
     draft("shelf.set", { shelf: "Dawny dziennik", kind: "collection" }),
     // Książka bez rozdziałów, ale ze stronami dodatkowymi: źródło motta należy do strony z mottem.
     draft("shelf.set", { shelf: "Książka ze stronami", kind: "book", dedication: "Rodzicom", motto: "Wszystko płynie.", mottoSource: "Heraklit" }),
+    // Sama migawka też jest czymś do stracenia: bez książki nie ma skąd jej otworzyć. Zdjęta z listy się nie liczy.
+    draft("shelf.set", { shelf: "Książka z migawką", kind: "book" }),
+    draft("snapshot.taken", { snapshotId: "m1", shelf: "Książka z migawką", name: "Do redakcji", items: [] }),
+    draft("snapshot.taken", { snapshotId: "m2", shelf: "Książka z migawką", name: "Pomyłka", items: [] }),
+    draft("snapshot.updated", { snapshotId: "m2", removed: true }),
     // Dziennik zmieniony w książkę trzyma wszystko naraz.
     journal("Wszystko naraz", { templates: forms(1), questions: many(2) }),
     draft("shelf.set", { shelf: "Wszystko naraz", kind: "book", afterword: "Ta książka powstała w zimie." }),
@@ -1465,8 +1470,9 @@ test("pytanie przed usunięciem liczy szablony, pytania i strony dodatkowe ksią
   expect(await wording("Pięć szablonów")).toBe("Razem ze zbiorem usuniesz 5 szablonów wpisu. Tego nie da się cofnąć.");
   expect(await wording("Dawny dziennik")).toBe("Razem ze zbiorem usuniesz 1 szablon wpisu i 1 pytanie na dziś. Tego nie da się cofnąć.");
   expect(await wording("Książka ze stronami")).toBe("Razem ze zbiorem usuniesz 2 strony dodatkowe książki. Tego nie da się cofnąć.");
+  expect(await wording("Książka z migawką")).toBe("Razem ze zbiorem usuniesz 1 migawkę książki. Tego nie da się cofnąć.");
   expect(await wording("Wszystko naraz")).toBe("Razem ze zbiorem usuniesz 1 szablon wpisu, 2 pytania na dziś i 1 stronę dodatkową książki. Tego nie da się cofnąć.");
-  expect(Object.keys(server.library().shelves).sort()).toEqual(["Dawny dziennik", "Dwa i pięć", "Dwadzieścia dwa", "Książka ze stronami", "Pięć szablonów", "Wszystko naraz"]);
+  expect(Object.keys(server.library().shelves).sort()).toEqual(["Dawny dziennik", "Dwa i pięć", "Dwadzieścia dwa", "Książka z migawką", "Książka ze stronami", "Pięć szablonów", "Wszystko naraz"]);
 });
 
 test("„Cofnij” po dodaniu pytań nie zakłada na nowo usuniętego dziennika, a „Cofnij” po usunięciu szablonu oddaje go razem z dziennikiem", async () => {

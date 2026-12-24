@@ -18,6 +18,7 @@ import {
   textDigest,
   validate,
 } from "../src/index.ts";
+import { cpuNow } from "./cpu.ts";
 
 let n = 0;
 function ev<T extends AnyDraftEvent["type"]>(type: T, payload: Extract<AnyDraftEvent, { type: T }>["payload"], at = "2026-12-20T10:00:00.000Z"): AnyDraftEvent {
@@ -430,12 +431,12 @@ test("długa książka: migawka i porównanie liczą się od razu", () => {
     lib = apply(lib, { ...chapter(id, `Rozdział ${id}`, "Zdanie pierwsze. Zdanie drugie."), at: new Date(Date.UTC(2020, 0, 1, i)).toISOString() });
   });
   lib = fold([ev("shelf.set", { shelf: BOOK, outline: many.map((id) => ({ work: id })) })], lib);
-  const started = performance.now();
+  const started = cpuNow();
   lib = fold([take(lib)], lib);
   assert.equal(snap(lib).chapters, 600);
   assert.equal(snap(lib).words, 2400);
   lib = fold([ev("shelf.set", { shelf: BOOK, outline: [...many].reverse().map((id) => ({ work: id })) })], lib);
   const since = snapshotChanges(lib, snap(lib));
   assert.equal(since.moved.length, 599);
-  assert.ok(performance.now() - started < 2000, "sześćset rozdziałów w mniej niż dwie sekundy");
+  assert.ok(cpuNow() - started < 2000, "sześćset rozdziałów w mniej niż dwie sekundy");
 });

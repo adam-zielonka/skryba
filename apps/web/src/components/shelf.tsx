@@ -1,6 +1,6 @@
 import { BookOpenText, CalendarDays, Check, FolderInput, FolderOpen, MoreHorizontal, Settings2, Trash2, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { type BookCover, type BookPages, type ShelfKind, type ShelfView, bookPages, entryOf, isBlankWork, replaceWord, shelfViews } from "@skryba/core";
+import { type BookCover, type BookPages, type ShelfKind, type ShelfView, bookPages, entryOf, isBlankWork, replaceWord, shelfViews, snapshotsOf } from "@skryba/core";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -392,12 +392,13 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
     else onClose();
   };
 
-  // Zbiór bez tekstów bywa niepusty: szablony wpisu, pytania na dziś i strony dodatkowe książki to tekst autora,
+  // Zbiór bez tekstów bywa niepusty: szablony wpisu, pytania na dziś, strony dodatkowe i migawki książki to praca autora,
   // a usunięcie zbioru zabiera je bez drogi powrotnej. O taki zbiór program najpierw pyta; pusty znika jak dotąd,
   // od razu. Liczy się to, co leży w bibliotece, nie to, co autor właśnie wpisał w tym oknie.
   const [removing, setRemoving] = useState(false);
   const templates = meta?.templates?.length ?? 0;
   const questions = meta?.questions?.length ?? 0;
+  const snapshots = snapshotsOf(library, shelf.name).length;
   const savedPages = bookPages(meta);
   // Źródło motta jest częścią strony z mottem; samo, bez motta, liczy się jako strona.
   const extraPages = Object.keys(savedPages).filter((page) => page !== "mottoSource" || !("motto" in savedPages)).length;
@@ -405,6 +406,8 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
     templates > 0 ? plural(templates, "szablon wpisu", "szablony wpisu", "szablonów wpisu") : "",
     questions > 0 ? plural(questions, "pytanie na dziś", "pytania na dziś", "pytań na dziś") : "",
     extraPages > 0 ? plural(extraPages, "stronę dodatkową książki", "strony dodatkowe książki", "stron dodatkowych książki") : "",
+    // Migawki zostają w dzienniku, ale bez książki nie ma widoku, z którego dałoby się je otworzyć.
+    snapshots > 0 ? plural(snapshots, "migawkę książki", "migawki książki", "migawek książki") : "",
   ].filter(Boolean);
   const kept = keptParts.length > 1 ? `${keptParts.slice(0, -1).join(", ")} i ${keptParts[keptParts.length - 1]}` : (keptParts[0] ?? "");
   // Pytanie znika samo, gdy przestaje być o co pytać (listy opróżniło inne urządzenie albo przybył tekst),

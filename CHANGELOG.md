@@ -14,6 +14,73 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.29.0 — 2026-12-24
+
+Książka: cele rozdziałów, wykres postępu rękopisu oraz korekta i ocena spójności wielu rozdziałów
+naraz.
+
+### Nowe
+
+Książka:
+
+- **Cel rozdziału.** „Ustaw cel rozdziału…” w menu rozdziału w konspekcie i pole w „Szczegółach tekstu”
+  zapisują, ile słów ma mieć rozdział. Konspekt i fiszka mówią wtedy „1240 z 3000 słów”, a po dojściu
+  do celu „cel osiągnięty”. Stopka edytora mierzy postęp tak samo; gdy tekst ma i cel, i limit,
+  ułamek należy do jednego z nich, a drugie jest krótkim dopiskiem. Cel niczego nie blokuje.
+  Rozdział przeniesiony do notatek zachowuje swój cel i odzyskuje go po powrocie do rękopisu.
+- Pod postępem książki stoi suma celów rozdziałów wobec celu całości: ile ich jest osiągniętych
+  i ile rozdziałów celu nie ma.
+- **Wykres postępu.** Książka z celem ma przy postępie przycisk „Wykres postępu”: jak rósł rękopis,
+  gdzie dojdzie w tempie z ostatnich czternastu dni i jakie tempo jest potrzebne, żeby zdążyć na
+  termin. Pod wykresem to samo mówią zdania i tabela liczb. Krzywa liczy rozdziały, które dziś
+  tworzą rękopis, także za czas, zanim do niego trafiły. Zaczyna się od ostatniego roku; „Cała
+  historia” pokazuje resztę.
+- **Korekta i spójność wielu rozdziałów.** „Korekta i spójność” w menu książki. Zaznaczasz
+  rozdziały (także całą częścią albo etapem pracy), a okno mówi przed wysłaniem, ile rozdziałów
+  i słów pójdzie do Claude, jakim modelem, ile to może kosztować (od – do) i jak się to ma do progu
+  wydatków. Rozdziały idą jeden po drugim, każdy osobnym zapytaniem.
+- Spójność ocenia każdy rozdział razem z tym, co stoi przed nim w książce. Gdy wcześniejsze
+  rozdziały nie mieszczą się w całości, najbliższe idą całe, a dalsze jako Twoje streszczenia; okno
+  wymienia rozdziały, których Claude nie zobaczy, bo streszczenia nie mają.
+- Okno można zamknąć i pisać dalej. Widok książki pokazuje, na czym seria stoi, a koniec ogłasza
+  komunikat z „Pokaż”. „Zatrzymaj” kończy po rozdziale, który Claude właśnie czyta. Nieudany rozdział
+  nie zatrzymuje reszty i da się go powtórzyć osobno. Gdy zniknie połączenie, seria czeka i rusza
+  sama, kiedy wróci. Seria działa, dopóki Skryba jest otwarta w tej karcie.
+- Rozdział z listy wyników otwiera się w edytorze z panelem, w którym czekają jego poprawki albo
+  uwagi. Claude niczego w tekście nie zmienia: każdą poprawkę przyjmujesz albo pomijasz sam.
+
+Korekta i spójność przy jednym tekście:
+
+- **Wynik nie znika.** Odpowiedź korekty i oceny spójności zostaje na urządzeniu, więc po zamknięciu
+  panelu albo odświeżeniu strony wraca bez drugiego zapytania. Panel mówi, kiedy tekst był sprawdzany
+  i czy od tego czasu się zmienił. Rozpatrzone poprawki nie wracają.
+- Spójność rozdziału ma nowy wybór: „Porównaj z tym, co stoi przed tym rozdziałem w książce”.
+- Ustawienia → To urządzenie mówią, ile wyników leży na urządzeniu, i dają je usunąć.
+
+Kopia biblioteki:
+
+- Nagłówek pliku tekstu niesie teraz także cel rozdziału i limit tekstu, a wgrywanie je oddaje.
+  Dotąd limit przepadał przy wgraniu kopii.
+
+### Poprawione
+
+- Wysokie okna (na przykład „Złóż książkę” i „Szczegóły tekstu”) kończą się na iPhonie nad paskiem
+  u dołu ekranu; dotąd wchodziły w niego o kilka pikseli.
+- Usunięcie książki bez tekstów, która ma migawki, pyta teraz najpierw i mówi, ile ich zniknie z widoku.
+- Podpowiedź w polu „Inne nazwy” na karcie postaci i miejsca mieści się na wąskim telefonie.
+
+### Dla prowadzących serwer
+
+- Zdarzenia `work.created` i `work.updated` mają nowe pole opcjonalne `goal` (cel rozdziału w słowach).
+  Po powrocie do 0.28.0 serwer przyjmuje i odtwarza dziennik jak dotąd, tylko celów nie zna; wracają
+  razem z wersją 0.29.0.
+- Serwer nie wie o serii: każdy rozdział to zwykłe zapytanie do `/api/ai/proofread` albo
+  `/api/ai/coherence` i własne zdarzenie `ai.used`. Przy spójności urządzenie prosi polem `preceding`
+  o tło, a serwer sam składa je ze swojej biblioteki (najwyżej 400 000 znaków) i zaznacza do pamięci
+  podręcznej Claude, żeby następny rozdział nie płacił za nie od nowa.
+- Tabela cen Claude i limity długości odpowiedzi są teraz w `packages/core/src/pricing.ts`: z tych samych
+  liczb korzysta rachunek na serwerze i szacunek na urządzeniu.
+
 ## 0.28.0 — 2026-12-24
 
 Edytor: uwagi na marginesie, przypisy, odnośniki między tekstami i obrazy w tekście.

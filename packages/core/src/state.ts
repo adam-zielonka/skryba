@@ -4,7 +4,7 @@ import { type AiPrefs, aiPrefsError, cleanAiPrefs } from "./assistant.ts";
 import { CARD_KINDS, MAX_ALIAS, MAX_ALIASES, cleanAliases, isAliasList } from "./cards.ts";
 import { CLIENT_EVENT_TYPES, COVER_MIMES, MAX_QUESTIONS, MAX_QUESTION_TEXT, MAX_TEMPLATES, MAX_TEMPLATE_NAME, MAX_TEMPLATE_TEXT } from "./events.ts";
 import { BOOK_PAGES, BOOK_PAGE_LIMIT, BOOK_PAGE_NAME, type BookPages, bookPages } from "./pages.ts";
-import { countWords, isBlankWork, isClockTime, isIsoDate, isIsoInstant, limitError, questionLine, rememberWords, wordsOf } from "./text.ts";
+import { chapterGoalError, countWords, isBlankWork, isClockTime, isIsoDate, isIsoInstant, limitError, questionLine, rememberWords, wordsOf } from "./text.ts";
 import { MAX_TIMELINE, MAX_WHEN, cleanTimeline, onTimeline } from "./timeline.ts";
 
 export interface Work {
@@ -35,6 +35,8 @@ export interface Work {
   card?: CardKind;
   /** Inne nazwy z karty; zostają przy tekście także wtedy, gdy przestaje być kartą. */
   aliases?: string[];
+  /** Cel rozdziału w słowach. Zostaje przy tekście także wtedy, gdy ten przestaje być rozdziałem (`chapterGoalOf`). */
+  goal?: number;
   /** Ustawione, gdy dwa urządzenia zapisały różne wersje z tej samej podstawy. */
   conflict?: { revisionId: string; otherRevisionId: string };
 }
@@ -425,9 +427,13 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       if (p.role !== undefined && !ROLES.includes(p.role)) return "Nieznane miejsce w książce.";
       if (p.time !== undefined && p.time !== null && !isClockTime(p.time)) return "Godzina ma postać GG:MM.";
       if (p.place !== undefined && p.place !== null && (typeof p.place !== "string" || p.place.length > MAX_TITLE)) return "Za długa nazwa miejsca.";
-      if (p.limit !== undefined && p.limit !== null) return limitError(p.limit);
+      if (p.limit !== undefined && p.limit !== null) {
+        const reason = limitError(p.limit);
+        if (reason) return reason;
+      }
       if (p.card !== undefined && p.card !== null && !CARD_KINDS.includes(p.card)) return "Nieznany rodzaj karty.";
       if (p.aliases !== undefined && !isAliasList(p.aliases)) return BAD_ALIASES;
+      if (p.goal !== undefined && p.goal !== null) return chapterGoalError(p.goal);
       return null;
     }
     case "shelf.set": {
@@ -694,6 +700,7 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         ...(p.limit !== undefined ? { limit: p.limit ? { count: p.limit.count, unit: p.limit.unit } : undefined } : {}),
         ...(p.card !== undefined ? { card: p.card ?? undefined } : {}),
         ...(p.aliases !== undefined ? { aliases: cleanAliases(p.aliases).length > 0 ? cleanAliases(p.aliases) : undefined } : {}),
+        ...(p.goal !== undefined ? { goal: p.goal ?? undefined } : {}),
       }));
     }
     case "shelf.set": {

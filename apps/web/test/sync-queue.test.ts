@@ -1103,7 +1103,7 @@ test("kopia zapisana przez starszą wersję aplikacji działa od razu, a po poł
   expect(server.state.snapshots).toBe(1);
   expect(sync.getState().library.captures.c1?.status).toBe("ready");
   await sync.saved();
-  expect(disk.data.get("skryba.snapshot")).toMatchObject({ seq: 3, schema: 10 });
+  expect(disk.data.get("skryba.snapshot")).toMatchObject({ seq: 3, schema: 11 });
 
   // kopia w bieżącym układzie nie prosi o migawkę przy każdym otwarciu
   const again = server.client(false);

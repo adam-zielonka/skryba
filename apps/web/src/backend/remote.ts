@@ -170,7 +170,7 @@ export const remoteBackend: Backend = {
   },
   proofread: (workId, text) => postSlow("/api/ai/proofread", { workId, text }),
   define: (word, context) => postSlow("/api/ai/define", { word, context }),
-  coherence: (workId, text, focus, withShelf) => postSlow("/api/ai/coherence", { workId, text, focus, withShelf }),
+  coherence: (workId, text, focus, withShelf, preceding) => postSlow("/api/ai/coherence", { workId, text, focus, withShelf, ...(preceding ? { preceding: true } : {}) }),
   ask: (workId, text, question, history = []) => postSlow("/api/ai/ask", { workId, text, question, ...(history.length > 0 ? { history } : {}) }),
   askLibrary: (question, shelves, history = []) => postSlow("/api/ai/library", { question, shelves, ...(history.length > 0 ? { history } : {}) }),
   describe: (workId, text) => postSlow("/api/ai/describe", { workId, text }),

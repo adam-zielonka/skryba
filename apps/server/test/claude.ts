@@ -9,7 +9,7 @@ import { tempDir } from "./tmp.ts";
 export interface Asked {
   model: string;
   max_tokens: number;
-  system: { type: string; text: string }[];
+  system: { type: string; text: string; cache_control?: unknown }[];
   output_config: { effort: string };
   messages: { role: string; content: { type: string; text?: string; cache_control?: unknown }[] }[];
 }

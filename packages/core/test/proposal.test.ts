@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AI_TASKS, AI_TASK_META, MAX_PROPOSED_TAG, MAX_SYNOPSIS, type Work, aiChoice, aiPrefsError, cleanAiPrefs, cleanProposal, knownTags } from "../src/index.ts";
+import { cpuNow } from "./cpu.ts";
 
 const work = (id: string, tags: string[], trashed = false) => ({ id, tags, ...(trashed ? { trashed: true } : {}) }) as unknown as Work;
 
@@ -36,11 +37,11 @@ test("propozycja opisu: tytuł bez cudzysłowu i kropki, a to, czego model nie p
 });
 
 test("propozycja opisu: porządkowanie nie zawiesza się na bardzo długim ciągu odstępów", () => {
-  const started = Date.now();
+  const started = cpuNow();
   const spaces = " ".repeat(400_000);
   const proposal = cleanProposal({ title: `a${spaces}b`, synopsis: `${spaces}x${spaces}`, tags: [`#${spaces}morze${spaces}`, `${"#".repeat(50_000)}sen`] }, ["morze"], []);
   assert.deepEqual([proposal.title, proposal.synopsis, proposal.tags], ["a b", "x", ["morze", "sen"]]);
-  assert.ok(Date.now() - started < 2000, `trwało ${Date.now() - started} ms`);
+  assert.ok(cpuNow() - started < 2000, `trwało ${cpuNow() - started} ms`);
 });
 
 test("etykiety biblioteki dla Claude: od najczęstszej, bez kosza i bez nazw dłuższych niż etykieta z propozycji", () => {

@@ -1,7 +1,19 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { type AiEffort, type AiTask, type DetailsProposal, type ShelfKind, aiChoice, cleanProposal, conversationWindow, isIsoDate } from "@skryba/core";
+import {
+  AI_MAX_TOKENS,
+  type AiEffort,
+  type AiTask,
+  type DetailsProposal,
+  type PrecedingContext,
+  type ShelfKind,
+  aiChoice,
+  aiCost,
+  cleanProposal,
+  conversationWindow,
+  isIsoDate,
+} from "@skryba/core";
 import type {
   AskResult,
   CoherenceResult,
@@ -12,35 +24,6 @@ import type {
   Work,
 } from "@skryba/core";
 import type { Engine } from "./engine.ts";
-
-/**
- * Ceny w USD za milion tokenów: wejście, wyjście, odczyt z cache, zapis do cache. Poza modelami
- * z listy wyboru są tu te, na które API samo przechodzi po odmowie (`fallbacks`), bo koszt liczy
- * się według modelu, który faktycznie odpowiedział.
- */
-type Price = [number, number, number, number];
-
-const PRICES: Record<string, Price> = {
-  "claude-opus-5-6": [4, 20, 0.2, 5],
-  "claude-sonnet-5-6": [2, 10, 0.1, 2.5],
-  "claude-haiku-5-5": [0.1, 0.5, 0.01, 0.125],
-  "claude-fable-5-2": [8, 40, 0.2, 10],
-  "claude-fable-5-1": [10, 50, 0.25, 12.5],
-  "claude-opus-5-5": [4, 20, 0.2, 5],
-  "claude-sonnet-5-5": [2, 10, 0.1, 2.5],
-  "claude-opus-5": [5, 25, 0.5, 6.25],
-  "claude-opus-4-8": [5, 25, 0.5, 6.25],
-  "claude-sonnet-5": [2, 10, 0.2, 2.5],
-};
-
-/**
- * Claude Haiku 5.5 liczy drożej prośbę, której wejście (razem z odczytem i zapisem cache)
- * przekracza 100 000 tokenów; pozostałe modele mają jedną cenę niezależnie od długości.
- */
-const LONG_PROMPT_TOKENS = 100_000;
-const LONG_PROMPT_PRICES: Record<string, Price> = {
-  "claude-haiku-5-5": [0.5, 2.5, 0.05, 0.625],
-};
 
 /**
  * Odmowy, za które API nie liczy tokenów, jeśli model nie zdążył nic napisać (`null` to odmowa
@@ -231,12 +214,6 @@ interface CallOptions<S extends z.ZodType> {
   effort?: AiEffort;
 }
 
-/**
- * Limit odpowiedzi razem z rozumowaniem. Głębszy namysł zużywa z niego więcej,
- * więc dostaje większy zapas, żeby wynik nie urwał się w połowie.
- */
-const MAX_TOKENS: Record<AiEffort, number> = { low: 16000, medium: 16000, high: 32000, xhigh: 64000, max: 64000 };
-
 /** Przepisanie gęsto zapisanych kartek to długi tekst i sporo namysłu nad pismem: dostaje największy limit. */
 const PHOTO_MAX_TOKENS = 64000;
 
@@ -293,6 +270,50 @@ function isFree(attempt: Attempt, refusal: string | null | undefined): boolean {
   return refusal !== undefined && attempt.output === 0 && FREE_REFUSALS.has(refusal);
 }
 
+/** Znacznik pamięci podręcznej znajduje wcześniejszy zapis najwyżej tyle bloków przed sobą. */
+const CACHE_LOOKBACK = 20;
+
+/** Jedna prośba przyjmuje cztery znaczniki; tło rozdziału bierze trzy. */
+const CONTEXT_MARKS = 3;
+
+/**
+ * Wcześniejsze rozdziały książki jako tło oceny spójności: każdy osobnym blokiem. Kolejne wywołania serii
+ * (rozdział po rozdziale) zaczynają się wtedy od tych samych bloków i czytają je z pamięci podręcznej, a nowy
+ * jest tylko ostatni. Znacznik stoi na ostatnim bloku i co kilkanaście bloków wstecz: przy rozdziałach
+ * wybranych z przerwami zapis z poprzedniego wywołania leży dalej, niż sięga jeden znacznik.
+ */
+function precedingBlocks(book: PrecedingContext): Anthropic.Beta.BetaTextBlockParam[] {
+  if (book.pieces.length === 0) return [];
+  const blocks = book.pieces.map(
+    (piece): Anthropic.Beta.BetaTextBlockParam => ({
+      type: "text",
+      text: `<rozdział numer="${piece.number}" tytuł="${piece.title}" postać="${piece.form === "whole" ? "całość" : "streszczenie"}">\n${piece.text}\n</rozdział>`,
+    }),
+  );
+  for (let mark = 0, at = blocks.length - 1; mark < CONTEXT_MARKS && at >= 0; mark += 1, at -= CACHE_LOOKBACK - 2) {
+    const block = blocks[at];
+    if (block) block.cache_control = { type: "ephemeral" };
+  }
+  return [
+    {
+      type: "text",
+      text: `Oceniany tekst jest rozdziałem książki. Poniżej wcześniejsze rozdziały w kolejności książki — tło, z którym \
+oceniany rozdział powinien się zgadzać. Rozdział oznaczony postać="streszczenie" to tylko streszczenie napisane \
+przez autora: mówi, co się w rozdziale dzieje, ale nie wszystko, więc brak szczegółu w streszczeniu nie jest \
+sprzecznością.`,
+    },
+    ...blocks,
+  ];
+}
+
+/** Zdanie o rozdziałach, których w tle nie ma, żeby Claude nie brał ich nieobecności za lukę w tekście. */
+function missingNote(book: PrecedingContext): string {
+  if (book.omitted.length === 0) return "";
+  const numbers = book.omitted.map((gone) => gone.number).join(", ");
+  return `\nW tle brakuje wcześniejszych rozdziałów o numerach: ${numbers} (nie zmieściły się, a autor nie napisał ich \
+streszczeń). To, czego czytelnik dowiedział się w nich, nie jest luką ocenianego rozdziału.`;
+}
+
 export class Ai {
   private readonly client: Anthropic | null;
   private readonly engine: Engine;
@@ -332,7 +353,7 @@ export class Ai {
       response = await this.client.beta.messages
         .stream({
           model,
-          max_tokens: Math.max(MAX_TOKENS[effort], options.maxTokens ?? 0),
+          max_tokens: Math.max(AI_MAX_TOKENS[effort], options.maxTokens ?? 0),
           betas: [FALLBACK_BETA],
           fallbacks: "default",
           output_config: { effort, format: { type: format.type, schema: format.schema } },
@@ -378,9 +399,9 @@ export class Ai {
 
   private recordUsage(kind: string, attempt: Attempt, workId?: string): void {
     const { model, input, output, cacheRead, cacheWrite } = attempt;
-    const long = input + cacheRead + cacheWrite > LONG_PROMPT_TOKENS ? LONG_PROMPT_PRICES[model] : undefined;
-    const price = long ?? PRICES[model] ?? PRICES[this.model] ?? [4, 20, 0.2, 5];
-    const costUsd = (input * price[0] + output * price[1] + cacheRead * price[2] + cacheWrite * price[3]) / 1_000_000;
+    // Ceny i limity odpowiedzi są w `packages/core/src/pricing.ts`: z tej samej tabeli urządzenie szacuje
+    // koszt, zanim cokolwiek pójdzie do Claude.
+    const costUsd = aiCost(model, attempt, this.model);
     this.engine.emit("ai.used", {
       kind,
       model,
@@ -444,8 +465,11 @@ słowo mogło chodzić.`,
     });
   }
 
-  /** Spójność: czy fragment ma sens i zgadza się z resztą utworu oraz z kontekstem z półki. */
-  coherence(work: Work, text: string, focus: string | null, context: Work[]): Promise<CoherenceResult> {
+  /**
+   * Spójność: czy tekst ma sens i zgadza się z tłem. Tło jest jedno z dwóch: inne teksty z tego samego
+   * zbioru (`context`) albo, dla rozdziału książki, to, co stoi przed nim (`book` z `precedingChapters`).
+   */
+  coherence(work: Work, text: string, focus: string | null, context: Work[], book: PrecedingContext | null = null): Promise<CoherenceResult> {
     const related = context
       .map((w) => `<utwór tytuł="${w.title}"${w.date ? ` data="${w.date}"` : ""}>\n${w.text}\n</utwór>`)
       .join("\n\n");
@@ -466,16 +490,20 @@ i propozycję, jak go rozwiązać, bez pisania tekstu za autora. W „summary”
 czy całość się trzyma. Jeśli nie ma zastrzeżeń, zwróć pustą listę i powiedz to wprost.`,
       },
     ];
-    if (related) {
+    if (book) system.push(...precedingBlocks(book));
+    else if (related) {
       system.push({
         type: "text",
         text: `Inne teksty autora z tej samej półki — tło, z którym oceniany tekst powinien się zgadzać:\n\n${related}`,
         cache_control: { type: "ephemeral" },
       });
     }
-    const task = focus
-      ? `Oceń zaznaczony fragment na tle całego utworu.\n\n<fragment>\n${focus}\n</fragment>`
-      : "Oceń cały utwór.";
+    const whole = book ? "Oceń cały rozdział: czy trzyma się sam w sobie i czy zgadza się z wcześniejszymi rozdziałami." : "Oceń cały utwór.";
+    const task = focus ? `Oceń zaznaczony fragment na tle całego utworu.\n\n<fragment>\n${focus}\n</fragment>` : whole;
+    // To, czego Claude nie dostał, stoi przy samym rozdziale, za tłem: tło kolejnych rozdziałów serii zaczyna się
+    // wtedy tak samo i czyta się z pamięci podręcznej. Sam rozdział książki znacznika nie dostaje, bo następne
+    // wywołanie serii ma już inne tło i jego zapis byłby tylko dopłatą.
+    const place = book ? `\nTo rozdział ${book.number} książki.${missingNote(book)}` : "";
     return this.call({
       kind: "spójność",
       schema: Coherence,
@@ -483,7 +511,7 @@ czy całość się trzyma. Jeśli nie ma zastrzeżeń, zwróć pustą listę i p
       workId: work.id,
       system,
       content: [
-        { type: "text", text: `Tytuł: ${work.title}\n\n<utwór-oceniany>\n${text}\n</utwór-oceniany>`, cache_control: { type: "ephemeral" } },
+        { type: "text", text: `Tytuł: ${work.title}${place}\n\n<utwór-oceniany>\n${text}\n</utwór-oceniany>`, ...(book ? {} : { cache_control: { type: "ephemeral" as const } }) },
         { type: "text", text: task },
       ],
     });

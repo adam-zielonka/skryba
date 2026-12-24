@@ -9,3 +9,9 @@ export function cpuMs(run: () => void): number {
   const used = process.cpuUsage(before);
   return (used.user + used.system) / 1000;
 }
+
+/** Czas procesora zużyty dotąd przez ten proces, w milisekundach: różnica dwóch odczytów to koszt tego, co między nimi. */
+export function cpuNow(): number {
+  const { user, system } = process.cpuUsage();
+  return (user + system) / 1000;
+}

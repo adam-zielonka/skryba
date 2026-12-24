@@ -1,15 +1,8 @@
 import { BookOpen, Check, ExternalLink, ScanSearch, SpellCheck, X } from "lucide-react";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  CoherenceResult,
-  DefinitionResult,
-  FindingSeverity,
-  ProofreadResult,
-  Suggestion,
-  SuggestionCategory,
-  Work,
-} from "@skryba/core";
-import { plural } from "../lib/history.ts";
+import { type CoherenceResult, type DefinitionResult, type FindingSeverity, type Suggestion, type SuggestionCategory, type Work, precedingChapters } from "@skryba/core";
+import { formatRelative, plural, pluralForm } from "../lib/history.ts";
+import { type KeptResult, isCurrent, openSuggestions, printOf, results, useKeptResult } from "../lib/results.ts";
 import { sync, useSync } from "../sync.ts";
 import { BudgetNote } from "./budget.tsx";
 import type { EditorHandle, Mark } from "./Editor.tsx";
@@ -68,12 +61,24 @@ export function locate(text: string, suggestions: (Suggestion & { key: number })
   return located.sort((a, b) => a.from - b.from);
 }
 
+/**
+ * Skąd jest wynik w panelu: kiedy przyszedł i czy tekst jest dalej ten sam. Wynik zostaje na urządzeniu
+ * (`lib/results.ts`), więc panel otwarty ponownie pokazuje go bez drugiego płatnego zapytania.
+ */
+function KeptNote({ kept, text }: { kept: KeptResult; text: string }) {
+  return (
+    <p className="text-xs leading-relaxed text-ink-3" data-testid="kept-note">
+      Sprawdzone {formatRelative(kept.at)}.{!isCurrent(kept, text) && " Tekst zmienił się od tego czasu; nowy wynik da „Sprawdź ponownie”."}
+    </p>
+  );
+}
+
 export function ProofreadPanel({ work, editor, onClose, onApplied }: PanelProps & { onApplied(count: number): void }) {
   const blocked = useAiBlocked();
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<ProofreadResult | null>(null);
-  const [open, setOpen] = useState<(Suggestion & { key: number })[]>([]);
+  const { kept, busy } = useKeptResult("proofread", work.id);
+  const result = kept?.proofread ?? null;
+  const open = useMemo(() => openSuggestions(kept), [kept]);
   const [active, setActive] = useState<number | null>(null);
   const version = useEditorTick(editor);
 
@@ -91,17 +96,15 @@ export function ProofreadPanel({ work, editor, onClose, onApplied }: PanelProps 
   }, [editor]);
 
   const run = async () => {
-    setBusy(true);
     setError(null);
     try {
-      const response = await sync().backend.proofread(work.id, editor.current?.getText() ?? work.text);
-      setResult(response);
-      setOpen(response.suggestions.map((s, key) => ({ ...s, key })));
+      const text = editor.current?.getText() ?? work.text;
+      const response = await results().during("proofread", work.id, sync().backend.proofread(work.id, text));
+      // Odpowiedź jest zapłacona, więc zostaje także wtedy, gdy autor zamknął tymczasem panel albo tekst.
+      results().put({ tool: "proofread", workId: work.id, at: new Date().toISOString(), revisionId: work.headRevisionId, print: printOf(text), proofread: response });
       setActive(null);
     } catch (e) {
       setError(errorMessage(e));
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -111,18 +114,18 @@ export function ProofreadPanel({ work, editor, onClose, onApplied }: PanelProps 
     // Pozycje liczone na nowo tuż przed zmianą: od pokazania listy tekst mógł się zmienić, a poprawka
     // wstawiona pod dawną pozycją zamazałaby to, co autor tymczasem napisał. Czego już nie ma, zostaje.
     const wanted = new Set(items.map((i) => i.key));
-    const found = locate(handle.getText(), open).filter((s) => wanted.has(s.key));
+    const before = handle.getText();
+    const found = locate(before, open).filter((s) => wanted.has(s.key));
     if (found.length === 0) return;
     // Od końca tekstu, żeby wcześniejsze pozycje pozostały aktualne.
     for (const item of found.sort((a, b) => b.from - a.from)) {
       handle.replace(item.from, item.from + item.original.length, item.replacement);
     }
-    const done = new Set(found.map((i) => i.key));
-    setOpen((list) => list.filter((s) => !done.has(s.key)));
+    results().markDone(work.id, found.map((i) => i.key), { from: before, to: handle.getText() });
     onApplied(found.length);
   };
 
-  const dismiss = (key: number) => setOpen((list) => list.filter((s) => s.key !== key));
+  const dismiss = (key: number) => results().markDone(work.id, [key]);
   const certain = located.filter((s) => s.category === "ortografia" || s.category === "interpunkcja");
   const lost = open.length - located.length;
 
@@ -147,10 +150,11 @@ export function ProofreadPanel({ work, editor, onClose, onApplied }: PanelProps 
       {result && !busy && (
         <>
           <p className="rounded-lg bg-paper-3 px-3 py-2 text-sm leading-relaxed">{result.summary}</p>
+          {kept && <KeptNote kept={kept} text={editor.current?.getText() ?? work.text} />}
           {located.length === 0 ? (
             <Hint>{result.suggestions.length === 0 ? "Nie znalazłem błędów." : "Wszystkie poprawki rozpatrzone."}</Hint>
           ) : (
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm text-ink-2">Zostało: {plural(located.length, "poprawka", "poprawki", "poprawek")}</p>
               {certain.length > 1 && (
                 <button type="button" className="btn" onClick={() => applyMany(certain)}>
@@ -369,34 +373,58 @@ const SEVERITY_TONE: Record<FindingSeverity, "del" | "warn" | "plain"> = {
   drobiazg: "plain",
 };
 
+/** Z czym Claude porównał rozdział; serwer, który tła nie dokłada, nic o nim nie mówi. */
+function contextLine(context: CoherenceResult["context"]): string {
+  if (!context) return "Serwer jest starszy niż ta aplikacja i nie dołożył wcześniejszych rozdziałów: ocena dotyczy samego tekstu.";
+  if (context.whole + context.synopses + context.omitted === 0) return "Przed tym rozdziałem nie ma w książce żadnej treści, więc ocena dotyczy samego tekstu.";
+  const parts = [
+    ...(context.whole > 0 ? [`${plural(context.whole, "rozdział", "rozdziały", "rozdziałów")} w całości`] : []),
+    ...(context.synopses > 0 ? [`${plural(context.synopses, "rozdział", "rozdziały", "rozdziałów")} jako streszczenie`] : []),
+  ];
+  const missing = context.omitted > 0 ? ` Zabrakło ${plural(context.omitted, "rozdziału", "rozdziałów", "rozdziałów")}: ${pluralForm(context.omitted, "nie zmieścił się, a nie ma", "nie zmieściły się, a nie mają", "nie zmieściły się, a nie mają")} streszczenia.` : "";
+  return `Ocena razem z tym, co stoi przed rozdziałem${parts.length > 0 ? `: ${parts.join(" i ")}` : ""}.${missing}`;
+}
+
 export function CoherencePanel({ work, editor, onClose }: PanelProps) {
   const blocked = useAiBlocked();
   const { library } = useSync();
+  const { kept, busy } = useKeptResult("coherence", work.id);
   const [withShelf, setWithShelf] = useState(false);
+  // Wynik z serii po rozdziałach powstał z tym, co stoi przed rozdziałem, więc ponowne sprawdzenie zaczyna od tego samego.
+  const [withPreceding, setWithPreceding] = useState(kept?.series === true);
   const [onlySelection, setOnlySelection] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<CoherenceResult | null>(null);
+  // Ocena samego zaznaczenia dotyczy fragmentu, więc nie zastępuje na urządzeniu oceny całego tekstu.
+  const [part, setPart] = useState<CoherenceResult | null>(null);
+  const result = part ?? kept?.coherence ?? null;
 
   const neighbours = Object.values(library.works).filter((w) => w.shelf === work.shelf && w.id !== work.id && !w.trashed).length;
+  // Rozdział książki da się ocenić razem z tym, co stoi przed nim w konspekcie; dla innych tekstów tego wyboru nie ma.
+  const earlier = useMemo(() => {
+    const context = precedingChapters(library, work.id);
+    return context ? context.pieces.length + context.omitted.length : 0;
+  }, [library, work.id]);
+  const preceding = withPreceding && earlier > 0;
   // Zaznaczenie zrobione przy otwartym panelu też się liczy: panel odświeża się razem z nim.
   useEditorTick(editor, true);
   const selection = editor.current?.selection();
   const hasSelection = Boolean(selection && selection.to - selection.from > 20);
 
   const run = async () => {
-    setBusy(true);
     setError(null);
     try {
       const text = editor.current?.getText() ?? work.text;
       // Zaznaczenie czytane w chwili pytania; gdy autor je zdjął, ocena dotyczy całego tekstu.
       const picked = editor.current?.selection();
       const focus = onlySelection && picked && picked.to - picked.from > 20 ? picked.text : null;
-      setResult(await sync().backend.coherence(work.id, text, focus, withShelf));
+      const response = await results().during("coherence", work.id, sync().backend.coherence(work.id, text, focus, withShelf && !preceding, preceding));
+      if (focus) setPart(response);
+      else {
+        setPart(null);
+        results().put({ tool: "coherence", workId: work.id, at: new Date().toISOString(), revisionId: work.headRevisionId, print: printOf(text), coherence: response, ...(preceding ? { series: true } : {}) });
+      }
     } catch (e) {
       setError(errorMessage(e));
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -417,8 +445,32 @@ export function CoherencePanel({ work, editor, onClose }: PanelProps) {
           <input type="checkbox" className="mt-0.5 size-4 accent-(--primary)" checked={onlySelection && hasSelection} disabled={!hasSelection} onChange={(e) => setOnlySelection(e.target.checked)} />
           <span>Oceń tylko zaznaczony fragment na tle całego tekstu{hasSelection ? "" : " (najpierw zaznacz fragment)"}</span>
         </label>
+        {earlier > 0 && (
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              className="mt-0.5 size-4 accent-(--primary)"
+              checked={preceding}
+              onChange={(e) => {
+                setWithPreceding(e.target.checked);
+                if (e.target.checked) setWithShelf(false);
+              }}
+            />
+            <span>Porównaj z tym, co stoi przed tym rozdziałem w książce ({plural(earlier, "rozdział", "rozdziały", "rozdziałów")})</span>
+          </label>
+        )}
         <label className={`flex items-start gap-2 ${neighbours > 0 ? "" : "text-ink-3"}`}>
-          <input type="checkbox" className="mt-0.5 size-4 accent-(--primary)" checked={withShelf && neighbours > 0} disabled={neighbours === 0} onChange={(e) => setWithShelf(e.target.checked)} />
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4 accent-(--primary)"
+            checked={withShelf && neighbours > 0}
+            disabled={neighbours === 0}
+            onChange={(e) => {
+              setWithShelf(e.target.checked);
+              // Tło jest jedno: wcześniejsze rozdziały albo cały zbiór.
+              if (e.target.checked) setWithPreceding(false);
+            }}
+          />
           <span>
             Porównaj też z innymi tekstami ze zbioru „{work.shelf}” ({neighbours}) — przydatne, gdy to części jednej całości
           </span>
@@ -439,6 +491,8 @@ export function CoherencePanel({ work, editor, onClose }: PanelProps) {
       {result && !busy && (
         <>
           <p className="rounded-lg bg-paper-3 px-3 py-2 text-sm leading-relaxed">{result.summary}</p>
+          {!part && kept && <KeptNote kept={kept} text={editor.current?.getText() ?? work.text} />}
+          {!part && kept?.series && <Hint>{contextLine(kept.coherence?.context)}</Hint>}
           <ul className="space-y-2">
             {result.findings.map((finding) => (
               <li key={`${finding.quote}-${finding.issue}`} className="card p-3">

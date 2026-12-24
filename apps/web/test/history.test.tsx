@@ -412,7 +412,8 @@ test("Ustawienia → To urządzenie mówią, ile miejsca zajmuje historia, i daj
   const settings = () => [...document.querySelectorAll('[role="dialog"]')].at(-1) as HTMLElement;
   expect(settings().textContent).toContain("Historia wersji bez sieci");
   expect(settings().textContent).toMatch(/\d\u00a0(B|kB)/);
-  expect(settings().textContent).not.toContain("do zamknięcia karty");
+  // Historia ma tu prawdziwy magazyn, więc nie jest chwilowa (zdanie o „zostaje”, nie sąsiedni wiersz o wynikach).
+  expect(settings().textContent).not.toContain("zostaje tylko do zamknięcia karty");
 
   // Bez połączenia wyczyszczonej historii nie da się odzyskać, więc przycisk pyta drugi raz.
   await offline();

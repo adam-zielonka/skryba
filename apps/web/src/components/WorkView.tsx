@@ -46,6 +46,7 @@ import {
   type Work,
   type WorkRole,
   byEntryTime,
+  chapterGoalOf,
   countChars,
   countWords,
   entryOf,
@@ -77,6 +78,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { act, dropIfUntouched, moveWorks, onSaveRequest, takeStart } from "../lib/actions.ts";
+import { takeResultRequest } from "../lib/bulk.ts";
 import { useHold } from "../lib/busy.ts";
 import { formatDay, formatRelative, plural, pluralForm } from "../lib/history.ts";
 import type { KeepTarget } from "../lib/keep.ts";
@@ -94,6 +96,7 @@ import { CoherencePanel, DictionaryPanel, ProofreadPanel } from "./AiPanels.tsx"
 import { AskPanel, useAskTalk } from "./AskPanel.tsx";
 import { CardFields, cardChanges, cardDraft } from "./CardFields.tsx";
 import { CaptureSheet } from "./Capture.tsx";
+import { ChapterGoalField, ChapterMeter, goalText, parseGoal } from "./chapter-goal.tsx";
 import { Editor, type EditorHandle } from "./Editor.tsx";
 import { FormatBar } from "./FormatBar.tsx";
 import { HistoryPanel, RevisionDiff, useRevisions } from "./HistoryPanel.tsx";
@@ -324,6 +327,12 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
     }
     return () => clearTimeout(hitsTimer.current);
   }, [paintHits, at, find, workId]);
+
+  // Rozdział otwarty z listy wyników korekty albo spójności: od razu z panelem, w którym ten wynik czeka.
+  useEffect(() => {
+    const tool = takeResultRequest(workId);
+    if (tool) setPanel(tool);
+  }, [workId]);
 
   // Wpis założony przed chwilą z szablonu albo od pytania na dziś: kursor staje tam, gdzie autor ma pisać,
   // i edytor bierze fokus.
@@ -645,6 +654,8 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
   // Porównanie wersji potrzebuje listy także wtedy, gdy panel historii jest schowany (wąski ekran).
   const history = useRevisions(work, panel === "history" || selectedRevision !== null, refresh);
   const shelf = useMemo(() => shelfViews(library).find((s) => s.name === work.shelf), [library, work.shelf]);
+  // Cel ma tylko rozdział rękopisu książki; u notatki, wpisu dziennika i tekstu w teczce stopka go nie pokazuje.
+  const goal = chapterGoalOf(work, shelf?.kind);
   // Odpowiedź Claude zachowana jako notatka zostaje przy tekście: w jego książce albo teczce. Dziennik to wpisy autora, więc tam autor wybiera miejsce sam.
   const keepTarget = useMemo<KeepTarget | null>(() => (shelf && shelf.kind !== "journal" ? { shelf: shelf.name, kind: shelf.kind } : null), [shelf]);
   const place = useMemo(() => placeOf(library, shelf, work), [library, shelf, work]);
@@ -1172,11 +1183,14 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
 
         <footer className={cn("flex items-center justify-between gap-3 px-4 py-1.5 text-xs text-ink-3 safe-bottom", focus ? "opacity-70" : "border-t bg-background")}>
           {/* Z limitem stopka może zająć dwa wiersze: długie liczby na wąskim telefonie schodzą niżej, zamiast znikać za wielokropkiem. */}
-          <span className={cn("min-w-0 tabular-nums", work.limit && !picked ? "leading-snug" : "truncate")} title="Strona znormalizowana to 1800 znaków ze spacjami." data-testid="counts">
+          <span className={cn("min-w-0 tabular-nums", (work.limit || goal !== undefined) && !picked ? "leading-snug" : "truncate")} title="Strona znormalizowana to 1800 znaków ze spacjami." data-testid="counts">
             {picked ? (
               <>
                 Zaznaczono: {formatNumber(picked.words)} {pluralForm(picked.words, "słowo", "słowa", "słów")} · {formatNumber(picked.chars)} {pluralForm(picked.chars, "znak", "znaki", "znaków")}
               </>
+            ) : goal !== undefined ? (
+              // Rozdział z celem: jedna linia postępu, także wtedy, gdy tekst ma i cel, i limit.
+              <ChapterMeter goal={goal} limit={work.limit} words={words} chars={chars} pages={pagesOf(chars)} />
             ) : work.limit ? (
               <>
                 <LimitMeter limit={work.limit} words={words} chars={chars} />
@@ -1210,7 +1224,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
           </span>
           {/* Czytnik ekranu słyszy o przekroczeniu raz, gdy do niego dojdzie, a nie przy każdym kolejnym znaku. */}
           <span className="sr-only" role="status">
-            {work.limit && limitState(work.limit, { words, chars }).over > 0 ? "Tekst przekroczył ustawiony limit długości." : ""}
+            {work.limit && limitState(work.limit, { words, chars }).over > 0 ? "Tekst przekroczył ustawiony limit długości." : goal !== undefined && words >= goal ? "Rozdział osiągnął swój cel." : ""}
           </span>
           <span className="inline-flex shrink-0 items-center gap-1.5" aria-live="polite">
             {link !== "online" && <CloudOff className="size-3.5" aria-hidden />}
@@ -1456,8 +1470,9 @@ function useFollowing(current: string, normal: (value: string) => string = (valu
 function DetailsDialog({ work, shelf, currentText, onClose }: { work: Work; shelf: ShelfView | undefined; /** Treść z edytora w tej chwili. */ currentText(): string; onClose(): void }) {
   // Wartości z chwili otwarcia okna. Zapisują się tylko pola, które autor sam zmienił: to, co w tym czasie
   // zmieniło inne urządzenie, zostaje nietknięte.
-  const [initial] = useState(() => ({ date: work.date, time: work.time ?? "", place: work.place ?? "", role: work.role ?? ("manuscript" as WorkRole), limit: work.limit }));
+  const [initial] = useState(() => ({ date: work.date, time: work.time ?? "", place: work.place ?? "", role: work.role ?? ("manuscript" as WorkRole), limit: work.limit, goal: work.goal }));
   const [limitCount, setLimitCount] = useState(() => limitText(initial.limit));
+  const [goalCount, setGoalCount] = useState(() => goalText(initial.goal));
   // Konkursy i wydawnictwa najczęściej podają znaki ze spacjami, więc od nich zaczyna pusta lista.
   const [limitUnit, setLimitUnit] = useState<LimitUnit>(initial.limit?.unit ?? "chars");
   const title = useFollowing(work.title);
@@ -1495,6 +1510,7 @@ function DetailsDialog({ work, shelf, currentText, onClose }: { work: Work; shel
   // Karta postaci albo miejsca: tylko notatka książki, więc blok pokazuje się przy tej roli.
   const [card, setCard] = useState(() => cardDraft(work));
   const isNote = shelf?.kind === "book" && role === "note";
+  const aimed = shelf?.kind === "book" && role === "manuscript";
   const dateField = useRef<HTMLInputElement>(null);
   // Teksty, które prowadzą tu odnośnikiem: autor widzi, co się do tego tekstu odwołuje, zanim go przeniesie albo usunie.
   const linking = useMemo(() => linkingWorks(library.works, work.id), [library.works, work.id]);
@@ -1506,8 +1522,11 @@ function DetailsDialog({ work, shelf, currentText, onClose }: { work: Work; shel
     const nextLimit = parseLimit(limitCount, limitUnit);
     const cardChange = isNote ? cardChanges(card) : {};
     if (!cardChange) return;
+    // Cel ma tylko rozdział rękopisu: gdy pola nie widać, zapisana wartość zostaje, jaka była.
+    const nextGoal = aimed ? parseGoal(goalCount) : (initial.goal ?? null);
     const changed = {
       ...(sameLimit(nextLimit, initial.limit) ? {} : { limit: nextLimit }),
+      ...(nextGoal === (initial.goal ?? null) ? {} : { goal: nextGoal }),
       ...(title.changed ? { title: title.value.trim() } : {}),
       ...(synopsis.changed ? { synopsis: synopsis.value.trim() } : {}),
       ...(tags.changed ? { tags: tagsFrom(tags.value) } : {}),
@@ -1629,6 +1648,14 @@ function DetailsDialog({ work, shelf, currentText, onClose }: { work: Work; shel
             </div>
           )}
           {isNote && <CardFields value={card} onChange={setCard} />}
+          {aimed && (
+            <>
+              <ChapterGoalField value={goalCount} onChange={setGoalCount} />
+              <p className="-mt-2 text-xs leading-relaxed text-muted-foreground sm:col-span-2">
+                Ile słów ma mieć ten rozdział. Konspekt, fiszka i stopka edytora pokażą, ile już jest; cel niczego nie blokuje i liczy się obok celu całej książki. Puste pole znosi cel.
+              </p>
+            </>
+          )}
         </div>
         <div className="flex flex-col gap-1.5" data-testid="backlinks">
           <p className="text-sm leading-none font-medium">Odnośniki do tego tekstu</p>

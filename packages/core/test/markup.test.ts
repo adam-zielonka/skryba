@@ -20,6 +20,7 @@ import {
   typeset,
   withoutNotes,
 } from "../src/index.ts";
+import { cpuNow } from "./cpu.ts";
 
 const NBSP = "\u00A0";
 const BARE = { ...DEFAULT_COMPILE, titlePage: false, toc: false, numbering: "none" as const, typography: false };
@@ -211,7 +212,7 @@ test("słowa, które idą do pliku, liczą się bez uwag, a początek tekstu na 
 });
 
 test("dziwny tekst nie zatrzymuje czytania znaczników: długie ciągi procentów, apostrofów i odstępów", () => {
-  const started = Date.now();
+  const started = cpuNow();
   const cases = [
     "%".repeat(200_000),
     "%% ".repeat(70_000),
@@ -240,5 +241,5 @@ test("dziwny tekst nie zatrzymuje czytania znaczników: długie ciągi procentó
   }
   assert.equal(markupOf("%% a %%\n".repeat(30_000)).notes.length, 30_000);
   // Czytanie kwadratowe trwałoby tu minuty; granica jest luźna, bo testy biegną też na zajętej maszynie.
-  assert.ok(Date.now() - started < 20_000, `czytanie trwało ${Date.now() - started} ms`);
+  assert.ok(cpuNow() - started < 20_000, `czytanie trwało ${cpuNow() - started} ms`);
 });

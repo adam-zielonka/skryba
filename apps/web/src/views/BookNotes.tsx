@@ -14,7 +14,7 @@ import { sync } from "../sync.ts";
 import { InlineEdit, SideList, trash } from "./Book.tsx";
 
 /** Słowa, którymi widok mówi o karcie danego rodzaju. */
-export const CARD_TEXT: Record<CardKind, { section: string; add: string; field: string; hint: string; short: string; describe: string; describeLabel: string; aliases: string; empty: string; other: CardKind; turn: string }> = {
+export const CARD_TEXT: Record<CardKind, { section: string; add: string; field: string; hint: string; short: string; describe: string; describeLabel: string; aliases: string; aliasesShort: string; empty: string; other: CardKind; turn: string }> = {
   character: {
     section: "Postaci",
     add: "Nowa postać",
@@ -24,6 +24,7 @@ export const CARD_TEXT: Record<CardKind, { section: string; add: string; field: 
     describe: "Dodaj opis: kim jest ta postać?",
     describeLabel: "Opis postaci",
     aliases: "dodaj przezwisko, nazwisko",
+    aliasesShort: "dodaj przezwisko",
     empty: "Karta postaci to notatka z imieniem w tytule. Przy każdej widać, w których rozdziałach rękopisu to imię pada — także w odmianie.",
     other: "place",
     turn: "Zmień w kartę miejsca",
@@ -37,6 +38,7 @@ export const CARD_TEXT: Record<CardKind, { section: string; add: string; field: 
     describe: "Dodaj opis: co to za miejsce?",
     describeLabel: "Opis miejsca",
     aliases: "dodaj inną nazwę, skrót",
+    aliasesShort: "dodaj inną nazwę",
     empty: "Karta miejsca to notatka z nazwą w tytule. Przy każdej widać, w których rozdziałach rękopisu ta nazwa pada — także w odmianie.",
     other: "character",
     turn: "Zmień w kartę postaci",
@@ -135,6 +137,7 @@ function Appearances({ view }: { view: CardView }) {
 
 function CardRow({ view }: { view: CardView }) {
   const text = CARD_TEXT[view.kind];
+  const narrow = useNarrow();
   const work = view.work;
   return (
     <li className="flex items-start gap-2 py-2.5 pr-2 pl-4">
@@ -147,7 +150,7 @@ function CardRow({ view }: { view: CardView }) {
         <div className="flex items-baseline gap-1.5 text-sm leading-relaxed text-muted-foreground">
           <span className="shrink-0">Inne nazwy:</span>
           <div className="min-w-0 flex-1">
-            <InlineEdit value={(work.aliases ?? []).join(", ")} placeholder={text.aliases} label="Inne nazwy" className="text-sm leading-relaxed" onSave={(field) => saveAliases(work, field)} />
+            <InlineEdit value={(work.aliases ?? []).join(", ")} placeholder={narrow ? text.aliasesShort : text.aliases} label="Inne nazwy" className="text-sm leading-relaxed" onSave={(field) => saveAliases(work, field)} />
           </div>
         </div>
         <Appearances view={view} />

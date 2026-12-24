@@ -1070,7 +1070,11 @@ await scene("tekst-odnosniki", "#/w/kartograf", async (s) => {
 });
 /** Znacznik obrazu, którego pliku nie ma: wersja pokazowa nie umie go podać, więc edytor mówi, że się nie wczytał. */
 const LOST_IMAGE = (description) => `![${description}](skryba:obraz/${"0".repeat(64)})`;
-const imageCount = (s, count) => s.page.waitForFunction((n) => document.querySelectorAll(".cm-image img").length === n, count, { timeout: 20000 });
+/**
+ * Obraz wstawiony przed chwilą, jeszcze bez opisu. Szuka go po napisie pod nim, a nie po liczbie obrazów:
+ * edytor trzyma w dokumencie tylko to, co widać, więc obraz ze środka długiego tekstu znika z niego po przewinięciu.
+ */
+const newImage = (s) => s.page.locator(".cm-image", { hasText: "Bez opisu" }).locator("img").first().waitFor({ timeout: 20000 });
 await scene("tekst-obrazy", "#/w/kartograf", async (s) => {
   await s.page.locator(".cm-image img").first().waitFor({ timeout: 10000 });
   await s.check("obraz pod swoim wierszem", { end: true });
@@ -1087,7 +1091,7 @@ await scene("tekst-obrazy", "#/w/kartograf", async (s) => {
   await s.page.locator(".cm-content").tap();
   await s.page.keyboard.press("Control+End");
   await s.page.locator('input[data-testid="image-file"]').setInputFiles([{ name: "szkic.png", mimeType: "image/png", buffer: await sheetPhoto("Szkic wyspy z notatnika kartografa") }]);
-  await imageCount(s, 2);
+  await newImage(s);
   await s.check("obraz wstawiony z pliku, jeszcze bez opisu", { end: true });
   await s.type(`${LONG_WORD} i dłuższy opis szkicu, żeby zawinął się w wąskim polu tekstu`);
   await s.check("długi opis obrazu", { end: true });
@@ -1111,7 +1115,7 @@ await scene("tekst-obraz-przygotowanie", "#/w/latarnik", async (s) => {
   await s.page.locator('[data-testid="image-busy"]').waitFor({ timeout: 30000 });
   await s.check("napis o przygotowywaniu obrazu", { wait: 0 });
   await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
-  await imageCount(s, 1);
+  await newImage(s);
   await s.page.locator('[data-testid="image-busy"]').waitFor({ state: "detached", timeout: 20000 });
   await s.check("duże zdjęcie zmniejszone i wstawione", { end: true });
 });
@@ -1151,7 +1155,7 @@ await scene("ksiazka-calosc-obrazy", "#/w/kp1", async (s) => {
   await s.page.locator(".cm-content").tap();
   await s.page.keyboard.press("Control+Home");
   await s.page.locator('input[data-testid="image-file"]').setInputFiles([{ name: "kantor.png", mimeType: "image/png", buffer: await sheetPhoto("Kantor o świcie, zanim otworzą okienko") }]);
-  await imageCount(s, 1);
+  await newImage(s);
   await s.type(`${LONG_WORD}: kantor o świcie, zanim otworzą okienko`);
   await s.page.keyboard.press("Control+End");
   await s.type(`\n\n${LOST_IMAGE(`Tablica kursów, ${LONG_WORD}`)}`);
@@ -1975,6 +1979,300 @@ await scene("limit-tekstu", "#/w/latarnik", async (s) => {
   await s.page.locator("#work-limit").fill("0");
   await s.tap("button", "Zapisz");
   await s.check("szczegóły: zły limit i powód");
+});
+
+// --- Cel rozdziału ------------------------------------------------------------------------------------------------
+await scene("cel-rozdzialu", book, async (s) => {
+  // Wersja pokazowa ma trzy rozdziały z celem: osiągnięty, w drodze i pusty.
+  await s.check("konspekt z celami rozdziałów", { end: true });
+  await s.tap("button", "Działania: Człowiek bez wtorków");
+  await s.check("menu rozdziału: ustaw cel");
+  await s.tap("menuitem", "Ustaw cel rozdziału…");
+  await s.check("okno celu");
+  await s.page.locator("#chapter-goal").fill("0");
+  await s.tap("button", "Zapisz");
+  await s.check("okno celu: zero i powód");
+  // Największy cel i najdłuższe liczby, jakie wiersz konspektu może pokazać.
+  await s.page.locator("#chapter-goal").fill("1000000");
+  await s.tap("button", "Zapisz");
+  await s.check("konspekt: największy cel", { end: true });
+  await s.tap("button", "Działania: Kurs dnia");
+  await s.tap("menuitem", "Zmień cel rozdziału…");
+  await s.check("okno celu: zmiana i usunięcie");
+  await s.tap("button", "Anuluj");
+  await s.tap("radio", "Fiszki");
+  await s.check("fiszki z celami", { end: true });
+});
+await scene("cel-rozdzialu-dlugi-tytul", book, async (s) => {
+  await s.page.getByRole("textbox", { name: /Tytuł nowego rozdziału/ }).fill(LONG_TITLE);
+  await s.page.keyboard.press("Enter");
+  await settle(s.page, 400);
+  await s.tap("button", `Działania: ${LONG_TITLE}`);
+  await s.tap("menuitem", "Ustaw cel rozdziału…");
+  await s.check("okno celu przy długim tytule");
+  await s.page.locator("#chapter-goal").fill("123456");
+  await s.page.keyboard.press("Enter");
+  await s.check("konspekt: długi tytuł z celem", { end: true });
+  await s.tap("radio", "Fiszki");
+  await s.check("fiszki: długi tytuł z celem", { end: true });
+});
+await scene("cel-rozdzialu-stopka", "#/w/kp4", async (s) => {
+  const details = async () => {
+    await s.tap("button", "Więcej działań");
+    await s.tap("menuitem", "Szczegóły tekstu");
+  };
+  const unit = async (name) => {
+    await s.page.locator("#work-limit-unit").tap();
+    await settle(s.page, 300);
+    await s.tap("option", name);
+  };
+  await s.check("stopka: do celu");
+  await details();
+  await s.page.locator("#work-goal").evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await s.check("szczegóły rozdziału: pole celu");
+  // Cel i limit razem: stopka mierzy do celu, a limit jest dopiskiem.
+  await s.page.locator("#work-limit").fill("1");
+  await unit("strony znormalizowane");
+  await s.tap("button", "Zapisz");
+  await s.check("stopka: cel i limit");
+  // Cel osiągnięty: stopka mierzy do limitu.
+  await details();
+  await s.page.locator("#work-goal").fill("40");
+  await s.tap("button", "Zapisz");
+  await s.check("stopka: cel osiągnięty, do limitu");
+  await details();
+  await s.page.locator("#work-limit").fill("30");
+  await unit("słowa");
+  await s.tap("button", "Zapisz");
+  await s.check("stopka: limit przekroczony przy osiągniętym celu");
+  await details();
+  await s.page.locator("#work-goal").fill("1000000");
+  await s.page.locator("#work-limit").fill("1999999");
+  await unit("znaki ze spacjami");
+  await s.tap("button", "Zapisz");
+  await s.check("stopka: największy cel i największy limit");
+  await details();
+  await s.page.locator("#work-goal").fill("2000000");
+  await s.tap("button", "Zapisz");
+  await s.check("szczegóły: zły cel i powód");
+  await s.tap("button", "Anuluj");
+  await s.go("#/w/kp1");
+  await s.check("stopka: cel osiągnięty");
+});
+
+// --- Postęp książki względem terminu -----------------------------------------------------------------------------
+const dayFromNow = (offset) => {
+  const d = new Date(Date.now() + offset * 86_400_000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+/** Cel i termin książki z okna „Ustawienia zbioru”; pusty napis czyści pole. */
+async function bookGoal(s, words, deadline) {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Ustawienia zbioru");
+  await s.page.locator("#shelf-goal").fill(words);
+  await s.page.locator("#shelf-deadline").fill(deadline);
+  await s.tap("button", "Zapisz");
+}
+/** Otwiera wykres, mierzy go i zamyka. */
+async function progressChart(s, label) {
+  await s.tap("button", "Wykres postępu");
+  await s.check(label, { end: true });
+  await s.page.keyboard.press("Escape");
+  await settle(s.page, 300);
+}
+await scene("postep-ksiazki", book, async (s) => {
+  await s.check("nagłówek książki z przyciskiem wykresu");
+  await s.tap("button", "Wykres postępu");
+  await s.check("okno: rękopis, prognoza i potrzebne tempo", { end: true });
+  const chart = s.page.locator('[data-testid="trend-chart"]');
+  const box = await chart.boundingBox();
+  await chart.tap({ position: { x: Math.round(box.width * 0.3), y: Math.round(box.height * 0.6) } });
+  await s.check("dymek dnia z przeszłości");
+  await chart.tap({ position: { x: Math.round(box.width * 0.9), y: Math.round(box.height * 0.6) } });
+  await s.check("dymek dnia z przyszłości");
+  await chart.tap({ position: { x: 2, y: Math.round(box.height * 0.6) } });
+  await s.check("dymek pierwszego dnia osi");
+  await s.tap("button", /^Liczby/);
+  await s.check("liczby pod wykresem", { end: true });
+});
+await scene("postep-ksiazki-terminy", book, async (s) => {
+  await bookGoal(s, "1500", "");
+  await progressChart(s, "cel bez terminu");
+  await bookGoal(s, "1500", dayFromNow(0));
+  await progressChart(s, "termin dziś");
+  await bookGoal(s, "1500", dayFromNow(-1));
+  await progressChart(s, "termin wczoraj");
+  await bookGoal(s, "1500", dayFromNow(-25));
+  await progressChart(s, "termin sprzed trzech tygodni");
+  await bookGoal(s, "200", dayFromNow(30));
+  await progressChart(s, "cel osiągnięty przed terminem");
+  await bookGoal(s, "287", "");
+  await progressChart(s, "cel równy rękopisowi");
+  // Wielki cel i daleki termin: liczby na osi w skróconym zapisie, zdanie z dużymi liczbami.
+  await bookGoal(s, "1250000", dayFromNow(700));
+  await s.check("nagłówek książki z wielkim celem");
+  await progressChart(s, "wielki cel, daleki termin");
+  await bookGoal(s, "1250000", dayFromNow(36500));
+  await progressChart(s, "termin za sto lat");
+});
+await scene("postep-ksiazki-dawne-daty", book, async (s) => {
+  // Rozdziały wgrane z plików pod datami sprzed lat: historia rękopisu zaczyna się wtedy dziesięć lat temu.
+  // Treść plików jest różna: plik o treści, która już jest w bibliotece, wgrywanie pomija jako powtórzenie.
+  const old = (title, date, sentence, times) => textFile(`${title}.md`, `---\ntitle: ${title}\ndate: ${date}\n---\n\n${sentence.repeat(times)}\n`);
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", /Wgraj pliki/);
+  await s.page
+    .locator('[data-testid="import-files"]')
+    .setInputFiles([old("Dawny rozdział", "2016-03-01", "Stare zdanie o kantorze i jego szyldzie. ", 30), old("Drugi dawny rozdział", "2019-11-20", "Szyld wisiał krzywo już wtedy. ", 24)]);
+  await s.page.waitForSelector('[data-testid="import-summary"]', { timeout: 15000 });
+  await s.tap("button", /^Wgraj \d+ plik/);
+  await s.page.waitForSelector('[data-testid="import-result"]', { timeout: 20000 });
+  await s.tap("button", "Zamknij", 0);
+  await s.tap("button", "Wykres postępu");
+  await s.check("zakres: ostatnie tygodnie, starsza historia pod przełącznikiem", { end: true });
+  await s.tap("radio", "Cała historia");
+  await s.check("cała historia od 2016 roku", { end: true });
+  await s.tap("button", /^Liczby/);
+  await s.check("liczby rok po roku", { end: true });
+});
+await scene("postep-ksiazki-pierwszy-dzien", "#/pisanie", async (s) => {
+  // Nowa książka z celem, terminem i rozdziałem napisanym dziś: jeden dzień historii.
+  await s.tap("button", "Nowa książka");
+  await s.page.locator("#new-shelf-name").fill("Pierwszy dzień");
+  await s.tap("button", "Utwórz");
+  await settle(s.page, 700);
+  await bookGoal(s, "3000", dayFromNow(45));
+  await s.fill("textbox", "Tytuł nowego rozdziału albo części", "Początek");
+  await s.page.keyboard.press("Enter");
+  await settle(s.page, 500);
+  await s.page.getByRole("link", { name: "Początek", exact: true }).first().tap();
+  await settle(s.page, 700);
+  await s.page.locator(".cm-content").tap();
+  await s.type("Kantor otwierano o siódmej. ".repeat(12));
+  await settle(s.page, 400);
+  await s.go(`#/z/${encodeURIComponent("Pierwszy dzień")}`);
+  await progressChart(s, "jeden dzień historii");
+});
+await scene("postep-ksiazki-skrocona", "#/w/kp1", async (s) => {
+  // Autor skreśla dwa rozdziały prawie do zera: rękopis jest krótszy niż dwa tygodnie temu.
+  for (const id of ["kp1", "kp2"]) {
+    await s.go(`#/w/${id}`);
+    await s.page.locator(".cm-content").tap();
+    await s.page.keyboard.press("Control+a");
+    await s.type("Zostało jedno zdanie.");
+    await settle(s.page, 400);
+  }
+  await s.go(book);
+  await progressChart(s, "rękopis krótszy niż dwa tygodnie temu");
+});
+
+/** Otwiera okno sprawdzania wielu rozdziałów z menu książki. */
+async function openBookCheck(s) {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Korekta i spójność");
+  await s.page.waitForSelector('[data-testid="check-plan"]', { timeout: 5000 });
+}
+/** Czeka, aż seria stanie: skończona albo wstrzymana. */
+const checkEnded = (s) => s.page.waitForSelector('[data-testid="check-run"][data-status="ended"]', { timeout: 40000 });
+await scene("ksiazka-sprawdzanie", book, async (s) => {
+  await openBookCheck(s);
+  await s.check("korekta: wybór i zapowiedź", { end: true });
+  await s.tap("button", /^Rozdziały do sprawdzenia/);
+  await s.check("rozwinięta lista rozdziałów", { end: true });
+  await s.tap("button", "Żadne");
+  await s.check("nic nie wybrano", { end: true });
+  await s.tap("button", "Wszystkie");
+  await s.tap("button", /^Sprawdź \d+ rozdział/);
+  await s.page.waitForSelector('[data-testid="check-run"]', { timeout: 5000 });
+  await s.check("seria w toku", { wait: 100 });
+  // Okno można zamknąć: seria idzie dalej, a widok książki mówi, na czym stoi.
+  await s.tap("button", "Zamknij", 0);
+  await s.check("okno zamknięte w trakcie: wiersz w widoku książki", { wait: 100 });
+  await s.page.locator('[data-testid="check-status"]').getByRole("button", { name: "Pokaż" }).tap();
+  await settle(s.page, 300);
+  await checkEnded(s);
+  await s.check("seria skończona, jeden rozdział nieudany", { end: true });
+  await s.tap("button", /^Powtórz nieudane/);
+  await checkEnded(s);
+  await s.check("po powtórzeniu wszystkie sprawdzone", { end: true });
+  await s.page.locator('[data-testid="check-results"] button', { hasText: "do przejrzenia" }).first().tap();
+  await s.page.waitForSelector('[data-testid="kept-note"]', { timeout: 5000 });
+  await s.check("wynik w edytorze", { end: true });
+  await s.tap("button", "Popraw", 0);
+  await s.check("wynik po przyjęciu jednej poprawki", { end: true });
+  await s.go(book);
+  await openResults(s);
+  await s.check("lista po powrocie: liczba poprawek zmalała", { end: true });
+  await s.tap("tab", "Nowe sprawdzanie");
+  await s.check("nowe sprawdzanie: rozdziały bez zmian są odznaczone", { end: true });
+});
+/** Okno otwarte ponownie, gdy wyniki już są: zaczyna od nich. */
+async function openResults(s) {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Korekta i spójność");
+  await s.page.waitForSelector('[data-testid="check-results"]', { timeout: 5000 });
+}
+await scene("ksiazka-sprawdzanie-spojnosc", book, async (s) => {
+  await openBookCheck(s);
+  await s.tap("radio", "Spójność");
+  await s.check("spójność: co idzie jako tło i ile to może kosztować", { end: true });
+  await s.tap("button", /^Sprawdź \d+ rozdział/);
+  await s.page.waitForSelector('[data-testid="check-run"]', { timeout: 5000 });
+  await s.tap("button", "Zatrzymaj");
+  await s.check("zatrzymywanie po bieżącym rozdziale", { wait: 50 });
+  await checkEnded(s);
+  await s.check("seria zatrzymana", { end: true });
+  await s.tap("button", /^Sprawdź pozostałe/);
+  await checkEnded(s);
+  await s.check("reszta sprawdzona", { end: true });
+  await s.page.locator('[data-testid="check-results"] button', { hasText: "uwag" }).first().tap();
+  await s.page.waitForSelector('[data-testid="kept-note"]', { timeout: 5000 });
+  await s.check("uwagi w edytorze z wierszem o tle", { end: true });
+});
+await scene("ksiazka-sprawdzanie-bez-sieci", book, async (s) => {
+  await openBookCheck(s);
+  await s.tap("button", /^Sprawdź \d+ rozdział/);
+  await s.page.waitForSelector('[data-testid="check-run"]', { timeout: 5000 });
+  await s.page.context().setOffline(true);
+  await s.page.waitForSelector('[data-testid="check-run"][data-status="paused"]', { timeout: 10000 });
+  await s.check("połączenie urwane w trakcie: seria czeka", { end: true });
+  await s.tap("button", "Zamknij", 0);
+  await s.check("wiersz w widoku książki: seria czeka");
+  await s.page.context().setOffline(false);
+  await s.page.waitForSelector("[data-notice]", { timeout: 40000 });
+  await s.check("seria ruszyła sama i skończyła się komunikatem");
+});
+await scene("ksiazka-sprawdzanie-komunikat", book, async (s) => {
+  // Seria dwóch rozdziałów kończy się, gdy autor jest już gdzie indziej.
+  await openBookCheck(s);
+  await s.tap("button", /^Rozdziały do sprawdzenia/);
+  await s.tap("button", "Żadne");
+  await s.page.locator('[role="dialog"] [role="checkbox"][aria-label^="2. "]').tap();
+  await s.tap("button", "Sprawdź 1 rozdział");
+  await s.tap("button", "Zamknij", 0);
+  await s.go("#/dzis");
+  await s.page.waitForSelector("[data-notice]", { timeout: 15000 });
+  await s.check("komunikat o końcu serii z „Pokaż”");
+  await s.go("#/ustawienia/urzadzenie");
+  await s.page.getByText("Wyniki korekty i spójności").first().scrollIntoViewIfNeeded();
+  await s.check("wyniki zachowane na urządzeniu");
+  await s.page.getByRole("button", { name: "Usuń", exact: true }).first().tap();
+  await s.check("pytanie przed usunięciem wyników");
+});
+await scene("ksiazka-sprawdzanie-prog", "#/ustawienia/claude", async (s) => {
+  // Próg niższy niż górna granica szacunku i długi tytuł rozdziału na liście wyników.
+  await s.fill("textbox", "Miesięczny próg wydatków na Claude w dolarach", "1");
+  await s.page.keyboard.press("Enter");
+  await settle(s.page, 300);
+  await s.go("#/w/kp1");
+  await s.fill("textbox", "Tytuł tekstu", LONG_TITLE);
+  await settle(s.page, 300);
+  await s.go(book);
+  await openBookCheck(s);
+  await s.check("szacunek przy progu wydatków", { end: true });
+  await s.tap("button", /^Sprawdź \d+ rozdział/);
+  await checkEnded(s);
+  await s.check("wyniki z długim tytułem", { end: true });
 });
 
 await scene("prog-wydatkow", "#/ustawienia/claude", async (s) => {

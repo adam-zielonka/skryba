@@ -48,6 +48,7 @@ import {
   withoutItem,
   worksAt,
 } from "../src/index.ts";
+import { cpuNow } from "./cpu.ts";
 
 let n = 0;
 
@@ -665,10 +666,10 @@ test("wpis z odpowiedzią zaczyna się od pytania jako cytatu i po tym cytacie d
   assert.equal(leadingQuote("\n \n"), null);
   // Czytany jest tylko początek: bardzo długi wpis bez cytatu kończy się na pierwszym wierszu.
   const long = `${" ".repeat(200_000)}\n${"słowo ".repeat(200_000)}`;
-  const started = performance.now();
+  const started = cpuNow();
   assert.equal(leadingQuote(long), null);
   assert.equal(leadingQuote(`${"\n".repeat(200_000)}> Na końcu?`)?.quote, "Na końcu?");
-  assert.ok(performance.now() - started < 1000, "czytanie początku wpisu nie zależy od jego długości");
+  assert.ok(cpuNow() - started < 1000, "czytanie początku wpisu nie zależy od jego długości");
 
   const works = [
     entry({ id: "inny-dzien", date: "2026-12-23", text: questionEntry(question) }),

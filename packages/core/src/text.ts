@@ -73,6 +73,30 @@ export function limitState(limit: WorkLimit, counts: { words: number; chars: num
   return { unit, used, max, left: Math.max(0, max - used), over: Math.max(0, used - max), percent: max > 0 ? Math.min(100, Math.floor((used / max) * 100)) : 100 };
 }
 
+/** Największy cel rozdziału: tyle słów, ile najwyżej ma cel całej książki. */
+export const MAX_CHAPTER_GOAL = 1_000_000;
+
+/** Powód, dla którego cel rozdziału jest zły sam w sobie, albo `null`. Odstępy w liczbie są twarde: wąski komunikat jej nie łamie. */
+export function chapterGoalError(goal: unknown): string | null {
+  if (typeof goal !== "number" || !Number.isInteger(goal) || goal < 1 || goal > MAX_CHAPTER_GOAL) return "Cel rozdziału to liczba słów od 1 do 1\u00a0000\u00a0000.";
+  return null;
+}
+
+/** Stan rozdziału wobec jego celu. Cel jest metą, nie sufitem: po jego osiągnięciu nic nie jest „za dużo”. */
+export interface ChapterGoalState {
+  words: number;
+  goal: number;
+  /** Ile słów brakuje do celu; zero, gdy rozdział go osiągnął. */
+  left: number;
+  reached: boolean;
+  /** Napisana część celu w procentach, najwyżej 100; sto dopiero wtedy, gdy cel jest osiągnięty. */
+  percent: number;
+}
+
+export function chapterGoalState(goal: number, words: number): ChapterGoalState {
+  return { words, goal, left: Math.max(0, goal - words), reached: words >= goal, percent: goal > 0 ? Math.min(100, Math.floor((words / goal) * 100)) : 100 };
+}
+
 const counted = new WeakMap<object, number>();
 
 /** Liczba słów utworu, liczona raz dla danej wersji tekstu. */
@@ -145,8 +169,8 @@ export function isIsoInstant(value: unknown): value is string {
 
 /**
  * Tekst, w którym nigdy niczego nie było: bez tytułu, bez treści, bez wcześniejszych wersji
- * i bez niczego, co autor wpisał o nim sam (etykiety, streszczenie, godzina, miejsce, etap, limit, inne
- * nazwy na karcie). Taki wpis powstaje od samego kliknięcia „nowy”; nie ma w nim nic do odzyskania.
+ * i bez niczego, co autor wpisał o nim sam (etykiety, streszczenie, godzina, miejsce, etap, limit, cel
+ * rozdziału, inne nazwy na karcie). Taki wpis powstaje od samego kliknięcia „nowy”; nie ma w nim nic do odzyskania.
  * Rodzaj karty (postać, miejsce) to miejsce tekstu w książce, tak jak rola, a nie jego treść: pusta
  * karta jest tak samo pusta jak pusta notatka.
  */
@@ -161,6 +185,7 @@ export function isBlankWork(work: {
   status?: string;
   limit?: object;
   aliases?: readonly string[];
+  goal?: number;
 }): boolean {
   return (
     !work.text.trim() &&
@@ -172,7 +197,8 @@ export function isBlankWork(work: {
     !work.place?.trim() &&
     !work.status &&
     !work.limit &&
-    !work.aliases?.length
+    !work.aliases?.length &&
+    !work.goal
   );
 }
 

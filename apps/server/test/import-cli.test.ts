@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import type { AnyDraftEvent } from "@skryba/core";
+import { type AnyDraftEvent, parseTextFile } from "@skryba/core";
 import { Engine } from "../src/engine.ts";
 import { parseEntry, planJournalImport } from "../src/import/apple-journal.ts";
 import { planGitImport } from "../src/import/git-history.ts";
@@ -310,4 +310,41 @@ test("eksport nie nadpisuje cudzego pliku i zapisuje pola tekstu w nagłówku", 
   assert.equal(fs.readFileSync(foreign, "utf8"), "Notatki autora, nie z eksportu.\n");
   const all = fs.readdirSync(other, { recursive: true }).map(String).filter((name) => name.endsWith(".md"));
   assert.equal(all.length, 2, "tekst trafił do pliku o następnej wolnej nazwie");
+});
+
+test("eksport zapisuje cel rozdziału i limit tekstu w nagłówku pliku, a plik oddaje je takie same", () => {
+  const data = temp("dane");
+  const store = new Store(data);
+  const engine = new Engine(store);
+  const at = "2026-12-20T10:00:00.000Z";
+  const made = (id: string, title: string): AnyDraftEvent => ({ id: `m-${id}`, at, device: "test", type: "work.created", payload: { workId: id, revisionId: `${id}-1`, title, shelf: "Powieść", date: null, text: `Treść: ${title}.`, origin: "editor" } });
+  const events: AnyDraftEvent[] = [
+    { id: "g1", at, device: "test", type: "shelf.set", payload: { shelf: "Powieść", kind: "book" } },
+    made("a", "Z celem"),
+    { id: "g2", at, device: "test", type: "work.updated", payload: { workId: "a", goal: 3000 } },
+    made("b", "Z celem i limitem"),
+    { id: "g3", at, device: "test", type: "work.updated", payload: { workId: "b", goal: 1_000_000, limit: { count: 2.5, unit: "pages" } } },
+    made("c", "Z limitem"),
+    { id: "g4", at, device: "test", type: "work.updated", payload: { workId: "c", limit: { count: 18_000, unit: "chars" } } },
+    made("d", "Bez niczego"),
+  ];
+  assert.deepEqual(engine.dispatch(events, false).rejected, []);
+  store.close();
+
+  const out = temp("eksport");
+  const exported = run("export.ts", ["--data", data, "--out", out]);
+  assert.equal(exported.status, 0, exported.err);
+  const read = (title: string) => {
+    const file = path.join(out, "Powieść", `${title}.md`);
+    return { raw: fs.readFileSync(file, "utf8"), parsed: parseTextFile(file, fs.readFileSync(file, "utf8")) };
+  };
+  assert.match(read("Z celem").raw, /^goal: 3000 words$/m);
+  assert.match(read("Z celem i limitem").raw, /^goal: 1000000 words\nlimit: 2\.5 pages$/m);
+  assert.match(read("Z limitem").raw, /^limit: 18000 chars$/m);
+  assert.doesNotMatch(read("Bez niczego").raw, /^(?:goal|limit):/m);
+  assert.deepEqual([read("Z celem").parsed.goal, read("Z celem").parsed.limit], [3000, undefined]);
+  assert.deepEqual([read("Z celem i limitem").parsed.goal, read("Z celem i limitem").parsed.limit], [1_000_000, { count: 2.5, unit: "pages" }]);
+  assert.deepEqual([read("Z limitem").parsed.goal, read("Z limitem").parsed.limit], [undefined, { count: 18_000, unit: "chars" }]);
+  assert.deepEqual([read("Bez niczego").parsed.goal, read("Bez niczego").parsed.limit], [undefined, undefined]);
+  assert.equal(read("Z celem i limitem").parsed.text, "Treść: Z celem i limitem.");
 });

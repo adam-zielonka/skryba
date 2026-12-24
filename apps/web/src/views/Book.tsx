@@ -1,7 +1,7 @@
 import { DndContext, type DragEndEvent, KeyboardSensor, type Modifier, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, type SortingStrategy, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { Aperture, ArrowDown, ArrowUp, BookOpenText, FileDown, FolderInput, GripVertical, Hourglass, LayoutGrid, List, MoreHorizontal, NotebookPen, Plus, ReplaceAll, Scissors, ScrollText, Trash2, Undo2 } from "lucide-react";
+import { Aperture, ArrowDown, ArrowUp, BookOpenText, FileDown, FolderInput, GripVertical, Hourglass, LayoutGrid, List, MoreHorizontal, NotebookPen, Plus, ReplaceAll, Scissors, ScrollText, SpellCheck, Target, Trash2, Undo2 } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Cast,
@@ -35,13 +35,17 @@ import { useNarrow } from "@/hooks/use-media";
 import { cn } from "@/lib/utils";
 import { Blocks } from "../components/Blocks.tsx";
 import { Page, PageHeader, StatusBadge, StatusMenu } from "../components/bits.tsx";
+import { BookProgressButton } from "../components/BookProgress.tsx";
+import { ChapterGoalDialog, ChapterGoalsNote, ChapterProgress } from "../components/chapter-goal.tsx";
 import { MoveDialog } from "../components/shelf.tsx";
 import { act, createWork, moveWorks, today } from "../lib/actions.ts";
+import { closeBulk, openBulk, useBulk } from "../lib/bulk.ts";
 import { useHold } from "../lib/busy.ts";
 import { formatRelative, plural } from "../lib/history.ts";
 import { STATUS_META, formatFullDate, formatNumber } from "../lib/meta.ts";
 import { go, href } from "../lib/router.ts";
 import { sync } from "../sync.ts";
+import { CheckStatus, CheckWindow } from "./BookCheck.tsx";
 import { BookNotes, ChapterCast } from "./BookNotes.tsx";
 import { BookTimeline } from "./BookTimeline.tsx";
 import { CompileDialog } from "./Compile.tsx";
@@ -213,6 +217,9 @@ function useOutlineOrder(shelf: ShelfView, book: Manuscript) {
 
 function Outline({ shelf, book, cast }: { shelf: ShelfView; book: Manuscript; cast: Cast }) {
   const [moving, setMoving] = useState<Work | null>(null);
+  // Okno celu pamięta tylko, którego rozdziału dotyczy: sam rozdział bierze z rękopisu przy każdym rysowaniu.
+  const [aiming, setAiming] = useState<string | null>(null);
+  const aimed = aiming === null ? undefined : book.items.find((item) => item.type === "chapter" && item.work.id === aiming);
   const [title, setTitle] = useState("");
   const { sensors, items, ids, save, move, onDragEnd, accessibility } = useOutlineOrder(shelf, book);
 
@@ -292,7 +299,11 @@ function Outline({ shelf, book, cast }: { shelf: ShelfView; book: Manuscript; ca
                           <a href={href({ name: "work", workId: item.work.id })} className="line-clamp-2 min-w-0 flex-1 py-1 pl-1.5 font-serif text-[1.0625rem] leading-snug font-semibold hover:text-primary hover:underline sm:line-clamp-1">
                             {item.work.title || "Bez tytułu"}
                           </a>
-                          <span className="px-1 text-xs text-muted-foreground tabular-nums max-sm:hidden">{formatNumber(wordsOf(item.work))} sł.</span>
+                          {item.work.goal ? (
+                            <ChapterProgress work={item.work} goal={item.work.goal} bar className="shrink-0 px-1 text-xs text-muted-foreground max-sm:hidden" />
+                          ) : (
+                            <span className="px-1 text-xs text-muted-foreground tabular-nums max-sm:hidden">{formatNumber(wordsOf(item.work))} sł.</span>
+                          )}
                           <StatusMenu work={item.work} compact dense />
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
@@ -306,6 +317,10 @@ function Outline({ shelf, book, cast }: { shelf: ShelfView; book: Manuscript; ca
                               </DropdownMenuItem>
                               <DropdownMenuItem disabled={index === items.length - 1} onSelect={() => move(index, index + 1)}>
                                 <ArrowDown /> Przesuń niżej
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem onSelect={() => setAiming(item.work.id)}>
+                                <Target /> {item.work.goal ? "Zmień cel rozdziału…" : "Ustaw cel rozdziału…"}
                               </DropdownMenuItem>
                               <DropdownMenuSeparator />
                               <DropdownMenuItem onSelect={() => act("work.updated", { workId: item.work.id, role: "note" })}>
@@ -324,6 +339,8 @@ function Outline({ shelf, book, cast }: { shelf: ShelfView; book: Manuscript; ca
                             </DropdownMenuContent>
                           </DropdownMenu>
                         </div>
+                        {/* Na telefonie w wierszu z tytułem nie ma miejsca na liczby: cel stoi pod nim. */}
+                        {item.work.goal && <ChapterProgress work={item.work} goal={item.work.goal} className="block pr-2 pb-0.5 pl-[4.125rem] text-xs text-muted-foreground sm:hidden" />}
                         <div className="flex items-start gap-2 pr-2 pl-[4.125rem]">
                           <div className="min-w-0 flex-1">
                             <InlineEdit
@@ -358,6 +375,7 @@ function Outline({ shelf, book, cast }: { shelf: ShelfView; book: Manuscript; ca
       </form>
       <p className="text-xs leading-relaxed text-muted-foreground">Enter dodaje rozdział i zostawia kursor w polu — tak najszybciej rozpiszesz cały konspekt. Części to nagłówki, które grupują rozdziały.</p>
 
+      {aimed?.type === "chapter" && <ChapterGoalDialog key={aimed.work.id} work={aimed.work} number={aimed.number} onClose={() => setAiming(null)} />}
       {moving && (
         <MoveDialog
           count={1}
@@ -440,7 +458,11 @@ function Card({ item, cast }: { item: Extract<ManuscriptItem, { type: "chapter" 
         <StatusBadge status={item.work.status} />
         {/* Licznik leży nad odnośnikiem rozciągniętym na całą fiszkę, tak jak uchwyt. */}
         <ChapterCast chapter={item.work} cards={cast.byChapter.get(item.work.id)} className="relative z-10 -my-1.5 ml-auto" />
-        <span className={cn("tabular-nums", !cast.byChapter.has(item.work.id) && "ml-auto")}>{formatNumber(wordsOf(item.work))} sł.</span>
+        {item.work.goal ? (
+          <ChapterProgress work={item.work} goal={item.work.goal} className={cn("text-right", !cast.byChapter.has(item.work.id) && "ml-auto")} />
+        ) : (
+          <span className={cn("tabular-nums", !cast.byChapter.has(item.work.id) && "ml-auto")}>{formatNumber(wordsOf(item.work))} sł.</span>
+        )}
       </p>
     </li>
   );
@@ -603,8 +625,12 @@ function Stats({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
             {progress.remaining > 0 ? ` · zostało ${formatNumber(progress.remaining)}` : " · cel osiągnięty"}
             {goal.deadline && progress.daysLeft !== null && progress.remaining > 0 && (progress.perDay !== null ? ` · ${formatNumber(progress.perDay)} słów dziennie do ${formatFullDate(goal.deadline)}` : ` · termin minął ${formatFullDate(goal.deadline)}`)}
           </p>
+          <ChapterGoalsNote book={book} bookGoal={goal.words} />
+          <BookProgressButton shelf={shelf.name} goal={goal} />
         </div>
       )}
+      {/* Książka bez własnego celu: cele rozdziałów nie mają się do czego odnosić, więc stoi sama ich suma. */}
+      {!goal && <ChapterGoalsNote book={book} bookGoal={undefined} className="border-t pt-3" />}
     </div>
   );
 }
@@ -621,6 +647,8 @@ export function BookView({ shelf, library }: { shelf: ShelfView; library: Librar
   const [compiling, setCompiling] = useState(false);
   const [snapshots, setSnapshots] = useState(false);
   const [replacing, setReplacing] = useState(false);
+  // Okno korekty i spójności otwiera też komunikat spoza książki, więc jego stan jest poza widokiem.
+  const checking = useBulk().dialog === shelf.name;
   const setView = (next: View) => {
     setViewState(next);
     localStorage.setItem(VIEW_KEY, next);
@@ -653,6 +681,9 @@ export function BookView({ shelf, library }: { shelf: ShelfView; library: Librar
               <DropdownMenuItem onSelect={() => setReplacing(true)}>
                 <ReplaceAll /> Znajdź i zamień w książce
               </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => openBulk(shelf.name)}>
+                <SpellCheck /> Korekta i spójność
+              </DropdownMenuItem>
             </ShelfActions>
           </>
         }
@@ -660,6 +691,7 @@ export function BookView({ shelf, library }: { shelf: ShelfView; library: Librar
         <Stats shelf={shelf} book={book} />
       </PageHeader>
 
+      <CheckStatus shelf={shelf.name} />
       <Tabs value={tab} onValueChange={(value) => setTab(value as Tab)} className="gap-4">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <TabsList>
@@ -707,6 +739,7 @@ export function BookView({ shelf, library }: { shelf: ShelfView; library: Librar
       {compiling && <CompileDialog target={{ kind: "book", shelf, book }} onClose={() => setCompiling(false)} />}
       {snapshots && <SnapshotsWindow shelf={shelf} library={library} onClose={() => setSnapshots(false)} />}
       {replacing && <ReplaceWindow shelf={shelf} library={library} onClose={() => setReplacing(false)} />}
+      {checking && <CheckWindow shelf={shelf} library={library} onClose={closeBulk} />}
     </Page>
   );
 }

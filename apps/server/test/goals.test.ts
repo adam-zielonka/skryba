@@ -69,6 +69,42 @@ test("złe wartości nowych pól dostają odmowę z powodem, a poprawne zmiany z
   fs.rmSync(dir, { recursive: true });
 });
 
+test("cel rozdziału: serwer przyjmuje go z przeglądarki obok limitu, ma go po restarcie i odmawia tylko liczbie, która celem nie jest", () => {
+  const dir = tempDir("goals");
+  let store = new Store(dir);
+  let engine = new Engine(store);
+  const result = engine.dispatch(
+    [
+      ev("shelf.set", { shelf: "Szkice", kind: "book" }),
+      created(),
+      ev("work.updated", { workId: "w1", goal: 3000, limit: { count: 20, unit: "pages" } }),
+      ev("work.updated", { workId: "w1", goal: 0 }),
+      ev("work.updated", { workId: "w1", goal: 1_000_001 }),
+      ev("work.updated", { workId: "w1", goal: 2.5 }),
+      // Starsze urządzenie zmienia tytuł, nie wiedząc o celu: cel zostaje.
+      ev("work.updated", { workId: "w1", title: "Mgła" }),
+    ],
+    true,
+  );
+  assert.deepEqual(
+    result.rejected.map((refusal) => refusal.reason),
+    Array.from({ length: 3 }, () => "Cel rozdziału to liczba słów od 1 do 1\u00a0000\u00a0000."),
+  );
+  assert.equal(engine.state.works.w1?.goal, 3000);
+  assert.deepEqual(engine.state.works.w1?.limit, { count: 20, unit: "pages" });
+  assert.equal(engine.state.works.w1?.title, "Mgła");
+  store.close();
+
+  store = new Store(dir);
+  engine = new Engine(store);
+  assert.equal(engine.state.works.w1?.goal, 3000);
+  assert.deepEqual(engine.dispatch([ev("work.updated", { workId: "w1", goal: null })], true).rejected, []);
+  assert.equal(engine.state.works.w1?.goal, undefined);
+  assert.deepEqual(engine.state.works.w1?.limit, { count: 20, unit: "pages" });
+  store.close();
+  fs.rmSync(dir, { recursive: true });
+});
+
 test("próg wydatków niczego nie zatrzymuje: zużycie ponad próg serwer dalej zapisuje", () => {
   const dir = tempDir("goals");
   const store = new Store(dir);

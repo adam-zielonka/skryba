@@ -182,6 +182,11 @@ export interface EventPayloads {
     card?: CardKind | null;
     /** Inne nazwy z karty. Lista zastępuje poprzednią w całości; pusta je usuwa. */
     aliases?: string[];
+    /**
+     * Cel rozdziału w słowach; null go znosi. Osobne pole, nie odmiana limitu: limit jest sufitem, cel — metą,
+     * i tekst może mieć oba. Liczy się tylko, gdy tekst jest rozdziałem rękopisu książki; poza nim czeka zapisany.
+     */
+    goal?: number | null;
   };
   "work.trashed": {
     workId: string;

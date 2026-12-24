@@ -7,6 +7,8 @@ import {
   MAX_BLOB_BYTES,
   MAX_LIBRARY_QUESTION,
   MAX_QUESTION,
+  MAX_TEXT,
+  SHELF_CONTEXT_CHARS,
   SearchIndex,
   type AnyDraftEvent,
   type RevisionList,
@@ -19,7 +21,9 @@ import {
   exchangesFrom,
   knownTags,
   libraryExchangesFrom,
+  precedingChapters,
   shelfViews,
+  summarizeContext,
 } from "@skryba/core";
 import type { Ai } from "./ai.ts";
 import { AiError } from "./ai.ts";
@@ -31,7 +35,6 @@ import { storageReporter } from "./storage.ts";
 import type { Store } from "./store.ts";
 
 const BLOB_MIME = /^(image\/(jpeg|png|webp|gif)|audio\/[\w.+-]+|video\/(webm|mp4))$/;
-const SHELF_CONTEXT_CHARS = 400_000;
 
 const STATIC_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -49,7 +52,7 @@ const STATIC_TYPES: Record<string, string> = {
 const HEARTBEAT_MS = 15_000;
 
 /** Najdłuższy tekst, jaki przyjmuje dziennik zdarzeń; dłuższego nie ma po co wysyłać do Claude. */
-const MAX_TEXT_CHARS = 2_000_000;
+const MAX_TEXT_CHARS = MAX_TEXT;
 
 /**
  * Największa treść żądania z danymi JSON. Aplikacja wysyła w jednej paczce najwyżej cztery miliony znaków
@@ -361,11 +364,14 @@ export function createApp(deps: AppDeps): Hono<Env> {
   });
 
   app.post("/api/ai/coherence", async (c) => {
-    const body: { workId?: unknown; text?: unknown; focus?: unknown; withShelf?: unknown } = await jsonBody(c);
+    const body: { workId?: unknown; text?: unknown; focus?: unknown; withShelf?: unknown; preceding?: unknown } = await jsonBody(c);
     const { work, text } = workFrom(body);
     const focus = typeof body.focus === "string" && body.focus.trim() ? body.focus : null;
+    // Rozdział książki sprawdzany w serii: tłem jest to, co stoi przed nim w konspekcie. Serwer liczy je sam,
+    // ze swojej biblioteki; urządzenie przysyła tylko rozdział. `null`, gdy tekst nie jest dziś rozdziałem rękopisu.
+    const book = body.preceding === true ? precedingChapters(engine.state, work.id) : null;
     const context: Work[] = [];
-    if (body.withShelf === true) {
+    if (!book && body.withShelf === true) {
       let budget = SHELF_CONTEXT_CHARS;
       const sameShelf = Object.values(engine.state.works)
         .filter((w) => w.shelf === work.shelf && w.id !== work.id && !w.trashed && w.text.trim())
@@ -376,7 +382,12 @@ export function createApp(deps: AppDeps): Hono<Env> {
         context.push(other);
       }
     }
-    return slowJson(() => ai.coherence(work, text, focus, context));
+    return slowJson(async () => {
+      const result = await ai.coherence(work, text, focus, context, book);
+      // Co poszło jako tło, urządzenie mówi autorowi przy wyniku. Serwer sprzed tej zmiany pola nie zwraca
+      // i o tle rozdziałów nie wie: po jego braku aplikacja poznaje, że rozdział oceniono bez nich.
+      return book ? { ...result, context: summarizeContext(book) } : result;
+    });
   });
 
   app.post("/api/ai/ask", async (c) => {

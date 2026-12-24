@@ -87,6 +87,7 @@ import { type StorageLine, deviceStorage, summarizeStorage } from "../lib/storag
 import { KIND_META, titleOf } from "../lib/meta.ts";
 import snowballLicense from "../../../../LICENSES/snowball.txt?raw";
 import { DEFAULT_PREFS, FONTS, LIMITS, PALETTES, type Palette, resetTypography, setPrefs, usePrefs } from "../lib/prefs.ts";
+import { useResults } from "../lib/results.ts";
 import { type SettingsSection, go, href } from "../lib/router.ts";
 import { type Theme, getTheme, setTheme } from "../lib/theme.ts";
 import { type UpdateCheck, checkForUpdate } from "../lib/update.ts";
@@ -104,7 +105,7 @@ interface SectionMeta {
 const SECTIONS: SectionMeta[] = [
   { id: "wyglad", label: "Wygląd", icon: PaletteIcon, group: "Aplikacja", keywords: "motyw jasny ciemny papier przy świecy paleta kolor akcent" },
   { id: "pisanie", label: "Pisanie", icon: Type, group: "Aplikacja", keywords: "krój pisma czcionka font rozmiar tekstu szerokość kolumny interlinia pisownia typografia cudzysłowy myślnik pauza wielokropek dzienny tygodniowy miesięczny cel słów dni wolne weekend seria ściąga markdown skróty klawiszowe klawiatura pomoc nagłówek kursywa pogrubienie lista cytat" },
-  { id: "urzadzenie", label: "To urządzenie", icon: MonitorSmartphone, group: "Aplikacja", keywords: "nazwa urządzenia synchronizacja połączenie niewysłane zmiany offline historia wersji bez sieci miejsce wyczyść" },
+  { id: "urzadzenie", label: "To urządzenie", icon: MonitorSmartphone, group: "Aplikacja", keywords: "nazwa urządzenia synchronizacja połączenie niewysłane zmiany offline historia wersji bez sieci miejsce wyczyść wyniki korekta spójność" },
   { id: "biblioteka", label: "Biblioteka", icon: LibraryBig, group: "Warsztat", keywords: "zbiory książki dzienniki teczki liczba tekstów słów rodzaj zbioru kopia zapasowa pobierz bibliotekę eksport import wgraj pliki archiwum zip markdown word docx miejsce na dysku zajętość rozmiar bazy zdjęcia nagrania załączniki" },
   { id: "claude", label: "Claude i dyktowanie", icon: Sparkles, group: "Warsztat", keywords: "claude api klucz model rozumowanie namysł haiku sonnet opus fable korekta słownik spójność zdjęcia przepisywanie nagrań whisper zużycie koszt próg wydatków budżet limit kosztów dolary ostrzeżenie logowanie konto" },
   { id: "kosz", label: "Kosz", icon: Trash, group: "Warsztat", keywords: "usunięte teksty odrzucone zapiski zebrane przywróć" },
@@ -639,6 +640,7 @@ function Device() {
         </Row>
       )}
       <KeptHistoryRow />
+      <KeptResultsRow />
       <Row
         title="Wejście z innych aplikacji"
         hint="Skryba zainstalowana na Androidzie, a na komputerze z Chrome albo Edge, staje w systemowym „Udostępnij”, jeśli system na to pozwala: zaznaczony tekst albo adres strony otwiera okno nowego zapisku, a zapisek powstaje dopiero po „Zapisz w Zebranych”. Pod ikoną są też skróty do nowego zapisku, Zebranych i wyszukiwania. iPhone nie daje stronom takiej możliwości."
@@ -698,6 +700,37 @@ function KeptHistoryRow() {
       <span className="text-sm font-medium tabular-nums">{usage ? formatBytes(usage.bytes) : "…"}</span>
       <Button variant="outline" size="sm" onClick={() => void clear()} disabled={!usage || empty}>
         {sure ? "Wyczyść mimo to" : "Wyczyść"}
+      </Button>
+    </Row>
+  );
+}
+
+/**
+ * Wyniki korekty i oceny spójności zachowane na urządzeniu (`lib/results.ts`). Inaczej niż historia wersji
+ * nie leżą nigdzie indziej: usuniętego wyniku nie da się pobrać z powrotem, więc przycisk zawsze pyta drugi raz.
+ */
+function KeptResultsRow() {
+  const { kept } = useResults();
+  const [sure, setSure] = useState(false);
+  const count = kept.count();
+  const where = !kept.volatile ? "" : sync().backend.demo ? " W wersji pokazowej zostają tylko do zamknięcia karty." : " W tej przeglądarce zostają tylko do zamknięcia karty.";
+  return (
+    <Row
+      title="Wyniki korekty i spójności"
+      hint={`To, co Claude odpowiedział o tekście, zostaje na tym urządzeniu, żeby wrócić do tego bez drugiego zapytania. Po jednym, ostatnim wyniku na tekst; najstarsze ustępują miejsca same.${where}`}
+      status={sure && count > 0 ? "Wyników nie ma nigdzie indziej: nowy to nowe zapytanie do Claude. Naciśnij jeszcze raz, żeby je usunąć." : ""}
+    >
+      <span className="text-sm font-medium tabular-nums">{plural(count, "wynik", "wyniki", "wyników")}</span>
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={count === 0}
+        onClick={() => {
+          if (sure) kept.clear();
+          setSure(!sure);
+        }}
+      >
+        {sure && count > 0 ? "Usuń mimo to" : "Usuń"}
       </Button>
     </Row>
   );
@@ -1363,7 +1396,7 @@ function About() {
         {/* Opis ma zgadzać się z tym, co serwer naprawdę wysyła: trasy narzędzi w `apps/server/src/http.ts` i zapiski w `captures.ts`. */}
         <Row
           title="Claude"
-          hint="Do Claude trafia to, co wyślesz narzędziem. Korekta, pytanie do tekstu i spójność wysyłają otwarty tekst, słownik — słowo ze zdaniem, w którym stoi. Tekst idzie cały, razem z uwagami na marginesie i przypisami. Dopytanie niesie też wcześniejsze pytania i odpowiedzi z tej samej rozmowy. Propozycja tytułu, streszczenia i etykiet wysyła otwarty tekst z jego tytułem i etykietami oraz nazwy etykiet używanych w bibliotece. Spójność dołącza inne teksty ze zbioru, gdy zaznaczysz porównanie z nimi. Część próśb niesie też kilka zdań o autorze z konfiguracji serwera. Narzędzie „Styl” liczy tekst na urządzeniu i niczego nie wysyła."
+          hint="Do Claude trafia to, co wyślesz narzędziem. Korekta, pytanie do tekstu i spójność wysyłają otwarty tekst, słownik — słowo ze zdaniem, w którym stoi. Tekst idzie cały, razem z uwagami na marginesie i przypisami. Dopytanie niesie też wcześniejsze pytania i odpowiedzi z tej samej rozmowy. Propozycja tytułu, streszczenia i etykiet wysyła otwarty tekst z jego tytułem i etykietami oraz nazwy etykiet używanych w bibliotece. Spójność dołącza inne teksty ze zbioru albo wcześniejsze rozdziały książki, gdy zaznaczysz porównanie z nimi. „Korekta i spójność” w książce wysyła wybrane rozdziały po kolei, każdy osobno, a przy spójności także te, które stoją przed nim: w całości albo, gdy się nie mieszczą, jako Twoje streszczenia. Zanim cokolwiek pójdzie, okno mówi, które to rozdziały. Część próśb niesie też kilka zdań o autorze z konfiguracji serwera. Narzędzie „Styl” liczy tekst na urządzeniu i niczego nie wysyła."
         />
         <Row
           title="Zdjęcia i nagrania"

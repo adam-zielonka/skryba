@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type ReplaceOptions, type ReplaceRule, adaptCase, applyEdits, maskLiterals, parseReplaceQuery, previewReplace, proposeForm, scanReplace } from "../src/index.ts";
+import { cpuNow } from "./cpu.ts";
 
 const scan = (text: string, query: string, options: ReplaceOptions = {}) => scanReplace([{ id: "t", text }], parseReplaceQuery(query), options);
 const forms = (text: string, query: string, options: ReplaceOptions = {}) => scan(text, query, options).forms.map((form) => [form.shown, form.count, form.match]);
@@ -357,7 +358,7 @@ test("podgląd pokazuje miejsce w jego zdaniu, a długie zdanie przycina przy mi
 });
 
 test("długa książka i złośliwe wiersze liczą się od razu", () => {
-  const started = Date.now();
+  const started = cpuNow();
   // Dwieście rozdziałów po kilkanaście tysięcy znaków, w każdym imię w sześciu formach.
   const chapter = `${"Latarnik liczył fale i zapisywał je w zeszycie w kratkę. ".repeat(40)}Marta wróciła, nie było Marty, dał Marcie list, widział Martę, szedł z Martą. Marto!\n\n`.repeat(6);
   const sources = Array.from({ length: 200 }, (_, index) => ({ id: `r${index}`, text: chapter }));
@@ -410,7 +411,7 @@ test("długa książka i złośliwe wiersze liczą się od razu", () => {
   assert.equal(scanReplace([{ id: "x", text: "a b ".repeat(100_000) }], parseReplaceQuery("a b a b a c")).total, 0);
   assert.equal(scanReplace([{ id: "x", text: "aa ".repeat(100_000) }], parseReplaceQuery("aa aa")).total, 50_000);
   // Na spokojnej maszynie całość trwa kilka sekund; zapas jest na maszynę zajętą, a wyrażenie, które się cofa, liczyłoby godzinami.
-  assert.ok(Date.now() - started < 60_000, `liczenie trwało ${Date.now() - started} ms`);
+  assert.ok(cpuNow() - started < 60_000, `liczenie trwało ${cpuNow() - started} ms`);
 });
 
 test("znaczniki Skryby: adresy i etykiety przypisów zostają, uwagi i treść przypisu są słowami autora", () => {

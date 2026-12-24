@@ -1,5 +1,6 @@
 import {
   type AnyDraftEvent,
+  type CoherenceResult,
   type Library,
   type RevisionMeta,
   SearchIndex,
@@ -16,6 +17,8 @@ import {
   joinTranscript,
   knownTags,
   newId,
+  precedingChapters,
+  summarizeContext,
   textDigest,
   validate,
 } from "@skryba/core";
@@ -361,6 +364,40 @@ const TYPOS: Suggestion[] = [
   { original: "sześćdziesiąt lat i rzadnej wnuczki", replacement: "sześćdziesiąt lat i żadnej wnuczki", category: "ortografia", explanation: "„Żaden” piszemy przez „ż”; „rzadki” (nieczęsty) to inne słowo." },
 ];
 
+/**
+ * Korekta rozdziałów książki pokazowej: po jednej uwadze, do której korektor miałby prawo, żeby seria
+ * po kilku rozdziałach miała co pokazać. Teksty rozdziałów zostają, jakie były.
+ */
+const BOOK_TYPOS: Suggestion[] = [
+  { original: "trzy bochenki chleba, pierwszy śnieg", replacement: "trzy bochenki chleba; pierwszy śnieg", category: "interpunkcja", explanation: "Człony wyliczenia, które same mają myślnik, czytelniej rozdzielić średnikiem niż przecinkiem." },
+  { original: "przedstawiali się sobie nawzajem", replacement: "przedstawiali się sobie", category: "styl", explanation: "„Sobie” i „nawzajem” mówią tu to samo; wystarczy jedno z nich." },
+];
+
+/** Uwagi o spójności rozdziałów książki pokazowej, czytanych razem z tym, co stoi przed nimi. */
+const BOOK_FINDINGS: { when: string; finding: CoherenceResult["findings"][number] }[] = [
+  {
+    when: "Po imieniu, którego nie używała od lat",
+    finding: {
+      quote: "Po imieniu, którego nie używała od lat.",
+      severity: "niejasność",
+      issue: "W dwóch pierwszych rozdziałach narrator mówi o niej po prostu „Lena”. Nie wiadomo, czy to jest to imię, czy inne, starsze.",
+      suggestion: "Jedno słowo w tym miejscu albo wcześniej, które rozstrzygnie, czy „Lena” jest imieniem prawdziwym, zostawi zagadkę tam, gdzie ma być.",
+    },
+  },
+  {
+    when: "druga rubryka była pusta",
+    finding: {
+      quote: "Przy wspomnieniu z żółtą firanką druga rubryka była pusta.",
+      severity: "sprzeczność",
+      issue: "W rozdziale pierwszym w szufladzie leży wspomnienie, „którego nikt nie sprzedał”. Tutaj ma ono wpis w księdze, czyli ktoś je sprzedał, a wytarty jest tylko kupiec.",
+      suggestion: "Uzgodnić, czy wspomnienie przeszło przez kantor. Jeśli tak, pierwsze zdanie o nim może mówić, że nikt się do sprzedaży nie przyznał.",
+    },
+  },
+];
+
+/** Rozdział, przy którym pierwsza prośba do Claude w wersji pokazowej się nie udaje: widać wtedy, jak seria mówi o błędzie. */
+const FLAKY_CHAPTER = "kp3";
+
 /** Zdania do „Porannych stron”: wymyślone, układane losowo w codzienne wpisy. */
 const PORANNE = [
   "Obudziłem się przed budzikiem i przez chwilę nie wiedziałem, który to dzień.",
@@ -488,6 +525,26 @@ function seed(): AnyDraftEvent[] {
     );
     if (chapter.synopsis) events.push(event(at, "Mac", "work.updated", { workId: chapter.id, synopsis: chapter.synopsis }));
   });
+  // Szesnaście dni temu autor skrócił trzy rozdziały do zalążków i od tego czasu pisze je od nowa. Wykres postępu
+  // ma dzięki temu dołek po skreśleniach i tempo z ostatnich dwóch tygodni, a treść rozdziałów jest ta sama co dotąd.
+  const full = (id: string) => CHAPTERS.find((chapter) => chapter.id === id)?.text ?? "";
+  const rewritten = (daysAgo: number, device: string, id: string, version: number, fraction: number) =>
+    event(ago(DAY * daysAgo - version * 7), device, "work.revised", {
+      workId: id,
+      revisionId: `${id}-${version}`,
+      baseRevisionId: `${id}-${version - 1}`,
+      text: fraction === 1 ? full(id) : opening(full(id), fraction),
+      origin: "editor",
+    });
+  events.push(
+    rewritten(16, "Mac", "kp3", 2, 0.3),
+    rewritten(16, "Mac", "kp4", 2, 0.3),
+    rewritten(16, "Mac", "kp5", 2, 0.3),
+    rewritten(11, "Mac", "kp3", 3, 1),
+    rewritten(8, "iPhone", "kp4", 3, 0.7),
+    rewritten(5, "Mac", "kp4", 4, 1),
+    rewritten(3, "Mac", "kp5", 3, 1),
+  );
   events.push(
     event(ago(DAY * 35), "Mac", "work.created", { workId: "kp-postacie", revisionId: "kpn1", title: "Postacie", shelf: BOOK, date: null, text: NOTATKA_POSTACIE, origin: "editor", role: "note" }),
     event(ago(DAY * 34), "Mac", "work.created", { workId: "kp-zasady", revisionId: "kpn2", title: "Zasady świata", shelf: BOOK, date: null, text: NOTATKA_ZASADY, origin: "editor", role: "note" }),
@@ -534,6 +591,11 @@ function seed(): AnyDraftEvent[] {
         { work: "kp7" },
       ],
     }),
+    // Cele rozdziałów: jeden osiągnięty, jeden w drodze i jeden przy rozdziale, który jest dopiero pomysłem.
+    // Ustawione, gdy wszystkie rozdziały już istnieją: zmiana szczegółów tekstu, którego jeszcze nie ma, przepada.
+    event(ago(DAY * 9 - 5), "Mac", "work.updated", { workId: "kp1", goal: 80 }),
+    event(ago(DAY * 9 - 6), "Mac", "work.updated", { workId: "kp4", goal: 250 }),
+    event(ago(DAY * 9 - 7), "Mac", "work.updated", { workId: "kp6", goal: 300 }),
     // Strony dodatkowe książki: w złożonym pliku stają przed tekstem (dedykacja, motto) i po nim.
     event(ago(DAY * 16), "Mac", "shelf.set", {
       shelf: BOOK,
@@ -759,6 +821,13 @@ export function createDemoBackend(): Backend {
   const needServer = () => {
     if (offline()) throw new BackendError("Brak połączenia z serwerem.", 0);
   };
+  /** Pierwsza prośba o jeden z rozdziałów książki kończy się tak, jak czasem kończy się prawdziwa; druga już nie. */
+  const stumbled = new Set<string>();
+  const stumble = (workId: string, tool: string) => {
+    if (workId !== FLAKY_CHAPTER || stumbled.has(tool)) return;
+    stumbled.add(tool);
+    throw new BackendError("Odpowiedź nie zmieściła się w limicie. Zaznacz krótszy fragment albo wybierz płytsze rozumowanie i spróbuj ponownie.", 422);
+  };
 
   return {
     demo: true,
@@ -913,16 +982,24 @@ export function createDemoBackend(): Backend {
       setTimeout(() => transcribed(captureId, entryOf(library.captures, captureId)?.kind === "photo"), 2000);
     },
 
-    async proofread(_workId, text) {
+    async proofread(workId, text) {
+      needServer();
       await delay(1400);
+      needServer();
       used("korekta");
-      const suggestions = TYPOS.filter((s) => text.includes(s.original));
+      stumble(workId, "proofread");
+      const inBook = entryOf(library.works, workId)?.shelf === BOOK;
+      const suggestions = (inBook ? BOOK_TYPOS : TYPOS).filter((s) => text.includes(s.original));
       return {
         suggestions,
         summary:
           suggestions.length > 0
-            ? "Powtarzają się dwie rzeczy: brak przecinka przed „że” i „które” oraz pisownia łączna wyrażeń, które piszemy rozdzielnie."
-            : "W wersji pokazowej korekta zna tylko błędy z opowiadania „Latarnik”. Prawdziwy Claude sprawdzi każdy tekst.",
+            ? inBook
+              ? "Jedna rzecz do rozważenia; reszta rozdziału jest czysta. To przykładowa odpowiedź wersji pokazowej."
+              : "Powtarzają się dwie rzeczy: brak przecinka przed „że” i „które” oraz pisownia łączna wyrażeń, które piszemy rozdzielnie."
+            : inBook
+              ? "Nie znalazłem błędów. To przykładowa odpowiedź wersji pokazowej; prawdziwy Claude sprawdzi każdy tekst."
+              : "W wersji pokazowej korekta zna tylko błędy z opowiadania „Latarnik”. Prawdziwy Claude sprawdzi każdy tekst.",
       };
     },
 
@@ -942,9 +1019,25 @@ export function createDemoBackend(): Backend {
       };
     },
 
-    async coherence(_workId, text) {
+    async coherence(workId, text, _focus, _withShelf, preceding) {
+      needServer();
       await delay(1800);
+      needServer();
       used("spójność");
+      stumble(workId, "coherence");
+      // Rozdział książki oceniany w serii: jak prawdziwy serwer, odpowiedź mówi, co poszło jako tło.
+      const book = preceding ? precedingChapters(library, workId) : null;
+      if (book) {
+        const found = BOOK_FINDINGS.filter((entry) => text.includes(entry.when)).map((entry) => entry.finding);
+        return {
+          summary:
+            found.length > 0
+              ? "Rozdział trzyma się poprzednich poza jednym miejscem. To przykładowa odpowiedź wersji pokazowej."
+              : "Rozdział zgadza się z tym, co stoi przed nim. To przykładowa odpowiedź wersji pokazowej.",
+          findings: found,
+          context: summarizeContext(book),
+        };
+      }
       const findings = [];
       if (text.includes("sto dwadzieścia trzy") && text.includes("sto dwudziestym stopniu")) {
         findings.push({

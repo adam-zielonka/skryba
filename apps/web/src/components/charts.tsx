@@ -47,12 +47,18 @@ function decimalsOf(step: number): number {
   return digits;
 }
 
-export function Legend({ items, className }: { items: { name: string; color: string }[]; className?: string }) {
+/** Znak serii w legendzie i w dymku: kwadrat dla słupków, a dla linii jej kreska, ciągła albo przerywana jak ona sama. */
+function Key({ color, line }: { color: string; line?: "solid" | "dashed" }) {
+  if (!line) return <span className="size-2.5 rounded-[3px]" style={{ background: color }} aria-hidden />;
+  return <span className={cn("w-4 shrink-0 border-t-2", line === "dashed" && "border-dashed")} style={{ borderColor: color }} aria-hidden />;
+}
+
+export function Legend({ items, className }: { items: { name: string; color: string; /** Seria rysowana linią. */ line?: "solid" | "dashed" }[]; className?: string }) {
   return (
     <ul className={cn("flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground", className)}>
       {items.map((item) => (
         <li key={item.name} className="flex items-center gap-1.5">
-          <span className="size-2.5 rounded-[3px]" style={{ background: item.color }} aria-hidden />
+          <Key color={item.color} line={item.line} />
           {item.name}
         </li>
       ))}
@@ -410,6 +416,249 @@ export function Tile({ label, value, hint }: { label: string; value: string; hin
       <p className="text-xs text-muted-foreground">{label}</p>
       <p className="text-xl font-semibold">{value}</p>
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+    </div>
+  );
+}
+
+export interface TrendLine {
+  name: string;
+  color: string;
+  /** Linia przerywana: prognoza, a nie zmierzona wartość. */
+  dashed?: boolean;
+  /** Punkty: miejsce na osi poziomej (od zera do `span`, także ułamek) i wartość. */
+  points: { x: number; value: number }[];
+  /** Delikatne wypełnienie pod linią. */
+  area?: boolean;
+  /** Kropka na końcu linii. */
+  dot?: boolean;
+}
+
+export interface TrendReading {
+  /** Nagłówek dymka, np. pełna data. */
+  title: string;
+  /** Wartości serii w tym miejscu; seria, której tu nie ma, nie dostaje wiersza. */
+  rows: { name: string; value: number; color: string; dashed?: boolean }[];
+  /** Dopisek pod wartościami, np. zmiana tego dnia. */
+  note?: string;
+}
+
+/**
+ * Linie w czasie na wspólnej osi: zmierzona wartość, jej prognoza, plan. Pozioma linia odniesienia (`level`) ma
+ * podpis na sobie, pionowe znaczniki (`marks`) mają podpisy w pasie nad wykresem, każdy w swoim wierszu, więc
+ * dwa znaczniki obok siebie („dziś” i „termin”) nie nachodzą na siebie ani na dane. Wskaźnik wybiera miejsce
+ * na osi, nad którym jest, a strzałki robią to samo z klawiatury; dymek podaje wtedy wszystkie serie naraz.
+ */
+export function TrendChart({
+  lines,
+  span,
+  level,
+  marks = [],
+  ticks,
+  read,
+  start,
+  surface = "var(--card)",
+  format = formatCount,
+  height = 208,
+  label,
+}: {
+  lines: TrendLine[];
+  /** Długość osi poziomej w jej jednostkach, np. w dniach. */
+  span: number;
+  level?: { value: number; name: string };
+  marks?: { x: number; name: string; dashed?: boolean }[];
+  /** Podpisy osi poziomej. */
+  ticks: { x: number; label: string }[];
+  /** Co stoi w podanym miejscu osi (liczba całkowita od zera do `span`). */
+  read(x: number): TrendReading;
+  /** Miejsce, od którego zaczynają strzałki. */
+  start?: number;
+  /** Tło, na którym stoi wykres: w tym kolorze są obwódki kropek i podkłady podpisów. */
+  surface?: string;
+  format?(value: number): string;
+  height?: number;
+  /** Opis dla czytników ekranu. */
+  label: string;
+}) {
+  const [active, setActive] = useState<number | null>(null);
+  const frame = useRef<HTMLDivElement>(null);
+  const shown = active !== null;
+  // Palec nie ma nad czym „wisieć”: dymek po dotknięciu zostaje, dopóki autor nie dotknie ekranu gdzie indziej.
+  // Samo wyjście fokusu nie wystarcza, bo dotknięcie zwykłej treści nie wszędzie go zabiera.
+  useEffect(() => {
+    if (!shown) return;
+    const away = (event: Event) => {
+      if (event.target instanceof Node && !frame.current?.contains(event.target)) setActive(null);
+    };
+    document.addEventListener("pointerdown", away, true);
+    return () => document.removeEventListener("pointerdown", away, true);
+  }, [shown]);
+  const width = Math.max(1, span);
+  const peak = Math.max(0, level?.value ?? 0, ...lines.flatMap((line) => line.points.map((point) => point.value)));
+  // Zapas nad najwyższą wartością: podpis linii odniesienia mieści się nad nią w polu wykresu.
+  const { top, step } = scale(peak * 1.08, true);
+  const values: number[] = [];
+  for (let value = 0; value <= top + step / 2; value += step) values.push(value);
+  const axis = (value: number) => (top >= 10_000 ? compact.format(value) : full.format(value));
+  const left = (x: number) => `${(Math.min(width, Math.max(0, x)) / width) * 100}%`;
+  const bottom = (value: number) => `${(Math.min(top, Math.max(0, value)) / top) * 100}%`;
+  const path = (points: TrendLine["points"]) => points.map((point) => `${(point.x / width) * 100},${100 - (point.value / top) * 100}`).join(" ");
+  const ROW = 18;
+  const band = marks.length * ROW;
+
+  const pick = (event: PointerEvent<HTMLDivElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    if (box.width === 0) return;
+    setActive(Math.min(width, Math.max(0, Math.round(((event.clientX - box.left) / box.width) * width))));
+  };
+  const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const from = active ?? Math.min(width, Math.max(0, start ?? width));
+    const far = Math.max(1, Math.round(width / 10));
+    const move = { ArrowRight: 1, ArrowLeft: -1, PageUp: far, PageDown: -far }[event.key];
+    if (move !== undefined) setActive(active === null ? from : Math.min(width, Math.max(0, from + move)));
+    else if (event.key === "Home") setActive(0);
+    else if (event.key === "End") setActive(width);
+    else if (event.key === "Escape") setActive(null);
+    else return;
+    event.preventDefault();
+  };
+
+  const reading = active !== null ? read(active) : null;
+  const position = active !== null ? (active / width) * 100 : 0;
+
+  return (
+    <div className="flex gap-2">
+      <div className="relative w-9 shrink-0 text-right text-[0.6875rem] text-muted-foreground tabular-nums" style={{ height, marginTop: band }} aria-hidden data-testid="chart-axis">
+        {values.map((value) => (
+          <span key={value} className="absolute right-0 translate-y-1/2 leading-none" style={{ bottom: `${(value / top) * 100}%` }}>
+            {axis(value)}
+          </span>
+        ))}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div
+          ref={frame}
+          // Przesunięcie palca w poziomie wybiera dzień, w pionie dalej przewija okno.
+          className="relative touch-pan-y rounded-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+          style={{ paddingTop: band }}
+          role="img"
+          aria-label={label}
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: wykres czyta się strzałkami, dzień po dniu
+          tabIndex={0}
+          onPointerMove={pick}
+          onPointerDown={pick}
+          // Palec „wychodzi” z wykresu, gdy tylko się podniesie, więc jego wyjście dymka nie chowa.
+          onPointerLeave={(event) => {
+            if (event.pointerType !== "touch") setActive(null);
+          }}
+          // Przeglądarka zabrała gest, bo autor przewija okno: to nie był wybór dnia.
+          onPointerCancel={() => setActive(null)}
+          onBlur={() => setActive(null)}
+          onKeyDown={onKey}
+          data-testid="trend-chart"
+        >
+          <div className="relative" style={{ height }}>
+            {values.map((value) => (
+              <span key={value} className="pointer-events-none absolute inset-x-0 border-t border-border/70" style={{ bottom: `${(value / top) * 100}%` }} />
+            ))}
+            {level && level.value > 0 && (
+              <span className="pointer-events-none absolute inset-x-0 border-t-[1.5px] border-dashed border-muted-foreground" style={{ bottom: bottom(level.value) }}>
+                {/* Podpis stoi nad pionowymi znacznikami: linia „dziś” tuż przy lewej krawędzi nie przecina liczby. */}
+                <span className="absolute bottom-0.5 left-0 z-[1] rounded-sm px-1 text-[0.6875rem] leading-tight whitespace-nowrap text-muted-foreground" style={{ background: `color-mix(in oklab, ${surface} 90%, transparent)` }}>
+                  {level.name} {format(level.value)}
+                </span>
+              </span>
+            )}
+            <svg className="pointer-events-none absolute inset-0 size-full overflow-visible" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden>
+              {lines.map((line) => {
+                const first = line.points[0];
+                const last = line.points[line.points.length - 1];
+                return (
+                  <g key={line.name}>
+                    {line.area && first && last && <polygon points={`${(first.x / width) * 100},100 ${path(line.points)} ${(last.x / width) * 100},100`} fill={line.color} fillOpacity={0.1} />}
+                    <polyline
+                      points={path(line.points)}
+                      fill="none"
+                      stroke={line.color}
+                      strokeWidth={2}
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                      strokeDasharray={line.dashed ? "5 5" : undefined}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  </g>
+                );
+              })}
+            </svg>
+            {lines.map((line) => {
+              const last = line.points[line.points.length - 1];
+              return line.dot && last ? (
+                <span
+                  key={line.name}
+                  className="pointer-events-none absolute size-2.5 -translate-x-1/2 translate-y-1/2 rounded-full"
+                  style={{ left: left(last.x), bottom: bottom(last.value), background: line.color, boxShadow: `0 0 0 2px ${surface}` }}
+                />
+              ) : null;
+            })}
+            {reading?.rows.map((row) => (
+              <span
+                key={row.name}
+                className="pointer-events-none absolute size-2 -translate-x-1/2 translate-y-1/2 rounded-full"
+                style={{ left: `${position}%`, bottom: bottom(row.value), background: row.color, boxShadow: `0 0 0 2px ${surface}` }}
+              />
+            ))}
+          </div>
+          {marks.map((mark, row) => {
+            const side = mark.x / width < 0.5;
+            return (
+              <span
+                key={mark.name}
+                className={cn("pointer-events-none absolute bottom-0 border-l-[1.5px]", mark.dashed ? "border-dashed border-muted-foreground" : "border-foreground/45")}
+                style={{ left: left(mark.x), top: row * ROW }}
+                data-testid="trend-mark"
+              >
+                {/* Podkład w kolorze tła: linia sąsiedniego znacznika (termin dzień przed „dziś”) nie przecina podpisu. */}
+                <span
+                  className={cn("absolute top-0 rounded-sm px-0.5 text-[0.6875rem] leading-none whitespace-nowrap text-muted-foreground", side ? "left-0.5" : "right-0.5")}
+                  style={{ lineHeight: `${ROW - 4}px`, background: surface }}
+                >
+                  {mark.name}
+                </span>
+              </span>
+            );
+          })}
+          {active !== null && <span className="pointer-events-none absolute bottom-0 border-l border-foreground/60" style={{ left: `${position}%`, top: band }} />}
+          {reading && (
+            <div
+              role="status"
+              className={cn(
+                "pointer-events-none absolute bottom-full z-10 mb-1.5 min-w-36 rounded-lg border bg-popover px-3 py-2 text-xs whitespace-nowrap text-popover-foreground shadow-md",
+                position < 30 ? "left-0" : position > 70 ? "right-0" : "-translate-x-1/2",
+              )}
+              style={position < 30 || position > 70 ? undefined : { left: `${position}%` }}
+            >
+              <p className="mb-1 text-muted-foreground">{reading.title}</p>
+              {reading.rows.map((row) => (
+                <p key={row.name} className="flex items-center gap-2">
+                  <Key color={row.color} line={row.dashed ? "dashed" : "solid"} />
+                  <span className="font-semibold tabular-nums">{format(row.value)}</span>
+                  <span className="text-muted-foreground">{row.name}</span>
+                </p>
+              ))}
+              {reading.note && <p className="mt-1 text-muted-foreground">{reading.note}</p>}
+            </div>
+          )}
+        </div>
+        <div className="relative mt-1.5 h-4 text-[0.6875rem] text-muted-foreground" aria-hidden>
+          {ticks.map((tick) => {
+            const at = tick.x / width;
+            return (
+              <span key={tick.x} className={cn("absolute top-0 leading-none whitespace-nowrap", at > 0.9 ? "-translate-x-full" : at >= 0.1 && "-translate-x-1/2")} style={{ left: at > 0.9 ? "100%" : at < 0.1 ? 0 : left(tick.x) }}>
+                {tick.label}
+              </span>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }

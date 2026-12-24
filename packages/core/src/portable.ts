@@ -6,6 +6,7 @@
 import {
   type EntryTemplate,
   type JournalQuestion,
+  type LimitUnit,
   MAX_QUESTIONS,
   MAX_QUESTION_TEXT,
   MAX_TEMPLATES,
@@ -14,6 +15,7 @@ import {
   type OutlineItem,
   type ShelfGoal,
   type ShelfKind,
+  type WorkLimit,
   type WorkRole,
   type WorkStatus,
 } from "./events.ts";
@@ -23,7 +25,7 @@ import { SCENE_BREAK } from "./manuscript.ts";
 import { BOOK_PAGES, BOOK_PAGE_LIMIT, type BookPages, bookPages } from "./pages.ts";
 import { manuscript, outlineOf as bookOutline, resolveKind } from "./shelves.ts";
 import { type Capture, entryOf, type Library, type Work } from "./state.ts";
-import { excerpt, isBlankWork, isClockTime, isIsoDate, questionLine } from "./text.ts";
+import { chapterGoalError, excerpt, isBlankWork, isClockTime, isIsoDate, limitError, questionLine } from "./text.ts";
 import { MAX_TIMELINE, cleanTimeline } from "./timeline.ts";
 
 /** Nazwa pliku albo katalogu z tytułu: bez znaków, których nie przyjmie któryś z systemów plików. */
@@ -64,6 +66,9 @@ export function workFile(work: Work): string {
     ...(work.aliases?.length ? [`aliases: [${work.aliases.map(quoted).join(", ")}]`] : []),
     ...(work.status ? [`status: ${quoted(work.status)}`] : []),
     ...(work.synopsis ? [`synopsis: ${quoted(work.synopsis)}`] : []),
+    // Liczba z jednostką, bez cudzysłowu: tak czyta się w pliku i tak wraca (`measureOf`).
+    ...(work.goal ? [`goal: ${work.goal} words`] : []),
+    ...(work.limit ? [`limit: ${work.limit.count} ${work.limit.unit}`] : []),
     `revisions: ${work.revisionCount}`,
     `created: ${work.createdAt}`,
     `updated: ${work.updatedAt}`,
@@ -370,6 +375,10 @@ export interface ImportedText {
   card?: CardKind;
   aliases?: string[];
   synopsis?: string;
+  /** Cel rozdziału w słowach. Plik niesie go także dla tekstu, który rozdziałem akurat nie jest. */
+  goal?: number;
+  /** Limit długości tekstu. */
+  limit?: WorkLimit;
   /** Zbiór zapisany w nagłówku pliku (np. w archiwum ze Skryby); pusty napis to tekst bez zbioru. */
   shelf?: string;
   /** Identyfikator, pod którym tekst był znany w bibliotece, z której pochodzi plik. */
@@ -558,6 +567,31 @@ function clockOf(value: string | undefined): string | undefined {
   return isClockTime(time) ? time : undefined;
 }
 
+const UNIT_NAMES = new Map<string, LimitUnit>([
+  ...["words", "word", "słowa", "słów", "słowo", "slowa", "slow", "slowo"].map((name) => [name, "words"] as const),
+  ...["chars", "char", "characters", "znaki", "znaków", "znak", "znakow"].map((name) => [name, "chars"] as const),
+  ...["pages", "page", "strony", "stron", "strona"].map((name) => [name, "pages"] as const),
+]);
+
+/**
+ * Liczba z jednostką zapisana w nagłówku: „3000 words”, „2.5 pages”, po polsku „2,5 strony” albo „18 000 znaków”.
+ * Sama liczba nie mówi, w czym jest liczona, więc wraca bez jednostki. Strony bywają ułamkiem; słowa i znaki są
+ * całe, więc kropka albo przecinek przed trzema cyframi dzieli w nich tysiące („3.000”, „3,000”).
+ */
+function measureOf(value: string | undefined): { count: number; unit?: LimitUnit } | null {
+  const text = (value ?? "").trim();
+  if (text.length === 0 || text.length > 60) return null;
+  let end = 0;
+  while (end < text.length && /[\d.,\s]/.test(text[end] as string)) end++;
+  const number = text.slice(0, end).replace(/\s/g, "");
+  const name = text.slice(end).trim().toLowerCase();
+  const unit = UNIT_NAMES.get(name);
+  if (name !== "" && unit === undefined) return null;
+  const digits = unit === "pages" ? number.replace(",", ".") : /^\d{1,3}(?:[.,]\d{3})+$/.test(number) ? number.replace(/[.,]/g, "") : number;
+  if (!/^\d+(?:\.\d+)?$/.test(digits)) return null;
+  return { count: Number(digits), ...(unit ? { unit } : {}) };
+}
+
 /** Chwila zapisana w nagłówku, o ile da się ją odczytać. */
 const instantOf = (value: string | undefined): string | undefined => (value && !Number.isNaN(Date.parse(value)) ? new Date(Date.parse(value)).toISOString() : undefined);
 
@@ -614,6 +648,12 @@ export function parseTextFile(name: string, content: string): ImportedText {
   const aliases = boundedAliases(Array.isArray(aliasSource) ? aliasSource : (aliasSource ?? "").split(","));
   const synopsis = (one(meta?.synopsis) ?? one(meta?.summary))?.trim().slice(0, MAX_SYNOPSIS);
   const shelf = one(meta?.shelf)?.trim().slice(0, MAX_TITLE);
+  // Cel liczy się w słowach, więc sama liczba wystarcza; limit bez jednostki nie mówi, czego jest limitem.
+  // Wartość, której biblioteka by nie przyjęła, jest pomijana: odmowa zabrałaby razem z nią etykiety i streszczenie.
+  const aim = measureOf(one(meta?.goal));
+  const goal = aim && (aim.unit ?? "words") === "words" && chapterGoalError(aim.count) === null ? aim.count : undefined;
+  const cap = measureOf(one(meta?.limit));
+  const limit = cap?.unit && limitError({ count: cap.count, unit: cap.unit }) === null ? { count: cap.count, unit: cap.unit } : undefined;
   const id = one(meta?.id)?.trim();
   const created = ours ? instantOf(one(meta?.created)) : undefined;
   const captured = capture ? instantOf(one(meta?.captured)) : undefined;
@@ -631,6 +671,8 @@ export function parseTextFile(name: string, content: string): ImportedText {
     ...(card ? { card } : {}),
     ...(aliases.length > 0 ? { aliases } : {}),
     ...(synopsis ? { synopsis } : {}),
+    ...(goal ? { goal } : {}),
+    ...(limit ? { limit } : {}),
     ...(shelf !== undefined ? { shelf } : {}),
     ...(id ? { id } : {}),
     ...(capture ? { capture: true } : {}),

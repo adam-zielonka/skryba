@@ -7,11 +7,18 @@ papierze, głosem i na klawiaturze, w jedno miejsce — i pamięta każdą wersj
   konspekt z częściami, streszczeniami i etapami pracy, fiszki, czytanie całości,
   oś czasu fabuły (rozdziały w kolejności, w jakiej się dzieją), karty postaci
   i miejsc, które mówią, w których rozdziałach ich nazwy padają, notatki obok
-  rękopisu, cel słów z terminem i składanie do EPUB, DOCX, PDF lub Markdown.
+  rękopisu, cele rozdziałów i całości z wykresem postępu, nazwane migawki rękopisu,
+  zamiana słowa we wszystkich rozdziałach razem z jego odmianą i składanie do EPUB,
+  DOCX (także maszynopis znormalizowany), PDF lub Markdown, z okładką, dedykacją,
+  mottem, posłowiem i notą o autorze.
   Dziennik porządkuje wpisy w czasie — oś miesięcy, kalendarz,
   „tego dnia” — i można prowadzić ich kilka; wpis pamięta też godzinę i miejsce
   pisania. Dziennik ma listę miejsc, przegląd miesiąca i roku, losowy wpis, szablony
   wpisu i Twoje własne pytania na dziś. Teczka zbiera luźne teksty.
+- **Edytor.** Markdown z paskiem formatowania i ściągą, polska typografia przy pisaniu,
+  uwagi na marginesie, które nie trafiają do pliku, przypisy, odnośniki między tekstami
+  i obrazy. Tekst da się podzielić, dołączyć do innego, czytać obok drugiego albo
+  posłuchać na głos; „Styl” pokazuje powtórzenia i długość zdań.
 - **Wyszukiwanie.** Słowa w dowolnej odmianie („droga” znajdzie „w drodze”, „sen” — „snu”),
   wyrażenia w cudzysłowie, wykluczenia, początek słowa, zawężanie do zbioru, etykiety, miejsca
   i dat; literówki i brak polskich znaków nie przeszkadzają. Wyniki pokazują fragmenty
@@ -19,7 +26,8 @@ papierze, głosem i na klawiaturze, w jedno miejsce — i pamięta każdą wersj
   na urządzeniu, więc odpowiada od razu i działa bez sieci. Pytanie zadane zwykłym zdaniem
   można przekazać Claude: odpowie na podstawie znalezionych fragmentów i wskaże miejsca w tekstach.
 - **Statystyki.** Ile słów powstaje dzień po dniu, w których zbiorach, o jakiej
-  porze i na czym; kalendarz pisania, serie dni, dzienny cel i zużycie Claude.
+  porze i na czym, ile czasu to zajęło; kalendarz pisania, serie dni, cele na dzień,
+  tydzień i miesiąc, podsumowanie roku i zużycie Claude z progiem wydatków.
 - **Komputer i telefon.** Aplikacja WWW, którą można zainstalować na ekranie
   głównym. Pisanie działa bez sieci; zmiany dosyłają się, gdy sieć wróci.
 - **Historia zmian.** Każdy zapis to wersja. Można je porównać, nazwać
@@ -33,7 +41,10 @@ papierze, głosem i na klawiaturze, w jedno miejsce — i pamięta każdą wersj
   którego zbioru zapisek pasuje — ucząc się z tego, dokąd odkładałeś poprzednie.
 - **Pomoc w pisaniu.** Korekta ortografii i interpunkcji z poprawkami do
   przyjęcia pojedynczo, znaczenie słowa i synonimy, sprawdzenie, czy fragment
-  ma sens i zgadza się z resztą utworu, pytania do własnego tekstu.
+  ma sens i zgadza się z resztą tekstu, rozmowa o własnym tekście i propozycja
+  tytułu, streszczenia i etykiet. Korektę i spójność da się puścić po wielu
+  rozdziałach książki naraz, z szacunkiem kosztu przed wysłaniem. Claude niczego
+  nie zmienia sam.
 - **Twoje dane.** Teksty leżą w jednym pliku SQLite na Twoim serwerze.
   W każdej chwili można je wyeksportować do zwykłych plików Markdown.
 
