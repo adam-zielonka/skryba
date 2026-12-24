@@ -7,10 +7,12 @@ import {
   type Library,
   type Manuscript,
   type ManuscriptItem,
+  PAGE_CHARS,
   STATUSES,
   type ShelfView,
   type Work,
   type WorkRole,
+  countChars,
   entryOf,
   excerpt,
   goalProgress,
@@ -31,7 +33,7 @@ import { useNarrow } from "@/hooks/use-media";
 import { cn } from "@/lib/utils";
 import { Blocks } from "../components/Blocks.tsx";
 import { Page, PageHeader, StatusBadge, StatusMenu } from "../components/bits.tsx";
-import { MoveDialog, ShelfMenuButton } from "../components/shelf.tsx";
+import { MoveDialog } from "../components/shelf.tsx";
 import { act, createWork, moveWorks, today } from "../lib/actions.ts";
 import { useHold } from "../lib/busy.ts";
 import { formatRelative, plural } from "../lib/history.ts";
@@ -39,13 +41,12 @@ import { STATUS_META, formatFullDate, formatNumber } from "../lib/meta.ts";
 import { go, href } from "../lib/router.ts";
 import { sync } from "../sync.ts";
 import { CompileDialog } from "./Compile.tsx";
+import { ShelfActions } from "./ShelfActions.tsx";
 
 type View = "outline" | "cards" | "read";
 type Tab = "manuscript" | "notes" | "cut";
 
 const VIEW_KEY = "skryba.book.view";
-/** Strona znormalizowanego maszynopisu to 1800 znaków ze spacjami. */
-const PAGE_CHARS = 1800;
 
 const itemId = (item: ManuscriptItem) => (item.type === "part" ? `part:${item.id}` : item.work.id);
 
@@ -468,7 +469,7 @@ function SideList({ shelf, works, role }: { shelf: ShelfView; works: Work[]; rol
 }
 
 function Stats({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
-  const chars = book.chapters.reduce((sum, w) => sum + w.text.length, 0);
+  const chars = book.chapters.reduce((sum, w) => sum + countChars(w.text), 0);
   const pages = Math.ceil(chars / PAGE_CHARS);
   const goal = shelf.meta?.goal;
   const progress = goal ? goalProgress(goal, book.words, today()) : null;
@@ -550,11 +551,11 @@ export function BookView({ shelf, library }: { shelf: ShelfView; library: Librar
             <Button variant="outline" className="max-sm:hidden" onClick={() => setCompiling(true)}>
               <FileDown data-icon="inline-start" /> Złóż książkę
             </Button>
-            <ShelfMenuButton shelf={shelf}>
+            <ShelfActions shelf={shelf}>
               <DropdownMenuItem className="sm:hidden" onSelect={() => setCompiling(true)}>
                 <FileDown /> Złóż książkę
               </DropdownMenuItem>
-            </ShelfMenuButton>
+            </ShelfActions>
           </>
         }
       >
@@ -601,7 +602,7 @@ export function BookView({ shelf, library }: { shelf: ShelfView; library: Librar
         </TabsContent>
       </Tabs>
 
-      {compiling && <CompileDialog shelf={shelf} book={book} onClose={() => setCompiling(false)} />}
+      {compiling && <CompileDialog target={{ kind: "book", shelf, book }} onClose={() => setCompiling(false)} />}
     </Page>
   );
 }

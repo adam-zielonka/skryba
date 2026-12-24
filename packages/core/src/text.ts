@@ -10,6 +10,19 @@ export function countWords(text: string): number {
   return m ? m.length : 0;
 }
 
+/** Strona znormalizowana maszynopisu: tyle znaków ze spacjami liczą wydawnictwa i konkursy. */
+export const PAGE_CHARS = 1800;
+
+/** Znaki ze spacjami, jak w liczniku edytora tekstu: końce wierszy się nie liczą. */
+export function countChars(text: string): number {
+  let breaks = 0;
+  for (let index = 0; index < text.length; index++) {
+    const code = text.charCodeAt(index);
+    if (code === 10 || code === 13) breaks++;
+  }
+  return text.length - breaks;
+}
+
 const counted = new WeakMap<object, number>();
 
 /** Liczba słów utworu, liczona raz dla danej wersji tekstu. */

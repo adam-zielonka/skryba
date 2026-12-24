@@ -11,6 +11,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { safeName, workFile } from "@skryba/core";
 import { Engine } from "../src/engine.ts";
 import { Store } from "../src/store.ts";
 
@@ -31,19 +32,6 @@ if (!fs.existsSync(path.join(dataDir, "skryba.sqlite"))) {
 }
 
 const MANIFEST = ".skryba-export.json";
-
-function safeName(name: string): string {
-  const cleaned = name
-    .normalize("NFC")
-    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ")
-    .replace(/\s+/g, " ")
-    .replace(/^[. ]+|[. ]+$/g, "");
-  return cleaned.slice(0, 120) || "Bez tytułu";
-}
-
-function yaml(value: string): string {
-  return JSON.stringify(value);
-}
 
 // Spis plików z poprzedniego eksportu: tylko je wolno nadpisać albo usunąć.
 const manifestPath = path.join(outDir, MANIFEST);
@@ -73,26 +61,9 @@ for (const work of works) {
   written.add(relative.toLowerCase());
   paths.push(relative);
 
-  const header = [
-    "---",
-    `id: ${yaml(work.id)}`,
-    `title: ${yaml(work.title)}`,
-    `shelf: ${yaml(work.shelf)}`,
-    ...(work.date ? [`date: ${work.date}`] : []),
-    ...(work.time ? [`time: ${yaml(work.time)}`] : []),
-    ...(work.place ? [`place: ${yaml(work.place)}`] : []),
-    ...(work.tags.length > 0 ? [`tags: [${work.tags.map(yaml).join(", ")}]`] : []),
-    ...(work.role ? [`role: ${yaml(work.role)}`] : []),
-    ...(work.status ? [`status: ${yaml(work.status)}`] : []),
-    ...(work.synopsis ? [`synopsis: ${yaml(work.synopsis)}`] : []),
-    `revisions: ${work.revisionCount}`,
-    `updated: ${work.updatedAt}`,
-    "---",
-    "",
-  ].join("\n");
   const target = path.join(outDir, relative);
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, `${header}${work.title ? `# ${work.title}\n\n` : ""}${work.text.trim()}\n`);
+  fs.writeFileSync(target, workFile(work));
 }
 
 // Sprzątanie: tylko pliki z poprzedniego eksportu, których teraz już nie ma.

@@ -1,8 +1,10 @@
-import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
-import { search, searchKeymap } from "@codemirror/search";
-import { Compartment, EditorState, RangeSetBuilder, StateEffect, StateField, Transaction } from "@codemirror/state";
+import { defaultKeymap, history, historyKeymap, isolateHistory, redo, undo } from "@codemirror/commands";
+import { openSearchPanel, search, searchKeymap, searchPanelOpen } from "@codemirror/search";
+import { Compartment, EditorState, type Extension, Prec, type Range, StateEffect, StateField, Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, keymap, placeholder } from "@codemirror/view";
+import { SCENE_BREAK, emphasisSpans, smartInput } from "@skryba/core";
 import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
+import { type FormatKind, emptyPairCleanup, formatSpec } from "../lib/format.ts";
 import type { Spot } from "../lib/place.ts";
 import { getPrefs, usePrefs } from "../lib/prefs.ts";
 
@@ -44,6 +46,16 @@ export interface EditorHandle {
   setHits(hits: readonly (readonly [number, number])[], active: number, reveal?: boolean): void;
   /** Położenie kursora w treści. */
   cursor(): number;
+  /** To, co autor naprawdę zaznaczył; bez zaznaczenia pusty napis. */
+  selected(): string;
+  /** Pogrubienie, kursywa, nagłówek, cytat, lista albo przerwa między scenami dla bieżącego zaznaczenia. */
+  format(kind: FormatKind): void;
+  undo(): void;
+  redo(): void;
+  /** Otwiera nad tekstem pasek „znajdź i zamień”. */
+  openSearch(): void;
+  /** Czy pasek „znajdź i zamień” jest otwarty: wtedy Escape należy do niego. */
+  searchOpen(): boolean;
   focus(): void;
 }
 
@@ -95,26 +107,42 @@ const hitsField = StateField.define<DecorationSet>({
 const HEADING = /^(#{1,6})\s/;
 const QUOTE = /^>\s?/;
 
+const strong = Decoration.mark({ class: "cm-strong" });
+const emphasised = Decoration.mark({ class: "cm-em" });
+const both = Decoration.mark({ class: "cm-strong cm-em" });
+const marker = Decoration.mark({ class: "cm-marker" });
+
 /**
- * Lekkie wyróżnianie Markdown dla prozy: nagłówki i cytaty dostają własny krój
- * całej linii. Pełny parser Markdown byłby tu kilkukrotnie cięższy niż sam edytor.
+ * Lekkie wyróżnianie Markdown dla prozy: nagłówki, cytaty i przerwy między scenami dostają własny krój
+ * całej linii, a pogrubienie i kursywa wyglądają w treści tak, jak wyjdą w złożonej książce. Miejsca
+ * wyróżnień podaje ta sama funkcja, z której korzysta składanie; pełny parser Markdown byłby tu
+ * kilkukrotnie cięższy niż sam edytor.
  */
 function lineStyles(view: EditorView): DecorationSet {
-  const builder = new RangeSetBuilder<Decoration>();
+  const ranges: Range<Decoration>[] = [];
   for (const { from, to } of view.visibleRanges) {
     for (let pos = from; pos <= to; ) {
       const line = view.state.doc.lineAt(pos);
+      pos = line.to + 1;
+      if (SCENE_BREAK.test(line.text)) {
+        ranges.push(Decoration.line({ class: "cm-scene" }).range(line.from));
+        continue;
+      }
       const heading = HEADING.exec(line.text);
       if (heading) {
         const level = Math.min(heading[1]?.length ?? 1, 3);
-        builder.add(line.from, line.from, Decoration.line({ class: `cm-h${level}` }));
+        ranges.push(Decoration.line({ class: `cm-h${level}` }).range(line.from));
       } else if (QUOTE.test(line.text)) {
-        builder.add(line.from, line.from, Decoration.line({ class: "cm-quote" }));
+        ranges.push(Decoration.line({ class: "cm-quote" }).range(line.from));
       }
-      pos = line.to + 1;
+      if (!/[*_]/.test(line.text)) continue;
+      for (const span of emphasisSpans(line.text, line.from)) {
+        ranges.push((span.mark === 3 ? both : span.mark === 2 ? strong : emphasised).range(span.from, span.to));
+        ranges.push(marker.range(span.from, span.from + span.mark), marker.range(span.to - span.mark, span.to));
+      }
     }
   }
-  return builder.finish();
+  return Decoration.set(ranges, true);
 }
 
 const markdownLines = ViewPlugin.fromClass(
@@ -129,6 +157,171 @@ const markdownLines = ViewPlugin.fromClass(
   },
   { decorations: (plugin) => plugin.decorations },
 );
+
+/** Ostatnia zamiana typograficzna: gdzie stoi jej wynik i co autor naprawdę wpisał. */
+interface SmartEdit {
+  from: number;
+  to: number;
+  typed: string;
+}
+
+const setSmart = StateEffect.define<SmartEdit | null>();
+
+/** Zamiana, którą Backspace jeszcze cofnie: tylko dopóki kursor stoi tuż za nią i nic innego się nie zmieniło. */
+const smartField = StateField.define<SmartEdit | null>({
+  create: () => null,
+  update(value, transaction) {
+    for (const effect of transaction.effects) if (effect.is(setSmart)) return effect.value;
+    return transaction.docChanged || transaction.selection ? null : value;
+  },
+});
+
+function revertSmart(view: EditorView): boolean {
+  const last = view.state.field(smartField, false);
+  const range = view.state.selection.main;
+  if (!last || !range.empty || range.head !== last.to) return false;
+  view.dispatch({
+    changes: { from: last.from, to: last.to, insert: last.typed },
+    selection: { anchor: last.from + last.typed.length },
+    effects: setSmart.of(null),
+    annotations: isolateHistory.of("full"),
+    userEvent: "input",
+    scrollIntoView: true,
+  });
+  return true;
+}
+
+/** Czy wiersz leży w bloku kodu między wierszami z trzema odwrotnymi apostrofami: tam znaki zostają dosłowne. */
+function fenced(state: EditorState, lineNumber: number): boolean {
+  let open = false;
+  // Wiersze przed bieżącym; liczone dopiero wtedy, gdy reguła chce coś zamienić.
+  for (const text of state.doc.iterLines(1, lineNumber)) if (/^\s{0,3}(?:```|~~~)/.test(text)) open = !open;
+  return open;
+}
+
+/**
+ * Polska typografia przy pisaniu: cudzysłowy „ ”, myślniki i wielokropek powstają ze zwykłych znaków
+ * klawiatury (`smartInput`). Znak wpisany przez autora trafia do treści jako osobny krok, a zamiana
+ * jako następny, więc „cofnij” oddaje to, co naprawdę wpisał; to samo robi Backspace zaraz po zamianie.
+ * W trakcie składania znaku przez klawiaturę ekranową niczego nie ruszamy: zmiana treści zerwałaby je.
+ */
+const smartTyping: Extension = [
+  smartField,
+  Prec.high(keymap.of([{ key: "Backspace", run: revertSmart }])),
+  EditorView.inputHandler.of((view, from, to, text) => {
+    if (view.composing || view.compositionStarted || view.state.readOnly || text.length !== 1) return false;
+    const { ranges, main } = view.state.selection;
+    // Znak wpisany w miejsce zaznaczenia podlega tym samym regułom co wpisany przy kursorze.
+    if (ranges.length !== 1 || main.from !== from || main.to !== to) return false;
+    const line = view.state.doc.lineAt(from);
+    const edit = smartInput(line.text.slice(0, from - line.from), text);
+    if (!edit || fenced(view.state, line.number)) return false;
+    const start = from - edit.remove;
+    const typed = view.state.sliceDoc(start, from) + text;
+    view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + 1 }, userEvent: "input.type" });
+    view.dispatch({
+      changes: { from: start, to: from + 1, insert: edit.insert },
+      selection: { anchor: start + edit.insert.length },
+      effects: setSmart.of({ from: start, to: start + edit.insert.length, typed }),
+      annotations: isolateHistory.of("full"),
+      userEvent: "input.type",
+      scrollIntoView: true,
+    });
+    return true;
+  }),
+];
+
+/** Typografia przy pisaniu zależy od ustawień urządzenia i włącza się bez odtwarzania edytora. */
+const typography = new Compartment();
+
+/** Napisy paska „znajdź i zamień”, który CodeMirror ma po angielsku. */
+// Przyciski i pola wyboru paska piszą się wielką literą, jak wszystkie inne w aplikacji (CodeMirror ma je małą).
+const PHRASES = {
+  Find: "Znajdź",
+  Replace: "Zamień na",
+  next: "Następne",
+  previous: "Poprzednie",
+  all: "Wszystkie",
+  "match case": "Wielkość liter",
+  "by word": "Całe słowa",
+  regexp: "Wyrażenie regularne",
+  replace: "Zamień",
+  "replace all": "Zamień wszystkie",
+  close: "Zamknij",
+  "current match": "bieżące trafienie",
+  "replaced $ matches": "zamienionych miejsc: $",
+  "replaced match on line $": "zamieniono w wierszu $",
+  "on line": "w wierszu",
+  "Go to line": "Przejdź do wiersza",
+  go: "Przejdź",
+};
+
+/**
+ * Pasek „znajdź i zamień” w kolorach aplikacji. Domyślny wygląd CodeMirror jest jasny także w nocnym
+ * motywie; reguły motywu edytora wygrywają z nim niezależnie od kolejności arkuszy stylów.
+ */
+const searchTheme = EditorView.theme({
+  ".cm-panels": { backgroundColor: "var(--card)", color: "var(--foreground)", fontFamily: "var(--font-sans)" },
+  ".cm-panels.cm-panels-top": { borderBottom: "1px solid var(--border)" },
+  ".cm-panel.cm-search": { padding: "0.5rem 2.5rem 0.375rem 0.75rem", fontSize: "0.875rem", lineHeight: "1.4" },
+  ".cm-panel.cm-search input, .cm-panel.cm-search button, .cm-panel.cm-search label": { margin: "0.1875rem 0.375rem 0.1875rem 0" },
+  ".cm-panel.cm-search label": { fontSize: "0.8125rem", color: "var(--muted-foreground)", display: "inline-flex", alignItems: "center", gap: "0.25rem", verticalAlign: "middle" },
+  ".cm-panel.cm-search input[type=checkbox]": { accentColor: "var(--primary)", margin: "0" },
+  ".cm-panel.cm-search .cm-textfield": {
+    fontSize: "0.875rem",
+    width: "13rem",
+    maxWidth: "100%",
+    padding: "0.3125rem 0.625rem",
+    border: "1px solid var(--input)",
+    borderRadius: "0.375rem",
+    backgroundColor: "var(--background)",
+    color: "var(--foreground)",
+  },
+  ".cm-panel.cm-search .cm-textfield:focus-visible": { outline: "none", borderColor: "var(--ring)", boxShadow: "0 0 0 3px color-mix(in srgb, var(--ring) 50%, transparent)" },
+  ".cm-panel.cm-search .cm-button": {
+    fontSize: "0.8125rem",
+    fontWeight: "500",
+    padding: "0.3125rem 0.75rem",
+    border: "1px solid var(--border)",
+    borderRadius: "0.375rem",
+    backgroundImage: "none",
+    backgroundColor: "var(--background)",
+    color: "var(--foreground)",
+    cursor: "pointer",
+  },
+  ".cm-panel.cm-search .cm-button:hover": { backgroundColor: "var(--accent)" },
+  ".cm-panel.cm-search .cm-button:active": { backgroundImage: "none", backgroundColor: "var(--secondary)" },
+  ".cm-panel.cm-search .cm-button:focus-visible": { outline: "none", borderColor: "var(--ring)", boxShadow: "0 0 0 3px color-mix(in srgb, var(--ring) 50%, transparent)" },
+  // „Wszystkie” zaznacza każde trafienie osobnym kursorem, a edytor prozy ma jeden kursor.
+  ".cm-panel.cm-search button[name=select]": { display: "none" },
+  ".cm-panel.cm-search button[name=close]": {
+    top: "0.375rem",
+    right: "0.5rem",
+    width: "1.75rem",
+    height: "1.75rem",
+    margin: "0",
+    borderRadius: "0.375rem",
+    fontSize: "1.25rem",
+    lineHeight: "1",
+    color: "var(--muted-foreground)",
+    backgroundColor: "transparent",
+    cursor: "pointer",
+  },
+  ".cm-panel.cm-search button[name=close]:hover": { backgroundColor: "var(--accent)", color: "var(--foreground)" },
+  ".cm-searchMatch": { backgroundColor: "var(--warn-soft)", boxShadow: "0 0 0 1px var(--warn-soft)", borderRadius: "2px" },
+  ".cm-searchMatch.cm-searchMatch-selected": { backgroundColor: "var(--primary-soft)", boxShadow: "0 0 0 1px var(--primary)" },
+  // Pole mniejsze niż 16 px powiększa na telefonie całą stronę przy dotknięciu.
+  "@media (pointer: coarse)": {
+    ".cm-panel.cm-search .cm-textfield": { fontSize: "16px", width: "100%", padding: "0.5rem 0.625rem" },
+    ".cm-panel.cm-search .cm-button": { padding: "0.5rem 0.875rem" },
+    ".cm-panel.cm-search label": { padding: "0.375rem 0" },
+  },
+});
+
+const format = (kind: FormatKind) => (view: EditorView) => {
+  view.dispatch({ ...formatSpec(view.state, kind), userEvent: "input", scrollIntoView: true });
+  return true;
+};
 
 const WORD = /[\p{L}\p{N}'’-]/u;
 
@@ -160,7 +353,7 @@ const attributes = (spellcheck: boolean) =>
   });
 
 export function Editor({ ref, docKey, initialText, onChange, placeholderText, initialSpot, onSpot }: Props) {
-  const { spellcheck } = usePrefs();
+  const { spellcheck, typography: smart } = usePrefs();
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const onChangeRef = useRef(onChange);
@@ -200,8 +393,12 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText, in
         ...(initialSpot ? { selection: { anchor: within(initialSpot.head) } } : {}),
         extensions: [
           history(),
-          keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+          emptyPairCleanup,
+          typography.of(getPrefs().typography ? smartTyping : []),
+          keymap.of([{ key: "Mod-b", run: format("bold") }, { key: "Mod-i", run: format("italic") }, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
           search({ top: true }),
+          EditorState.phrases.of(PHRASES),
+          searchTheme,
           markdownLines,
           EditorView.lineWrapping,
           contentAttributes.of(attributes(getPrefs().spellcheck)),
@@ -249,6 +446,10 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText, in
   useEffect(() => {
     view.current?.dispatch({ effects: contentAttributes.reconfigure(attributes(spellcheck)) });
   }, [spellcheck]);
+
+  useEffect(() => {
+    view.current?.dispatch({ effects: typography.reconfigure(smart ? smartTyping : []) });
+  }, [smart]);
 
   useImperativeHandle(
     ref,
@@ -327,6 +528,34 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText, in
         editor.dispatch({ effects: setMarks.of(marks.filter((m) => m.to <= length)) });
       },
       cursor: () => view.current?.state.selection.main.head ?? 0,
+      selected() {
+        const editor = view.current;
+        if (!editor) return "";
+        const { from, to } = editor.state.selection.main;
+        return editor.state.sliceDoc(from, to);
+      },
+      format(kind) {
+        const editor = view.current;
+        if (!editor) return;
+        format(kind)(editor);
+        editor.focus();
+      },
+      undo() {
+        const editor = view.current;
+        if (!editor) return;
+        undo(editor);
+        editor.focus();
+      },
+      redo() {
+        const editor = view.current;
+        if (!editor) return;
+        redo(editor);
+        editor.focus();
+      },
+      openSearch() {
+        if (view.current) openSearchPanel(view.current);
+      },
+      searchOpen: () => (view.current ? searchPanelOpen(view.current.state) : false),
       setHits(hits, active, reveal = true) {
         const editor = view.current;
         if (!editor) return;
@@ -343,5 +572,7 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText, in
     [],
   );
 
-  return <div ref={host} className="h-full min-h-0" />;
+  // `isolate`: pasek „znajdź i zamień” ma w CodeMirror wysoki `z-index`. Bez własnego kontekstu warstw
+  // wychodził na wierzch panelu narzędzia, który na telefonie zakrywa cały ekran.
+  return <div ref={host} className="isolate h-full min-h-0" />;
 }

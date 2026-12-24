@@ -1,5 +1,5 @@
-import { Camera, FilePlus2, Inbox as InboxIcon, Mic, PenLine, RefreshCw, Sparkles, TextCursorInput, Trash2, Type } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Camera, FilePlus2, ImageOff, Inbox as InboxIcon, Mic, PenLine, RefreshCw, Sparkles, TextCursorInput, Trash2, Type } from "lucide-react";
+import { type MouseEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type BlobRef, type Capture, type ShelfKind, type ShelfView, fold, newId, shelfViews } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -14,48 +14,34 @@ import { go } from "../lib/router.ts";
 import { useShell } from "../shell/context.ts";
 import { sync, useSync } from "../sync.ts";
 import { Page, PageHeader } from "./bits.tsx";
+import { Sound, useBlobUrl, useLoadFailure } from "./media.tsx";
 import { KINDS } from "./shelf.tsx";
 import { Chip, ErrorNote, Hint, Spinner } from "./ui.tsx";
 
-/** Adres pliku: najpierw kopia czekająca na tym urządzeniu, potem serwer. */
-function useBlobUrl(ref: BlobRef): string | null {
-  const [url, setUrl] = useState<string | null>(null);
-  useEffect(() => {
-    let revoke: string | null = null;
-    let cancelled = false;
-    void sync()
-      .localBlob(ref.sha)
-      .then((blob) => {
-        if (cancelled) return;
-        if (blob) {
-          revoke = URL.createObjectURL(blob);
-          setUrl(revoke);
-        } else {
-          setUrl(sync().backend.blobUrl(ref.sha));
-        }
-      });
-    return () => {
-      cancelled = true;
-      if (revoke) URL.revokeObjectURL(revoke);
-    };
-  }, [ref.sha]);
-  return url;
-}
-
 function Photo({ blob, index }: { blob: BlobRef; index: number }) {
   const url = useBlobUrl(blob);
+  const load = useLoadFailure(url);
   if (!url) return <div className="aspect-[3/4] w-24 shrink-0 rounded-lg bg-paper-3" />;
+  // Zdjęcie leży na serwerze: bez połączenia miniatura mówi, że się nie wczytała, i daje się ponowić.
+  // Naciśnięcie myszą nie zabiera fokusu polu zapisku, tak jak pozostałe przyciski karty.
+  if (load.failed)
+    return (
+      <button
+        type="button"
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={load.retry}
+        title="Nie udało się wczytać kartki. Naciśnij, żeby spróbować ponownie."
+        className="flex aspect-[3/4] w-24 shrink-0 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-line bg-paper-3 px-1 text-center text-xs leading-tight text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      >
+        <ImageOff className="size-4" aria-hidden />
+        <span>Kartka {index + 1} się nie wczytała. Ponów</span>
+      </button>
+    );
   return (
     <a href={url} target="_blank" rel="noreferrer" className="shrink-0">
-      <img src={url} alt={`Kartka ${index + 1}`} loading="lazy" className="aspect-[3/4] w-24 rounded-lg border border-line object-cover" />
+      <img src={url} alt={`Kartka ${index + 1}`} loading="lazy" className="aspect-[3/4] w-24 rounded-lg border border-line object-cover" onError={load.fail} />
     </a>
   );
-}
-
-function Sound({ blob }: { blob: BlobRef }) {
-  const url = useBlobUrl(blob);
-  // biome-ignore lint/a11y/useMediaCaption: nagranie własnego głosu autora, tekst jest poniżej
-  return url ? <audio controls preload="metadata" src={url} className="w-full" /> : null;
 }
 
 const KIND = {
@@ -77,8 +63,13 @@ function writtenLabel(capture: Capture): string {
   return [date ? formatDay(`${date}T12:00:00`) : "", time ?? ""].filter(Boolean).join(", ");
 }
 
-/** Skąd pochodzi data: z kartki czy z nagrania. */
-const whenSource = (capture: Capture) => (capture.kind === "audio" ? "nagrane" : "na kartce");
+/**
+ * Skąd pochodzi data: z kartki, z nagrania, a przy zapisku tekstowym z pliku, z którego wrócił
+ * (kopia biblioteki niesie chwilę, w której autor go złapał).
+ */
+const whenSource = (capture: Capture) => (capture.kind === "audio" ? "nagrane" : capture.kind === "photo" ? "na kartce" : "zapisane");
+
+const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /**
  * Dzień, w którym autor złapał zapisek, w czasie tego urządzenia. Chwila zapisku jest zapisana
@@ -253,6 +244,10 @@ function CaptureCard({ capture, lastDiscard }: { capture: Capture; lastDiscard: 
   };
   const save = useRef(saveText);
   save.current = saveText;
+  // Naciśnięcie przycisku myszą nie zabiera fokusu polu treści. Wyjście z pola zapisuje poprawkę, a zapis zdejmuje
+  // z karty komunikat o nieudanym przepisaniu: przyciski pod nim przesuwały się między naciśnięciem a puszczeniem
+  // i kliknięcie trafiało obok. Działania z dolnego rzędu same zaczynają od zapisu, a ponowieniu wystarcza autozapis.
+  const keepFocus = (event: MouseEvent) => event.preventDefault();
 
   // Zapis w trakcie pisania, chwilę po ostatnim znaku: poprawki nie czekają na wyjście z pola.
   useEffect(() => {
@@ -333,7 +328,7 @@ function CaptureCard({ capture, lastDiscard }: { capture: Capture; lastDiscard: 
       {capture.status === "failed" && (
         <div className="space-y-2">
           <ErrorNote>{capture.error ?? "Przepisywanie nie powiodło się."}</ErrorNote>
-          <button type="button" className="btn" onClick={retry} disabled={link !== "online"}>
+          <button type="button" className="btn" onMouseDown={keepFocus} onClick={retry} disabled={link !== "online"}>
             <RefreshCw className="size-4" aria-hidden /> Spróbuj ponownie
           </button>
         </div>
@@ -362,7 +357,7 @@ function CaptureCard({ capture, lastDiscard }: { capture: Capture; lastDiscard: 
                   {written && ". "}
                 </>
               )}
-              {written && <>{capture.kind === "audio" ? "Nagrane" : "Na kartce"}: {written}.</>}
+              {written && <>{capitalized(whenSource(capture))}: {written}.</>}
             </p>
             {suggested && suggestion?.reason && <p className="text-xs text-muted-foreground">{suggestion.reason}</p>}
           </div>
@@ -371,7 +366,7 @@ function CaptureCard({ capture, lastDiscard }: { capture: Capture; lastDiscard: 
 
       {form && <div hidden={transcribing}>{form}</div>}
       {shown === "idle" && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2" onMouseDown={keepFocus}>
           {suggested && suggestion && (
             <button
               type="button"

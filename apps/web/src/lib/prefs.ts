@@ -18,9 +18,11 @@ export interface DevicePrefs {
   width: number;
   leading: number;
   spellcheck: boolean;
+  /** Polska typografia przy pisaniu: cudzysłowy „ ”, myślniki i wielokropek ze zwykłych znaków klawiatury. */
+  typography: boolean;
 }
 
-export const DEFAULT_PREFS: DevicePrefs = { palette: "kasztan", font: "serif", size: 18, width: 44, leading: 1.75, spellcheck: true };
+export const DEFAULT_PREFS: DevicePrefs = { palette: "kasztan", font: "serif", size: 18, width: 44, leading: 1.75, spellcheck: true, typography: true };
 
 export const PALETTES: { id: Palette; label: string; light: string; dark: string }[] = [
   { id: "kasztan", label: "Kasztan", light: "#8a3b2a", dark: "#e0a560" },
@@ -56,6 +58,7 @@ function read(): DevicePrefs {
       width: clamp(stored.width, LIMITS.width, DEFAULT_PREFS.width),
       leading: clamp(stored.leading, LIMITS.leading, DEFAULT_PREFS.leading),
       spellcheck: stored.spellcheck !== false,
+      typography: stored.typography !== false,
     };
   } catch {
     return DEFAULT_PREFS;
@@ -84,8 +87,8 @@ export function setPrefs(patch: Partial<DevicePrefs>): void {
 }
 
 export function resetTypography(): void {
-  const { font, size, width, leading, spellcheck } = DEFAULT_PREFS;
-  setPrefs({ font, size, width, leading, spellcheck });
+  const { font, size, width, leading, spellcheck, typography } = DEFAULT_PREFS;
+  setPrefs({ font, size, width, leading, spellcheck, typography });
 }
 
 function subscribe(listener: () => void): () => void {

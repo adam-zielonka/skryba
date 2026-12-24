@@ -11,12 +11,13 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useNarrow } from "@/hooks/use-media";
 import { cn } from "@/lib/utils";
 import { Page, PageHeader, SectionTitle } from "../components/bits.tsx";
-import { type Selection, SelectionBar, ShelfMenuButton, useSelection } from "../components/shelf.tsx";
+import { type Selection, SelectionBar, useSelection } from "../components/shelf.tsx";
 import { createWork, today } from "../lib/actions.ts";
 import { plural } from "../lib/history.ts";
 import { formatFullDate, formatMonth, formatNumber, formatWeekday, monthName, tintOf, titleOf } from "../lib/meta.ts";
 import { go, href } from "../lib/router.ts";
 import { useShell } from "../shell/context.ts";
+import { ShelfActions } from "./ShelfActions.tsx";
 
 type View = "timeline" | "calendar";
 
@@ -374,11 +375,11 @@ export function JournalView({ shelves, current }: { shelves: ShelfView[]; curren
           <>
             <NewEntry journals={journals} current={current} />
             {current && (
-              <ShelfMenuButton shelf={current}>
+              <ShelfActions shelf={current}>
                 <DropdownMenuItem onSelect={() => selection.start()}>
                   <ListChecks /> Zaznacz wpisy
                 </DropdownMenuItem>
-              </ShelfMenuButton>
+              </ShelfActions>
             )}
           </>
         }

@@ -1,6 +1,7 @@
 import { LoaderCircle, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
 import { useHold } from "../lib/busy.ts";
 import { returnFocus } from "../lib/focus.ts";
 
@@ -36,13 +37,20 @@ export function Hint({ children }: { children: ReactNode }) {
   return <p className="text-sm leading-relaxed text-muted-foreground">{children}</p>;
 }
 
-/** Boczny panel narzędzia: na szerokim ekranie kolumna obok tekstu, na węższym zakrywa ekran. */
-export function Panel({ title, onClose, children }: { title: string; onClose(): void; children: ReactNode }) {
+/** Od tej szerokości okna panel stoi obok tekstu; poniżej zakrywa ekran. */
+const PANEL_DOCKED = {
+  xl: "xl:static xl:z-auto xl:w-[23rem] xl:shrink-0 xl:border-l xl:pt-0",
+  // Węższa kolumna zostawia tekstowi miejsce także na tablecie trzymanym poziomo.
+  lg: "lg:static lg:z-auto lg:w-80 lg:shrink-0 lg:border-l lg:pt-0 xl:w-[23rem]",
+};
+
+/**
+ * Boczny panel narzędzia: na szerokim ekranie kolumna obok tekstu, na węższym zakrywa ekran.
+ * `dock="lg"` jest dla panelu, którego sensem jest patrzenie na niego i na tekst jednocześnie.
+ */
+export function Panel({ title, dock = "xl", onClose, children }: { title: string; dock?: keyof typeof PANEL_DOCKED; onClose(): void; children: ReactNode }) {
   return (
-    <aside
-      className="fixed inset-0 z-30 flex flex-col bg-card safe-top safe-x xl:static xl:z-auto xl:w-[23rem] xl:shrink-0 xl:border-l xl:pt-0"
-      aria-label={title}
-    >
+    <aside className={cn("fixed inset-0 z-30 flex flex-col bg-card safe-top safe-x", PANEL_DOCKED[dock])} aria-label={title}>
       <header className="flex h-12 shrink-0 items-center justify-between border-b pr-2 pl-4">
         <h2 className="text-sm font-semibold">{title}</h2>
         <button type="button" className="btn-ghost" onClick={onClose} aria-label="Zamknij panel">

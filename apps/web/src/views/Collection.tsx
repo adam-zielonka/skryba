@@ -9,11 +9,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useNarrow } from "@/hooks/use-media";
 import { cn } from "@/lib/utils";
 import { Page, PageHeader, StatusMenu } from "../components/bits.tsx";
-import { SelectionBar, ShelfMenuButton, useSelection } from "../components/shelf.tsx";
+import { SelectionBar, useSelection } from "../components/shelf.tsx";
 import { createWork } from "../lib/actions.ts";
 import { formatRelative, plural } from "../lib/history.ts";
 import { STATUS_META, formatNumber, titleOf } from "../lib/meta.ts";
 import { go, href } from "../lib/router.ts";
+import { ShelfActions } from "./ShelfActions.tsx";
 
 type Sort = "updated" | "title" | "created" | "status";
 
@@ -70,11 +71,11 @@ export function CollectionView({ shelf }: { shelf: ShelfView }) {
         title={shelf.name}
         description={[shelf.meta?.description, `${plural(shelf.works.length, "tekst", "teksty", "tekstów")} · ${formatNumber(shelf.words)} słów`].filter(Boolean).join(" ")}
         actions={
-          <ShelfMenuButton shelf={shelf}>
+          <ShelfActions shelf={shelf}>
             <DropdownMenuItem onSelect={() => selection.start()}>
               <ListChecks /> Zaznacz teksty
             </DropdownMenuItem>
-          </ShelfMenuButton>
+          </ShelfActions>
         }
       />
 

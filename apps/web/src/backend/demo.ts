@@ -142,13 +142,14 @@ const NOTATKA_ZASADY = `- Wspomnienia nie da się skopiować: sprzedane znika u 
 
 const ODLOZONE = `Tramwaj numer sześć jeździł tylko we wspomnieniach. Kto chciał nim pojechać, musiał najpierw kupić cudzą podróż.`;
 
-const DZIENNIK: { id: string; shelf: string; title: string; daysAgo?: number; yearsAgo?: number; time?: string; place?: string; text: string }[] = [
+const DZIENNIK: { id: string; shelf: string; title: string; daysAgo?: number; yearsAgo?: number; time?: string; place?: string; text: string; /** Wpis przepisany ze zdjęcia kartki. */ sheet?: boolean }[] = [
   { id: "sen1", shelf: "Sennik", title: "Miasto bez godziny", daysAgo: 3, text: SEN_1 },
   { id: "sen2", shelf: "Sennik", title: "Dodatkowe piętro", daysAgo: 12, text: SEN_2 },
   { id: "sen3", shelf: "Sennik", title: "Rzeka pod podłogą", daysAgo: 41, text: `06:50\n\nPod deskami w kuchni płynęła rzeka. Wszyscy o niej wiedzieli i nikt nie uważał, że to dziwne. Mama podnosiła jedną deskę i łowiła łyżki.` },
   { id: "sen4", shelf: "Sennik", title: "Egzamin z ciszy", yearsAgo: 1, text: `08:05\n\nZdawałem egzamin z ciszy. Komisja siedziała za stołem i słuchała, czy milczę wystarczająco głośno.` },
   { id: "sen5", shelf: "Sennik", title: "Pociąg do środy", yearsAgo: 3, text: `05:30\n\nNa dworcu zapowiadali pociąg do środy. Peron był pełen ludzi z walizkami, w których tykały budziki.` },
-  { id: "pod1", shelf: "Podróże", title: "Rozewie, latarnia", daysAgo: 6, time: "16:10", place: "Rozewie, pod latarnią", text: `Wiatr taki, że notes trzeba trzymać oburącz. Latarnik (prawdziwy!) powiedział, że mgła przychodzi tu „jak sąsiadka — bez pukania”.\n\nSchodów jest więcej, niż się wydaje z dołu.` },
+  // Ten wpis powstał ze zdjęcia kartki: w tekście zostało miejsce, którego przepisujący nie był pewien.
+  { id: "pod1", shelf: "Podróże", title: "Rozewie, latarnia", daysAgo: 6, time: "16:10", place: "Rozewie, pod latarnią", sheet: true, text: `Wiatr taki, że notes trzeba trzymać oburącz. Latarnik (prawdziwy!) powiedział, że mgła przychodzi tu „jak sąsiadka — bez pukania”.\n\nSchodów jest więcej [?], niż się wydaje z dołu.` },
   { id: "pod2", shelf: "Podróże", title: "Pociąg nocny", daysAgo: 7, time: "23:40", place: "pociąg nocny do Gdyni", text: `Przedział na sześć osób i jedna lampka. Pani naprzeciwko obiera jabłko tak, żeby skórka się nie urwała. Udaje jej się aż do Bydgoszczy.` },
   { id: "pod3", shelf: "Podróże", title: "Stary port", daysAgo: 220, place: "Hel, stary port", text: `Liny grubsze od ramienia, a węzły zawiązane tak, jakby ktoś chciał coś powiedzieć na zawsze.` },
   { id: "pod4", shelf: "Podróże", title: "Schronisko pod przełęczą", yearsAgo: 2, text: `Herbata z termosu smakuje tu jak nagroda. Na ścianie wisi mapa, na której ktoś ołówkiem dorysował ścieżkę „tylko dla upartych”.` },
@@ -156,6 +157,17 @@ const DZIENNIK: { id: string; shelf: string; title: string; daysAgo?: number; ye
   { id: "cod2", shelf: "Codziennik", title: "Dzień bez pisania", daysAgo: 1, text: `Nic nie napisałem i nie mam z tego powodu wyrzutów. Za to długi spacer i jedno zdanie zapisane na paragonie.` },
   { id: "cod3", shelf: "Codziennik", title: "Wdzięczność", daysAgo: 30, text: `Za ciszę w czytelni. Za ołówek, który nie skrzypi. Za to, że ktoś oddał mój zgubiony notes.` },
 ];
+
+/** Zmyślona kartka z notesu, z której „przepisano” wpis z Rozewia: jej zdjęcie pokazuje panel „Źródło”. */
+const SHEET = { sha: "5ca1ab1e".padEnd(64, "0"), mime: "image/svg+xml", size: 2048, name: "kartka-rozewie.svg" };
+const SHEET_LINES = ["Rozewie, 16:10", "", "Wiatr taki, że notes trzeba", "trzymać oburącz. Latarnik", "(prawdziwy!) powiedział, że mgła", "przychodzi tu „jak sąsiadka —", "bez pukania”.", "", "Schodów jest więcej, niż się", "wydaje z dołu."];
+
+/** Rysunek kartki: papier w linie, margines, odręczne pismo i kleks tam, gdzie przepisujący postawił znak zapytania. */
+function sheetImage(): string {
+  const ruled = Array.from({ length: 17 }, (_, row) => `<line x1="0" y1="${168 + row * 62}" x2="900" y2="${168 + row * 62}" stroke="#c9d3e6" stroke-width="2"/>`).join("");
+  const written = SHEET_LINES.map((line, row) => `<text x="92" y="${150 + row * 62}">${line.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</text>`).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1200" width="900" height="1200"><rect width="900" height="1200" fill="#f6efdc"/>${ruled}<line x1="64" y1="0" x2="64" y2="1200" stroke="#d9a3a0" stroke-width="2"/><g font-family="'Segoe Script','Bradley Hand','Snell Roundhand','Comic Sans MS',cursive" font-size="40" fill="#2b3a67" transform="rotate(-1.1 450 600)">${written}</g><ellipse cx="452" cy="640" rx="58" ry="20" fill="#2b3a67" opacity="0.55" transform="rotate(-6 452 640)"/></svg>`;
+}
 
 const ZAPISEK = `Zdanie na początek rozdziału: „Najtrudniej jest zgasić światło, które samemu się zapaliło.”`;
 
@@ -317,7 +329,25 @@ function seed(): AnyDraftEvent[] {
   for (const entry of DZIENNIK) {
     const date = dateOf(entry.daysAgo ?? 0, entry.yearsAgo ?? 0);
     const at = entry.yearsAgo ? `${date}T08:30:00.000Z` : ago((entry.daysAgo ?? 0) * DAY + 90);
-    events.push(event(at, "iPhone", "work.created", { workId: entry.id, revisionId: `${entry.id}-1`, title: entry.title, shelf: entry.shelf, date, text: entry.text, origin: "editor", ...(entry.time ? { time: entry.time } : {}), ...(entry.place ? { place: entry.place } : {}) }));
+    const captureId = `c-${entry.id}`;
+    if (entry.sheet) {
+      events.push(event(at, "iPhone", "capture.added", { captureId, kind: "photo", text: "", blobs: [SHEET] }), event(at, "serwer", "capture.transcribed", { captureId, text: entry.text, engine: "przykład" }));
+    }
+    events.push(
+      event(at, "iPhone", "work.created", {
+        workId: entry.id,
+        revisionId: `${entry.id}-1`,
+        title: entry.title,
+        shelf: entry.shelf,
+        date,
+        text: entry.text,
+        origin: entry.sheet ? "capture" : "editor",
+        ...(entry.sheet ? { note: "Z zapisku (zdjęcie)" } : {}),
+        ...(entry.time ? { time: entry.time } : {}),
+        ...(entry.place ? { place: entry.place } : {}),
+      }),
+    );
+    if (entry.sheet) events.push(event(at, "iPhone", "capture.filed", { captureId, workId: entry.id }));
   }
 
   // „Poranne strony”: prawie codzienny wpis z ostatnich trzech miesięcy.
@@ -498,7 +528,14 @@ export function createDemoBackend(): Backend {
       blobs.set(sha, URL.createObjectURL(blob));
       return { sha, mime: blob.type, size: blob.size, name };
     },
-    blobUrl: (sha) => blobs.get(sha) ?? "",
+    blobUrl: (sha) => {
+      // Zdjęcie przykładowej kartki powstaje dopiero, gdy ktoś chce je zobaczyć.
+      if (sha === SHEET.sha && !blobs.has(sha)) {
+        const image = sheetImage();
+        blobs.set(sha, typeof URL.createObjectURL === "function" ? URL.createObjectURL(new Blob([image], { type: SHEET.mime })) : `data:${SHEET.mime},${encodeURIComponent(image)}`);
+      }
+      return blobs.get(sha) ?? "";
+    },
     async processCapture(captureId) {
       emit("capture.processing", { captureId });
       setTimeout(() => transcribed(captureId, entryOf(library.captures, captureId)?.kind === "photo"), 2000);

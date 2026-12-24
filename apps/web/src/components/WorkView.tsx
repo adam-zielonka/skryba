@@ -6,6 +6,8 @@ import {
   ChevronLeft,
   ChevronRight,
   CloudOff,
+  Download,
+  FileImage,
   FolderInput,
   History,
   Info,
@@ -13,47 +15,79 @@ import {
   MessageCircleQuestion,
   Minimize2,
   MoreHorizontal,
+  Replace,
+  Save,
   ScanSearch,
   Search,
   SpellCheck,
   Trash2,
   TriangleAlert,
+  Type,
   X,
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { MAX_TEXT, type Origin, type Range, type ShelfView, type Work, type WorkRole, byEntryTime, countWords, entryOf, isBlankWork, isIsoDate, manuscript, matchRanges, newId, shelfViews } from "@skryba/core";
+import {
+  MAX_TEXT,
+  type Origin,
+  PAGE_CHARS,
+  type Range,
+  type ShelfView,
+  type Work,
+  type WorkRole,
+  byEntryTime,
+  countChars,
+  countWords,
+  entryOf,
+  isBlankWork,
+  isIsoDate,
+  manuscript,
+  matchRanges,
+  newId,
+  shelfViews,
+  sourcesOf,
+} from "@skryba/core";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { act, dropIfUntouched, moveWorks } from "../lib/actions.ts";
+import { act, dropIfUntouched, moveWorks, onSaveRequest } from "../lib/actions.ts";
 import { useHold } from "../lib/busy.ts";
-import { formatDay, formatRelative, plural } from "../lib/history.ts";
+import { formatDay, formatRelative, plural, pluralForm } from "../lib/history.ts";
 import { ROLE_LABEL, formatNumber } from "../lib/meta.ts";
 import { type Spot, rememberSpot, spotOf } from "../lib/place.ts";
+import { applePlatform, shortcut } from "../lib/platform.ts";
 import { type Route, go, href, replaceRoute } from "../lib/router.ts";
 import { highlighterFor } from "../lib/search.ts";
 import { useShell } from "../shell/context.ts";
-import { sync, useSync } from "../sync.ts";
+import { type Notice, sync, useSync } from "../sync.ts";
+import { CompileDialog } from "../views/Compile.tsx";
 import { AskPanel, CoherencePanel, DictionaryPanel, ProofreadPanel } from "./AiPanels.tsx";
 import { Editor, type EditorHandle } from "./Editor.tsx";
+import { FormatBar } from "./FormatBar.tsx";
 import { HistoryPanel, RevisionDiff, useRevisions } from "./HistoryPanel.tsx";
+import { SourcePanel } from "./SourcePanel.tsx";
 import { StatusMenu } from "./bits.tsx";
 import { MoveDialog, ShelfMark } from "./shelf.tsx";
 import { Modal } from "./ui.tsx";
 
-type PanelName = "history" | "proofread" | "dictionary" | "coherence" | "ask";
+type PanelName = "history" | "proofread" | "dictionary" | "coherence" | "ask" | "source";
 
 /** Po tylu milisekundach bez pisania powstaje nowa wersja. */
 const IDLE_SAVE_MS = 8_000;
 /** Przy pisaniu bez przerwy wersja powstaje najpóźniej po tylu milisekundach. */
 const MAX_UNSAVED_MS = 60_000;
 
-const TOOLS: { name: PanelName; label: string; icon: typeof History }[] = [
+interface Tool {
+  name: PanelName;
+  label: string;
+  icon: typeof History;
+}
+
+const TOOLS: Tool[] = [
   { name: "history", label: "Historia", icon: History },
   { name: "proofread", label: "Korekta", icon: SpellCheck },
   { name: "dictionary", label: "Słownik", icon: BookOpen },
@@ -61,17 +95,47 @@ const TOOLS: { name: PanelName; label: string; icon: typeof History }[] = [
   { name: "ask", label: "Zapytaj", icon: MessageCircleQuestion },
 ];
 
+/** Narzędzie tylko dla tekstów, które powstały z kartki albo nagrania. */
+const SOURCE_TOOL: Tool = { name: "source", label: "Źródło", icon: FileImage };
+
 /** Po tylu milisekundach bez pisania wyróżnienia szukanych słów doganiają zmieniony tekst. */
 const HITS_REFRESH_MS = 400;
+/** Po tylu milisekundach spokoju stopka przelicza to, co autor zaznaczył. */
+const SELECTION_COUNT_MS = 150;
+/** Czy pasek formatowania jest rozwinięty tam, gdzie nie mieści się obok narzędzi (telefon, wąskie okno). */
+const FORMAT_KEY = "skryba.formatbar";
+
+/**
+ * Objętość w stronach znormalizowanych: do dziesięciu stron z dokładnością do dziesiątej części.
+ * Pusty napis, gdy tekst nie ma jeszcze dziesiątej części strony.
+ */
+function pagesOf(chars: number): string {
+  const pages = chars / PAGE_CHARS;
+  const shown = pages < 10 ? Math.round(pages * 10) / 10 : Math.round(pages);
+  if (shown === 0) return "";
+  const text = shown.toLocaleString("pl-PL");
+  return `${text} ${Number.isInteger(shown) ? pluralForm(shown, "strona", "strony", "stron") : "strony"}`;
+}
 
 export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z którego autor przyszedł: jego trafienia są wyróżnione. */ find?: string; /** Położenie trafienia, od którego zacząć. */ at?: number }) {
   const { library, link, pendingCount } = useSync();
   const shell = useShell();
-  const [dialog, setDialog] = useState<"details" | "move" | null>(null);
+  const [dialog, setDialog] = useState<"details" | "move" | "download" | null>(null);
+  /** Wersja, której autor właśnie nadaje nazwę. */
+  const [naming, setNaming] = useState<string | null>(null);
+  /** Komunikat po zapisie wersji, który trzyma działanie tego widoku. */
+  const saveNotice = useRef<Notice | null>(null);
   const editor = useRef<EditorHandle>(null);
   const [panel, setPanel] = useState<PanelName | null>(null);
   const [selectedRevision, setSelectedRevision] = useState<string | null>(null);
   const [words, setWords] = useState(() => countWords(work.text));
+  const [chars, setChars] = useState(() => countChars(work.text));
+  /** Słowa i znaki w zaznaczeniu; `null`, gdy nic nie jest zaznaczone. */
+  const [picked, setPicked] = useState<{ words: number; chars: number } | null>(null);
+  const [formatOpen, setFormatOpen] = useState(() => localStorage.getItem(FORMAT_KEY) === "1");
+  /** Autor wybrał z menu „znajdź i zamień”: pasek otwiera się, gdy menu odda fokus. */
+  const wantSearch = useRef(false);
+  const toolsNav = useRef<HTMLElement>(null);
   const [dirty, setDirty] = useState(false);
   const [incoming, setIncoming] = useState(false);
   /** Serwer nie przyjął wersji, która jest w edytorze: zostaje na ekranie, ale sama drugi raz nie wychodzi. */
@@ -192,6 +256,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
     (text: string) => {
       latest.current = text;
       setWords(countWords(text));
+      setChars(countChars(text));
       setDirty(text !== committed.current);
       setTooLong(text.length > MAX_TEXT);
       clearTimeout(idleTimer.current);
@@ -222,6 +287,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
       setRefused(false);
       setTooLong(false);
       setWords(countWords(text));
+      setChars(countChars(text));
       setDirty(false);
       setIncoming(false);
       paintHits(underCursor, false);
@@ -251,6 +317,68 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
     [workId],
   );
 
+  /**
+   * Zapis na życzenie (Ctrl/⌘S albo menu): to, co jest w edytorze, staje się wersją od razu, bez czekania
+   * na autozapis, a autor może ją nazwać. Gdy nic się nie zmieniło, nazwę dostaje wersja bieżąca.
+   */
+  const saveVersion = useCallback(() => {
+    saveTitle(false);
+    const changed = latest.current !== committed.current;
+    // Powód odmowy pokazał już `commit`; o za długim tekście mówi stała uwaga nad edytorem.
+    if (!commit(true)) return;
+    // Wersja zapisana na życzenie nie ustępuje następnemu autozapisowi, także gdy czeka jeszcze na wysłanie:
+    // autor mógł ją właśnie nazwać albo skreślić akapit, ufając, że ona go pamięta.
+    sync().keepLast();
+    const revisionId = base.current;
+    const notice = { text: changed ? "Zapisano wersję." : "Wszystko jest już zapisane.", action: { label: "Nazwij wersję", run: () => setNaming(revisionId) } };
+    saveNotice.current = notice;
+    sync().notify(notice);
+  }, [commit, saveTitle]);
+
+  // „Nazwij wersję” otwiera okno tego widoku: po wyjściu z tekstu komunikat nie miałby czego otworzyć.
+  useEffect(
+    () => () => {
+      if (saveNotice.current && sync().getState().notice === saveNotice.current) sync().clearNotice();
+    },
+    [],
+  );
+
+  // Ctrl/⌘S w przeglądarce zapisuje stronę do pliku; przy pisaniu autor chce nim zapisać tekst.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const mod = applePlatform() ? event.metaKey : event.ctrlKey;
+      if (!mod || event.altKey || event.shiftKey) return;
+      // Na układzie bez liter łacińskich klawisz „S” podaje inny znak; wtedy liczy się jego miejsce na klawiaturze.
+      const key = event.key.toLowerCase();
+      if (key !== "s" && !(event.code === "KeyS" && !/^[a-z]$/.test(key))) return;
+      event.preventDefault();
+      // Otwarte okno ma własne pola i własny przycisk zapisu: skrót nie udaje, że je zapisał.
+      if (event.repeat || document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      saveVersion();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [saveVersion]);
+
+  // Stopka liczy zaznaczenie chwilę po tym, jak autor przestanie je zmieniać.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: nasłuch zakłada się od nowa dla każdego tekstu
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const count = () => {
+      const text = editor.current?.selected() ?? "";
+      setPicked(text.trim() ? { words: countWords(text), chars: countChars(text) } : null);
+    };
+    const stop = editor.current?.watch(() => {
+      clearTimeout(timer);
+      timer = setTimeout(count, SELECTION_COUNT_MS);
+    });
+    return () => {
+      clearTimeout(timer);
+      stop?.();
+      setPicked(null);
+    };
+  }, [workId]);
+
   // Zapis przy wyjściu z utworu i gdy karta lub aplikacja znika z ekranu.
   useEffect(() => {
     const flush = () => {
@@ -264,9 +392,15 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
     };
     document.addEventListener("visibilitychange", onHide);
     window.addEventListener("pagehide", flush);
+    // Kopia biblioteki i wgranie plików chcą mieć w bibliotece także to, co jest dopiero w edytorze.
+    const unlisten = onSaveRequest(() => {
+      saveTitle(false);
+      commit();
+    });
     return () => {
       document.removeEventListener("visibilitychange", onHide);
       window.removeEventListener("pagehide", flush);
+      unlisten();
       flush();
       // Po zapisie i po zmianie trasy: nowy wpis, w którym nic nie powstało, nie zostaje w bibliotece.
       setTimeout(() => dropIfUntouched(workId), 0);
@@ -302,6 +436,13 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
   const history = useRevisions(work, panel === "history" || selectedRevision !== null, refresh);
   const shelf = useMemo(() => shelfViews(library).find((s) => s.name === work.shelf), [library, work.shelf]);
   const place = useMemo(() => placeOf(library, shelf, work), [library, shelf, work]);
+  // Kartki i nagrania, z których powstał ten tekst; narzędzie „Źródło” pojawia się tylko, gdy są.
+  const sources = useMemo(() => sourcesOf(library, workId), [library.captures, workId]);
+  const tools = useMemo(() => (sources.length > 0 ? [...TOOLS, SOURCE_TOOL] : TOOLS), [sources.length]);
+  // Oryginał mógł odejść do innego tekstu na drugim urządzeniu: panel bez niczego w środku nie zostaje otwarty.
+  useEffect(() => {
+    if (panel === "source" && sources.length === 0) setPanel(null);
+  }, [panel, sources.length]);
   const focus = shell.focus;
   const shelfRoute: Route = shelf ? { name: "shelf", shelf: shelf.name } : { name: "home" };
 
@@ -331,6 +472,11 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
     setSelectedRevision(null);
   };
 
+  // Panel obok tekstu zwęża pasek narzędzi: przycisk otwartego narzędzia ma zostać na widoku.
+  useEffect(() => {
+    if (panel) toolsNav.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [panel]);
+
   const setFocus = shell.setFocus;
   const enterFocus = () => {
     setPanel(null);
@@ -343,10 +489,12 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
   useEffect(() => {
     if (!focus) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setFocus(false);
+      // Escape przy otwartym pasku „znajdź i zamień” zamyka pasek, nie tryb skupienia. Nasłuch stoi przed
+      // edytorem, bo ten zużywa klawisz także wtedy, gdy tylko zwija zaznaczenie do kursora.
+      if (event.key === "Escape" && !editor.current?.searchOpen()) setFocus(false);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [focus, setFocus]);
 
   const trash = () => {
@@ -405,7 +553,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
             </Button>
           </div>
         ) : (
-          <header className="border-b bg-background safe-top">
+          <header className="@container border-b bg-background safe-top">
             <div className="flex h-12 items-center gap-1 pr-2 pl-1 md:pl-4">
               <Button asChild variant="ghost" size="icon" className="shrink-0 md:hidden">
                 <a href={href(shelfRoute)} aria-label={`Wróć: ${work.shelf}`}>
@@ -463,7 +611,17 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
                     <MoreHorizontal />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="min-w-52">
+                <DropdownMenuContent
+                  align="end"
+                  className="min-w-56"
+                  onCloseAutoFocus={(event) => {
+                    // Fokus idzie do paska wyszukiwania w edytorze, nie z powrotem na przycisk menu.
+                    if (!wantSearch.current) return;
+                    wantSearch.current = false;
+                    event.preventDefault();
+                    editor.current?.openSearch();
+                  }}
+                >
                   <DropdownMenuItem onSelect={() => setDialog("details")}>
                     <Info /> Szczegóły tekstu
                   </DropdownMenuItem>
@@ -472,6 +630,30 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={enterFocus}>
                     <Maximize2 /> Tryb skupienia
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      setSelectedRevision(null);
+                      wantSearch.current = true;
+                    }}
+                  >
+                    <Replace /> Znajdź i zamień
+                    <DropdownMenuShortcut>{shortcut("F")}</DropdownMenuShortcut>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={saveVersion}>
+                    <Save /> Zapisz wersję
+                    <DropdownMenuShortcut>{shortcut("S")}</DropdownMenuShortcut>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      // Plik powstaje z tego, co jest w edytorze, więc najpierw staje się to wersją.
+                      saveTitle(false);
+                      commit();
+                      setDialog("download");
+                    }}
+                  >
+                    <Download /> Pobierz jako plik
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onSelect={trash}>
@@ -504,18 +686,43 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
                 <EntryDate value={work.date} onCommit={(date) => update({ date })} />
               )}
               {(work.time || work.place) && (
-                <button type="button" className="hidden max-w-56 shrink-0 truncate rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-muted sm:block" onClick={() => setDialog("details")} title="Godzina i miejsce pisania — kliknij, żeby zmienić">
+                <button type="button" className="hidden max-w-56 shrink-0 truncate rounded-md px-2 py-1 text-sm text-muted-foreground hover:bg-muted @xl:block" onClick={() => setDialog("details")} title="Godzina i miejsce pisania — kliknij, żeby zmienić">
                   {[work.time, work.place].filter(Boolean).join(" · ")}
                 </button>
               )}
             </div>
-            <nav className="flex gap-0.5 overflow-x-auto px-2 pt-1 pb-2 md:px-4" aria-label="Narzędzia">
-              {TOOLS.map((tool) => (
-                <Button key={tool.name} variant={panel === tool.name ? "secondary" : "ghost"} size="sm" aria-pressed={panel === tool.name} onClick={() => toggle(tool.name)} className={cn("shrink-0", panel !== tool.name && "text-muted-foreground")}>
-                  <tool.icon data-icon="inline-start" /> {tool.label}
-                </Button>
-              ))}
-            </nav>
+            <div className="flex items-center gap-1 px-2 pt-1 pb-2 md:px-4">
+              <nav ref={toolsNav} className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto" aria-label="Narzędzia">
+                {tools.map((tool) => (
+                  <Button key={tool.name} variant={panel === tool.name ? "secondary" : "ghost"} size="sm" aria-pressed={panel === tool.name} onClick={() => toggle(tool.name)} className={cn("shrink-0", panel !== tool.name && "text-muted-foreground")}>
+                    <tool.icon data-icon="inline-start" /> {tool.label}
+                  </Button>
+                ))}
+              </nav>
+              {/* Pasek stoi obok narzędzi, gdy nagłówek jest dość szeroki; inaczej chowa się pod przyciskiem. */}
+              {/* Przy porównaniu wersji edytor jest schowany: pasek zmieniałby tekst, którego autor nie widzi. */}
+              {!selectedRevision && <FormatBar editor={editor} className="hidden shrink-0 @4xl:flex" />}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant={formatOpen ? "secondary" : "ghost"}
+                    size="icon-sm"
+                    className={cn("shrink-0 @4xl:hidden", !formatOpen && "text-muted-foreground")}
+                    aria-label="Formatowanie"
+                    aria-pressed={formatOpen}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      localStorage.setItem(FORMAT_KEY, formatOpen ? "0" : "1");
+                      setFormatOpen(!formatOpen);
+                    }}
+                  >
+                    <Type />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Formatowanie</TooltipContent>
+              </Tooltip>
+            </div>
+            {formatOpen && !selectedRevision && <FormatBar editor={editor} className="overflow-x-auto border-t px-2 py-1 @4xl:hidden md:px-4" />}
           </header>
         )}
 
@@ -618,8 +825,23 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
         </div>
 
         <footer className={cn("flex items-center justify-between gap-3 px-4 py-1.5 text-xs text-ink-3 safe-bottom", focus ? "opacity-70" : "border-t bg-background")}>
-          <span className="tabular-nums">{plural(words, "słowo", "słowa", "słów")}</span>
-          <span className="inline-flex items-center gap-1.5" aria-live="polite">
+          <span className="min-w-0 truncate tabular-nums" title="Strona znormalizowana to 1800 znaków ze spacjami." data-testid="counts">
+            {picked ? (
+              <>
+                Zaznaczono: {formatNumber(picked.words)} {pluralForm(picked.words, "słowo", "słowa", "słów")} · {formatNumber(picked.chars)} {pluralForm(picked.chars, "znak", "znaki", "znaków")}
+              </>
+            ) : (
+              <>
+                {formatNumber(words)} {pluralForm(words, "słowo", "słowa", "słów")}
+                <span className="max-sm:hidden">
+                  {" "}
+                  · {formatNumber(chars)} {pluralForm(chars, "znak", "znaki", "znaków")}
+                </span>
+                {pagesOf(chars) && <> · {pagesOf(chars)}</>}
+              </>
+            )}
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1.5" aria-live="polite">
             {link !== "online" && <CloudOff className="size-3.5" aria-hidden />}
             {status}
           </span>
@@ -657,8 +879,22 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
       {panel === "dictionary" && <DictionaryPanel work={work} editor={editor} onClose={() => setPanel(null)} />}
       {panel === "coherence" && <CoherencePanel work={work} editor={editor} onClose={() => setPanel(null)} />}
       {panel === "ask" && <AskPanel work={work} editor={editor} onClose={() => setPanel(null)} />}
+      {panel === "source" && sources.length > 0 && <SourcePanel sources={sources} editor={editor} onClose={() => setPanel(null)} />}
 
       {dialog === "details" && <DetailsDialog work={work} shelf={shelf} onClose={() => setDialog(null)} />}
+      {dialog === "download" && <CompileDialog target={{ kind: "work", work, text: latest.current, ...(shelf?.meta?.author ? { author: shelf.meta.author } : {}) }} onClose={() => setDialog(null)} />}
+      {naming && (
+        <NameVersionDialog
+          onClose={() => setNaming(null)}
+          onSave={(label) => {
+            if (!act("revision.labeled", { workId, revisionId: naming, label })) return;
+            setNaming(null);
+            sync().notify(`Wersja ma nazwę „${label}”. Znajdziesz ją w historii.`);
+            // Lista wersji przychodzi z serwera: odświeża się, gdy zdarzenie zdąży tam dotrzeć.
+            setTimeout(() => setRefresh((n) => n + 1), 800);
+          }}
+        />
+      )}
       {dialog === "move" && (
         <MoveDialog
           count={1}
@@ -861,6 +1097,35 @@ function DetailsDialog({ work, shelf, onClose }: { work: Work; shelf: ShelfView 
             Anuluj
           </Button>
           <Button type="submit">Zapisz</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** Nazwa dla wersji zapisanej przed chwilą: po niej autor znajdzie ją w historii. */
+function NameVersionDialog({ onSave, onClose }: { onSave(label: string): void; onClose(): void }) {
+  const [label, setLabel] = useState("");
+  return (
+    <Modal title="Nazwa wersji" description="Nazwana wersja wyróżnia się w historii tekstu: łatwo do niej wrócić albo porównać z nią to, co powstanie później." onClose={onClose}>
+      <form
+        className="flex flex-col gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (label.trim()) onSave(label.trim());
+        }}
+      >
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="version-name">Nazwa</Label>
+          <Input id="version-name" value={label} onChange={(event) => setLabel(event.target.value)} placeholder="np. pierwsza pełna wersja" maxLength={80} />
+        </div>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="ghost" onClick={onClose}>
+            Anuluj
+          </Button>
+          <Button type="submit" disabled={!label.trim()}>
+            Zapisz nazwę
+          </Button>
         </div>
       </form>
     </Modal>

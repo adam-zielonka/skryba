@@ -17,6 +17,8 @@ Interfejs i komunikaty są po polsku.
     z narzędziami, Zebrane, ustawienia i części wspólne (`shelf.tsx`, `bits.tsx`).
   - `src/components/ui` — komponenty shadcn/ui (styl radix-nova) z kolorami
     z `src/styles.css`. Nowe elementy interfejsu buduj z nich, nie od zera.
+  - `test/harness.tsx` — serwer na niby i działania autora dla testów, które prowadzą całą aplikację
+    (nowe testy biorą je stąd; starsze pliki mają własne kopie).
 
 ## Pojęcia
 
@@ -41,6 +43,9 @@ Interfejs i komunikaty są po polsku.
   przed sobą, zaczynając poprawkę: gdy w międzyczasie przyszło przepisanie, `apply` dokleja je
   pod poprawką, zamiast je zgubić. Odłożony zapisek wraca do „Zebranych” zdarzeniem
   `capture.restored`; zdjęcie albo nagranie bez przepisanej treści wraca z przyciskiem ponowienia.
+- Karta zapisku zapisuje treść przy wyjściu z pola, a zapis zmienia jej układ (znika komunikat o nieudanym
+  przepisaniu). Przyciski karty nie zabierają więc polu fokusu przy naciśnięciu myszą (`keepFocus`
+  w `components/Inbox.tsx`): inaczej przesuwają się między naciśnięciem a puszczeniem i kliknięcie przepada.
 - Nagranie wybrane z pliku niesie w `capture.added` pole `recorded`: chwilę nagrania odczytaną
   w przeglądarce z metadanych MP4 (`mp4CreationTime` w `lib/media.ts`), w czasie urządzenia autora.
   Serwer oddaje ją jako datę i godzinę w `capture.suggested`, tak jak datę z kartki.
@@ -130,7 +135,8 @@ Interfejs i komunikaty są po polsku.
   z `apps/web/src/lib/router.ts`, nie `go`: inaczej „wstecz” otwierałoby je z powrotem. Stronę
   przeładowuje tylko `apps/web/src/lib/update.ts`, i tylko gdy nic nie jest w toku (`isBusy`),
   a zmiany autora leżą na urządzeniu (`sync().saved()`). Otwarte okno (`Modal`) samo zgłasza zajętość.
-  Naciśnięcie komunikatu u dołu ekranu (`data-notice`) nie zamyka okna (`keepOpenForNotice`).
+  Naciśnięcie komunikatu u dołu ekranu (`data-notice`) nie zamyka okna (`keepOpenForNotice`)
+  i nie zabiera myszą fokusu z miejsca, w którym autor pisze (`App.tsx`).
   Fokus po zamknięciu okna oddaje `returnFocus` z `apps/web/src/lib/focus.ts`: warstwie, która została
   otwarta pod spodem (okno, rozwinięte menu, lista wyboru), a gdy takiej nie ma — miejscu, z którego
   autor przeszedł prosto do okna, o ile widok jest ten sam i nic tego miejsca nie zasłania. Miejsce,
@@ -153,6 +159,69 @@ Interfejs i komunikaty są po polsku.
   schodzą do następnego wiersza. Siatka z kolumnami dopiero od szerszego ekranu dostaje `grid-cols-1`:
   bez tego tytuł obcięty wielokropkiem rozpycha stronę poza ekran. Reguł pilnuje
   `apps/web/test/phone.test.tsx`, a to, czy widok się mieści, mierzy przeglądarka (skill `skryba-visual-check`).
+- Pliki w obie strony: `packages/core/src/portable.ts` zapisuje tekst jako plik Markdown z nagłówkiem
+  (`workFile`, ten sam zapis co skrypt `apps/server/scripts/export.ts`), całą bibliotekę jako katalogi
+  ze spisem `skryba.json` (`libraryFiles`) i czyta pliki z powrotem (`parseTextFile`, `parseManifest`,
+  `readDocx`). Początek pliku między liniami `---` jest nagłówkiem tylko wtedy, gdy każdy wiersz
+  ma postać nagłówka i pada znany klucz: tekst może zaczynać się od przerwy między scenami i nie wolno
+  go wtedy zgubić. Treść idzie do pliku przez `fileBody`: bez pustych wierszy na początku, ale z wcięciem
+  pierwszego wiersza. Zapisek zaczynający się od `# ` zatrzymuje ten wiersz (plik zapisku nie ma tytułu).
+  Spis niesie konspekt taki, jaki autor widzi (z rozdziałami dodanymi po ostatnim przeciąganiu), liczbę
+  tekstów zbioru i zbiory puste; plik tekstu niesie chwilę powstania (`created`), a plik zapisku chwilę
+  złapania (`captured`). Wyrażenia czytające pliki muszą być liniowe: plik bywa dowolnie duży i dziwny,
+  a zamrożona karta to utracone okno wgrywania (test z długim ciągiem odstępów w `portable.test.ts`).
+  Z Worda nie przechodzą przypisy, obrazy ani układ tabel; `docxOmissions` je liczy, a okno wgrywania
+  mówi o nich przy pliku, zanim cokolwiek wejdzie do biblioteki. Dokument ze śledzeniem zmian czyta się
+  w postaci po zmianach, a pusty akapit jest odstępem tylko tam, gdzie nie robi go każdy akapit.
+- Wgrywanie plików w aplikacji (`apps/web/src/lib/files.ts`, okno `views/Import.tsx`) to zwykłe zdarzenia
+  z kolejki urządzenia (`work.created` z pochodzeniem `import`), nigdy zapis obok dziennika. Niczego nie
+  zastępuje: plik o treści, która już jest w bibliotece, jest pomijany, a plik ze Skryby o innej treści
+  niż tekst o tym samym identyfikatorze wchodzi tylko po zaznaczeniu, jako nowa wersja. Pliki ocenia
+  `reviewer` już w trakcie czytania, raz, i wiersza nie przelicza się potem z części listy: każdy tekst
+  biblioteki odpowiada najwyżej jednemu plikowi (dwa pliki o tej samej treści to dwa teksty), a limit listy
+  (`MAX_IMPORT_FILES`) liczy tylko pliki, których biblioteka nie ma, więc dużą kopię wgrywa się w kilku
+  podejściach. Archiwum rozpakowuje się oknami (`readArchive`), nie w całości do pamięci.
+  Teksty dostają nowe identyfikatory; konspekt książki ze spisu jest przepisywany na nie dopiero po
+  ostatnim pliku (`restoreOutlines`), do książki założonej przez ten import albo takiej, która nie ma
+  własnego konspektu i składa się wyłącznie z tekstów tej kopii. `ImportRun` dawkuje zmiany (każde
+  `dispatch` odtwarza całą kolejkę, więc długa kolejka spowalnia każdą następną zmianę), staje, gdy serwer
+  ich nie odbiera, i przed każdym plikiem sprawdza, czy tekst nie przybył tymczasem z innego urządzenia.
+  Okno należy do całej aplikacji (`Shell.importFiles`), nie do widoku, z którego je otwarto: widok może
+  zniknąć w trakcie (zbiór bez ustawień zmienia rodzaj, gdy wchodzą do niego pliki), a wgrywanie nie może
+  wtedy zostać bez okna i bez raportu. Plik bez zbioru trafia do teczki „Bez zbioru”: tekst z pustym
+  `shelf` nie ma w interfejsie miejsca. Zapisek z kopii wraca z chwilą złapania w polu `recorded`.
+- Kto potrzebuje całej biblioteki naraz (kopia do pliku, wgrywanie), woła najpierw `saveOpenWork`
+  z `lib/actions.ts`: otwarty edytor zapisuje wtedy to, co trzyma (`onSaveRequest` w `WorkView`).
+- Polska typografia (`packages/core/src/typography.ts`) działa w dwóch miejscach na tych samych znakach:
+  `typeset*` przy składaniu do pliku (także twarda spacja po jednoliterowym słowie; tekst w bibliotece
+  się nie zmienia) i `smartInput` przy pisaniu (`smartTyping` w `components/Editor.tsx`, ustawienie
+  urządzenia `typography`). Przy pisaniu reguły ustępują Markdownowi (`---`, `- `) i nie wstawiają
+  niewidocznych znaków; wpisany znak i jego zamiana to dwa kroki historii, więc „cofnij” i Backspace
+  oddają to, co autor wpisał. W obu miejscach reguły omijają kod między grawisami, bloki kodu, adresy,
+  znaczniki HTML i tabele.
+- Formatowanie z paska i ze skrótów liczy `apps/web/src/lib/format.ts` na samym stanie edytora
+  (`formatSpec`), z tym samym rozumieniem wyróżnień co składanie (`emphasisSpans`). Żadne działanie
+  paska nie kasuje zaznaczonego tekstu. Wyróżnienie nie przechodzi przez granicę akapitu (parser składania
+  go tam nie rozumie), więc zaznaczenie przez kilka akapitów dostaje znaczniki w każdym z osobna.
+- Wersja zapisana na życzenie autora (Ctrl/⌘S, „Zapisz wersję”) kończy scalanie autozapisów
+  (`keepLast` w `sync.ts`): inaczej następny autozapis zastąpiłby ją w kolejce, zanim wyjdzie, a nazwa
+  wersji wskazywałaby coś, czego nie ma.
+- Oryginał tekstu (`sourcesOf` w `packages/core/src/sources.ts`): zapiski ze zdjęciem albo nagraniem
+  odłożone do tego tekstu. Liczy się `workId` zapisku, nie jego stan: zapisek odrzucony na drugim
+  urządzeniu tuż po odłożeniu dalej jest oryginałem tekstu, który z niego powstał. Pokazuje je panel
+  „Źródło” (`components/SourcePanel.tsx`); narzędzie jest w edytorze tylko wtedy, gdy tekst ma oryginał,
+  a panel zamyka się sam, gdy oryginał odejdzie. Panel służy do porównywania z tekstem, więc staje
+  obok niego już od `lg` (`dock` w `Panel`, `components/ui.tsx`); pozostałe narzędzia od `xl`.
+  Kartki i nagrania leżą na serwerze: gdzie aplikacja je pokazuje, mówi też, że nie dały się wczytać
+  (`useLoadFailure` w `components/media.tsx`).
+- Składanie do pliku (`views/Compile.tsx`) ma cztery cele (`CompileTarget`): książkę z konspektu,
+  dziennik z okresu, teczkę i jeden tekst. Każdy cel buduje `BookSource`, a pliki robi ten sam
+  `manuscript.ts`. To, co program dopisuje do treści autora, idzie osobnym polem rozdziału, nie
+  Markdownem doklejonym do tekstu: godzina i miejsce wpisu to `note`, a początek tekstu bez tytułu to
+  `incipit` (nagłówkiem są wtedy trzy gwiazdki). Lista numerowana zostaje przy liczbach autora (`marks`
+  w bloku listy); pisana jednym numerem liczy się od niego w górę. EPUB zaczyna nową stronę z każdym
+  plikiem, więc bez „od nowej strony” rozdziały idą w jednym pliku. Markdown jednego tekstu to jego
+  treść znak w znak (`fileBody`), bez typografii, pod tym samym nagłówkiem co w pozostałych plikach.
 - Kolory serii na wykresach (`--chart-*`, `--heat-*` w `styles.css`) są sprawdzone pod
   kątem rozróżnialności przy daltonizmie w obu motywach; zmieniając je, sprawdź ponownie.
 

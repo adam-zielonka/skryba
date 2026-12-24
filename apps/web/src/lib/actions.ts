@@ -15,6 +15,25 @@ export function act<T extends EventType>(type: T, payload: EventPayloads[T]): bo
   return !reason;
 }
 
+/**
+ * Otwarty edytor trzyma ostatnie zdania u siebie, dopóki autor nie przestanie pisać. To, co potrzebuje
+ * całej biblioteki naraz (kopia do pliku, wgranie plików), prosi go najpierw o zapis.
+ */
+const savers = new Set<() => void>();
+
+/** Zgłasza zapis, o który można poprosić z zewnątrz; zwraca funkcję, która zgłoszenie wycofuje. */
+export function onSaveRequest(save: () => void): () => void {
+  savers.add(save);
+  return () => {
+    savers.delete(save);
+  };
+}
+
+/** Zapisuje to, co czeka w otwartych edytorach, zanim biblioteka zostanie odczytana w całości. */
+export function saveOpenWork(): void {
+  for (const save of savers) save();
+}
+
 export interface NewWork {
   title?: string;
   text?: string;

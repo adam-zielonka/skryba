@@ -360,6 +360,26 @@
   color: var(--muted-foreground);
   font-style: italic;
 }
+/* Wyróżnienia w treści wyglądają tak, jak wyjdą w złożonym pliku; same znaczniki schodzą na drugi plan. */
+.cm-strong {
+  font-weight: 700;
+}
+.cm-em {
+  font-style: italic;
+}
+.cm-quote .cm-em {
+  font-style: normal;
+}
+.cm-marker {
+  color: var(--ink-3);
+  font-weight: 400;
+  font-style: normal;
+}
+.cm-scene {
+  text-align: center;
+  color: var(--muted-foreground);
+  letter-spacing: 0.35em;
+}
 .cm-suggestion {
   background: var(--warn-soft);
   border-bottom: 2px solid var(--warn);

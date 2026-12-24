@@ -1138,9 +1138,11 @@ test("dodawanie zdjęć: nieczytelne nie zatrzymuje reszty, powtórka nie zużyw
   expect(pagesShown()).toBe(3);
 
   // Seria wychodzi jako dwa zapiski, bez pola `from`.
-  const before = Object.keys(library().captures).length;
+  // Wersja pokazowa ma już własny zapisek ze zdjęciem, więc liczą się tylko te, które doszły teraz.
+  const known = new Set(Object.keys(library().captures));
+  const before = known.size;
   await click(button(/^Wyślij do przepisania \(2 zapiski, 3 kartki\)/, panel("Zdjęcie")));
-  const added = Object.values(library().captures).filter((capture) => capture.kind === "photo");
+  const added = Object.values(library().captures).filter((capture) => capture.kind === "photo" && !known.has(capture.id));
   expect(Object.keys(library().captures)).toHaveLength(before + 2);
   expect(added.map((capture) => capture.blobs.length).sort()).toEqual([1, 2]);
   expect(added.every((capture) => capture.from === undefined)).toBe(true);
@@ -1209,4 +1211,36 @@ test("nieudane zlecenie przepisania mówi, co się stało: brak sieci, wygasłe 
   failure = new BackendError("Sesja logowania wygasła.", 401);
   await retry();
   expect(notice()).toBe("Nie udało się zlecić przepisania. Logowanie wygasło: zaloguj się ponownie i spróbuj jeszcze raz.");
+});
+
+// --- 25: naciśnięcie przycisku zaraz po pisaniu ---
+
+test("naciśnięcie przycisku myszą nie zabiera fokusu polu treści: zapis przy wyjściu z pola przesuwałby przyciski spod kursora", async () => {
+  await unmount();
+  const demo = createDemoBackend();
+  const failed: Capture = { id: "nieprzepisany", kind: "photo", text: "", blobs: [{ sha: "b".repeat(64), mime: "image/jpeg", size: 10, name: "kartka.jpg" }], status: "failed", error: "Przepisywanie nie powiodło się. Spróbuj ponownie.", at: new Date().toISOString(), device: "iPhone" };
+  await mount({
+    ...demo,
+    snapshot: async () => {
+      const snapshot = await demo.snapshot();
+      return { ...snapshot, library: { ...snapshot.library, captures: { ...snapshot.library.captures, [failed.id]: failed } } };
+    },
+  });
+  await visit("#/zebrane");
+  await until(() => card("nieprzepisany") !== null, "zapisek z nieudanym przepisaniem");
+  cardText("nieprzepisany").focus();
+  await type(cardText("nieprzepisany"), "Wiatr od morza.");
+
+  // Przeglądarka przenosi fokus przy naciśnięciu, chyba że strona to odwoła. Pole, które traci fokus, zapisuje
+  // poprawkę, a zapisany zapisek przestaje być nieudanym: komunikat znika i przyciski pod nim idą w górę,
+  // zanim autor puści klawisz myszy. Odwołane naciśnięcie zostawia kartę taką, w jaką autor celował.
+  const pressed = (label: string) => !button(label, card("nieprzepisany")).dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  for (const label of ["Spróbuj ponownie", "Nowy tekst", "Dopisz do tekstu", "Odrzuć"]) expect([label, pressed(label)]).toEqual([label, true]);
+  expect(document.activeElement).toBe(cardText("nieprzepisany"));
+  expect(library().captures.nieprzepisany).toMatchObject({ text: "", status: "failed" });
+
+  // Samo kliknięcie zapisuje poprawkę i otwiera formularz w jednym kroku.
+  await click(button("Nowy tekst", card("nieprzepisany")));
+  expect(library().captures.nieprzepisany).toMatchObject({ text: "Wiatr od morza.", status: "ready" });
+  expect(card("nieprzepisany").querySelector('input[placeholder="Można nadać później"]')).not.toBeNull();
 });

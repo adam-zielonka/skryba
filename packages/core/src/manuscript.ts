@@ -5,6 +5,8 @@
  * i przerwa między scenami (`***`).
  */
 
+import { typeset, typesetBlocks } from "./typography.ts";
+
 export interface Inline {
   text: string;
   bold?: boolean;
@@ -15,7 +17,13 @@ export type Block =
   | { type: "heading"; level: number; inlines: Inline[] }
   | { type: "paragraph"; lines: Inline[][] }
   | { type: "quote"; lines: Inline[][] }
-  | { type: "list"; ordered: boolean; items: Inline[][] }
+  | {
+      type: "list";
+      ordered: boolean;
+      items: Inline[][];
+      /** Lista numerowana: numer każdej pozycji tak, jak stoi w tekście („12.”, „3)”). */
+      marks?: string[];
+    }
   | { type: "break" };
 
 /** Znak, przy którym podkreślnik jest częścią słowa, a nie znacznikiem. */
@@ -48,17 +56,61 @@ export function parseInline(source: string, style: { bold?: boolean; italic?: bo
   ];
 }
 
+/** Wyróżniony fragment wiersza: od pierwszego do ostatniego znaku znacznika włącznie. */
+export interface EmphasisSpan {
+  from: number;
+  to: number;
+  /** Krój fragmentu razem z tym, co dziedziczy po fragmencie, w którym leży. */
+  bold: boolean;
+  italic: boolean;
+  /** Długość znacznika po każdej stronie: 1 to kursywa, 2 pogrubienie, 3 jedno i drugie. */
+  mark: number;
+}
+
+/**
+ * Miejsca w wierszu, które złożona książka pokaże pogrubione albo kursywą: te same reguły co
+ * w `parseInline`, ale z położeniem, żeby edytor mógł je pokazać w trakcie pisania. Fragment
+ * zagnieżdżony stoi na liście po tym, który go obejmuje.
+ */
+export function emphasisSpans(text: string, offset = 0, style: { bold: boolean; italic: boolean } = { bold: false, italic: false }): EmphasisSpan[] {
+  const match = EMPHASIS.exec(text);
+  if (!match) return [];
+  const [marker = "", inner = ""] = match.slice(1).filter((group) => group !== undefined);
+  const nested = { bold: style.bold || marker.length >= 2, italic: style.italic || marker.length !== 2 };
+  const from = offset + match.index;
+  const to = from + match[0].length;
+  return [{ from, to, ...nested, mark: marker.length }, ...emphasisSpans(inner, from + marker.length, nested), ...emphasisSpans(text.slice(match.index + match[0].length), to, style)];
+}
+
+/**
+ * Numery listy tak, jak napisał je autor: akapit „12. marca wyjechaliśmy” i punkty 3, 5, 9 zostają
+ * przy swoich liczbach. Lista pisana jednym numerem (1. 1. 1.) liczy się od niego w górę.
+ */
+function listMarks(written: { number: number; close: string }[]): string[] {
+  const first = written[0]?.number ?? 1;
+  const lazy = written.length > 1 && written.every((mark) => mark.number === first);
+  return written.map((mark, index) => `${lazy ? first + index : mark.number}${mark.close}`);
+}
+
+/** Numer pozycji listy numerowanej razem z kropką albo nawiasem. */
+export function itemMark(block: { marks?: string[] }, index: number): string {
+  return block.marks?.[index] ?? `${index + 1}.`;
+}
+
+/** Wiersz, który jest przerwą między scenami: trzy albo więcej gwiazdek, łączników lub podkreślników. */
+export const SCENE_BREAK = /^\s*([*\-_])(\s*\1){2,}\s*$/;
+
 export function parseBlocks(markdown: string): Block[] {
   const blocks: Block[] = [];
   // Miękki enter i znak nowej strony (U+000B, U+000C), wklejane z Worda i PDF-ów, też kończą wiersz.
   const lines = markdown.replace(/\r\n?|[\u000B\u000C]/g, "\n").split("\n");
   let paragraph: string[] = [];
   let quote: string[] = [];
-  let list: { ordered: boolean; items: string[] } | null = null;
+  let list: { ordered: boolean; items: string[]; marks: { number: number; close: string }[] } | null = null;
   const flush = () => {
     if (paragraph.length > 0) blocks.push({ type: "paragraph", lines: paragraph.map((l) => parseInline(l)) });
     if (quote.length > 0) blocks.push({ type: "quote", lines: quote.map((l) => parseInline(l)) });
-    if (list) blocks.push({ type: "list", ordered: list.ordered, items: list.items.map((l) => parseInline(l)) });
+    if (list) blocks.push({ type: "list", ordered: list.ordered, items: list.items.map((l) => parseInline(l)), ...(list.ordered ? { marks: listMarks(list.marks) } : {}) });
     paragraph = [];
     quote = [];
     list = null;
@@ -69,7 +121,7 @@ export function parseBlocks(markdown: string): Block[] {
       flush();
       continue;
     }
-    if (/^\s*([*\-_])(\s*\1){2,}\s*$/.test(line)) {
+    if (SCENE_BREAK.test(line)) {
       flush();
       blocks.push({ type: "break" });
       continue;
@@ -86,12 +138,14 @@ export function parseBlocks(markdown: string): Block[] {
       quote.push(quoted[1] ?? "");
       continue;
     }
-    const item = /^\s*(?:([-*+])|(\d+)[.)])\s+(.*)$/.exec(line);
+    // Numer ma najwyżej dziewięć cyfr, jak w CommonMark: dłuższy ciąg cyfr z kropką to zwykły akapit.
+    const item = /^\s*(?:([-*+])|(\d{1,9})([.)]))\s+(.*)$/.exec(line);
     if (item) {
       const ordered = item[2] !== undefined;
       if (paragraph.length > 0 || quote.length > 0 || (list && list.ordered !== ordered)) flush();
-      list ??= { ordered, items: [] };
-      list.items.push(item[3] ?? "");
+      list ??= { ordered, items: [], marks: [] };
+      list.items.push(item[4] ?? "");
+      if (ordered) list.marks.push({ number: Number(item[2]), close: item[3] ?? "." });
       continue;
     }
     if (quote.length > 0 || list) flush();
@@ -106,6 +160,18 @@ export interface BookChapter {
   part?: string;
   title: string;
   text: string;
+  /** Bez tytułu nie dostaje nagłówka wcale: pojedynczy tekst składany sam, nie rozdział książki. */
+  headless?: boolean;
+  /**
+   * Wiersz pod nagłówkiem, składany kursywą: godzina i miejsce wpisu dziennika. Zwykły napis,
+   * nie Markdown, więc gwiazdka albo podkreślnik w nazwie miejsca zostają sobą.
+   */
+  note?: string;
+  /**
+   * Początek tekstu bez tytułu. Taki tekst nie jest rozdziałem do ponumerowania: przy samych tytułach
+   * jego nagłówkiem są trzy gwiazdki, a w spisie treści stoi ten początek w nawiasie kwadratowym.
+   */
+  incipit?: string;
 }
 
 export interface BookSource {
@@ -123,9 +189,13 @@ export interface CompileOptions {
   numbering: Numbering;
   /** Znak przerwy między scenami. */
   sceneBreak: string;
+  /** Polska typografia: cudzysłowy „ ”, półpauzy, wielokropek i twarda spacja po wyrazach z jednej litery. */
+  typography: boolean;
+  /** Każdy rozdział zaczyna nową stronę w druku i w pliku Worda; bez tego teksty idą jeden pod drugim. */
+  pageBreaks: boolean;
 }
 
-export const DEFAULT_COMPILE: CompileOptions = { titlePage: true, toc: true, numbering: "arabic", sceneBreak: "* * *" };
+export const DEFAULT_COMPILE: CompileOptions = { titlePage: true, toc: true, numbering: "arabic", sceneBreak: "* * *", typography: true, pageBreaks: true };
 
 export function roman(n: number): string {
   const table: [number, string][] = [[1000, "M"], [900, "CM"], [500, "D"], [400, "CD"], [100, "C"], [90, "XC"], [50, "L"], [40, "XL"], [10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"]];
@@ -144,23 +214,51 @@ export interface Section {
   kind: "part" | "chapter";
   heading: string;
   blocks: Block[];
+  /** Wiersz pod nagłówkiem (godzina i miejsce wpisu). */
+  note?: string;
+  /** Pozycja spisu treści, gdy jest inna niż nagłówek. */
+  toc?: string;
 }
+
+/** Nagłówek tekstu bez tytułu, jak nad wierszem w tomiku. */
+export const UNTITLED = "* * *";
 
 /** Rozdziały z gotowymi nagłówkami (numeracja liczy same rozdziały, bez części). */
 export function sections(book: BookSource, options: CompileOptions): Section[] {
   let number = 0;
+  const set = (text: string) => (options.typography ? typeset(text) : text);
   return book.chapters.map((chapter) => {
-    if (chapter.part !== undefined) return { kind: "part", heading: chapter.part, blocks: [] };
+    if (chapter.part !== undefined) return { kind: "part", heading: set(chapter.part), blocks: [] };
     number++;
     const title = chapter.title.trim();
+    const incipit = !title && options.numbering === "none" ? chapter.incipit?.trim() : undefined;
     const heading =
-      options.numbering === "none"
-        ? title || `Rozdział ${number}`
-        : options.numbering === "roman"
-          ? title ? `${roman(number)}. ${title}` : roman(number)
-          : title ? `Rozdział ${number}. ${title}` : `Rozdział ${number}`;
-    return { kind: "chapter", heading, blocks: parseBlocks(chapter.text) };
+      chapter.headless && !title
+        ? ""
+        : incipit !== undefined
+          ? UNTITLED
+          : options.numbering === "none"
+            ? title || `Rozdział ${number}`
+            : options.numbering === "roman"
+              ? title ? `${roman(number)}. ${title}` : roman(number)
+              : title ? `Rozdział ${number}. ${title}` : `Rozdział ${number}`;
+    const blocks = parseBlocks(chapter.text);
+    const note = chapter.note?.trim();
+    return {
+      kind: "chapter",
+      // Gwiazdki nad tekstem bez tytułu to znak, nie zdanie: typografia ich nie rusza.
+      heading: incipit !== undefined ? heading : set(heading),
+      blocks: options.typography ? typesetBlocks(blocks) : blocks,
+      ...(note ? { note: set(note) } : {}),
+      ...(incipit ? { toc: `[${set(incipit)}]` } : {}),
+    };
   });
+}
+
+/** Tytuł i podtytuł na stronę tytułową, złożone tak samo jak treść. */
+function titled(book: BookSource, options: CompileOptions): BookSource {
+  if (!options.typography) return book;
+  return { ...book, title: typeset(book.title), ...(book.subtitle ? { subtitle: typeset(book.subtitle) } : {}) };
 }
 
 function mdInline(inlines: Inline[]): string {
@@ -174,7 +272,13 @@ function mdInline(inlines: Inline[]): string {
     .join("");
 }
 
-export function compileMarkdown(book: BookSource, options: CompileOptions): string {
+/** Wiersz godziny i miejsca w Markdownie: kursywa, w której gwiazdka i podkreślnik z nazwy miejsca są zwykłymi znakami. */
+export function noteLine(note: string): string {
+  return `*${note.replace(/([\\*_])/g, "\\$1")}*`;
+}
+
+export function compileMarkdown(source: BookSource, options: CompileOptions): string {
+  const book = titled(source, options);
   const out: string[] = [];
   if (options.titlePage) {
     out.push(`# ${book.title}`);
@@ -182,7 +286,8 @@ export function compileMarkdown(book: BookSource, options: CompileOptions): stri
     if (book.author) out.push(book.author);
   }
   for (const section of sections(book, options)) {
-    out.push(`${section.kind === "part" ? "#" : "##"} ${section.heading}`);
+    if (section.heading) out.push(`${section.kind === "part" ? "#" : "##"} ${section.heading}`);
+    if (section.note) out.push(noteLine(section.note));
     for (const block of section.blocks) {
       switch (block.type) {
         case "heading":
@@ -195,7 +300,7 @@ export function compileMarkdown(book: BookSource, options: CompileOptions): stri
           out.push(block.lines.map((l) => `> ${mdInline(l)}`).join("\n"));
           break;
         case "list":
-          out.push(block.items.map((l, i) => `${block.ordered ? `${i + 1}.` : "-"} ${mdInline(l)}`).join("\n"));
+          out.push(block.items.map((l, i) => `${block.ordered ? itemMark(block, i) : "-"} ${mdInline(l)}`).join("\n"));
           break;
         case "break":
           out.push(options.sceneBreak);
@@ -243,7 +348,15 @@ export function blocksToHtml(blocks: Block[], sceneBreak: string): string {
           return `<blockquote><p>${block.lines.map(htmlInline).join("<br/>")}</p></blockquote>`;
         case "list": {
           const tag = block.ordered ? "ol" : "ul";
-          return `<${tag}>${block.items.map((l) => `<li>${htmlInline(l)}</li>`).join("")}</${tag}>`;
+          // Przeglądarka i czytnik liczą od jedynki w górę; numer dostaje tylko pozycja, która z tego wypada.
+          let expected = 1;
+          const items = block.items.map((l, i) => {
+            const number = block.ordered ? Number.parseInt(itemMark(block, i), 10) : expected;
+            const value = number === expected ? "" : ` value="${number}"`;
+            expected = number + 1;
+            return `<li${value}>${htmlInline(l)}</li>`;
+          });
+          return `<${tag}>${items.join("")}</${tag}>`;
         }
         case "break":
           return `<p class="scene">${escapeXml(sceneBreak)}</p>`;
@@ -262,8 +375,10 @@ h1, h2, h3, h4 { font-weight: 600; line-height: 1.25; }
 .title-page p { text-align: center; text-indent: 0; }
 .part { text-align: center; padding-top: 30%; }
 .chapter h2 { margin: 2.5em 0 1.5em; text-align: center; }
+.chapter h2.noted { margin-bottom: 0.4em; }
 p { margin: 0; text-indent: 1.5em; text-align: justify; }
-h2 + p, h3 + p, h4 + p, .scene + p, blockquote p, li p, p:first-child { text-indent: 0; }
+h2 + p, h3 + p, h4 + p, .scene + p, .note + p, blockquote p, li p, p:first-child { text-indent: 0; }
+p.note { margin: 0 0 1.5em; text-align: center; text-indent: 0; font-style: italic; }
 .scene { text-align: center; text-indent: 0; margin: 1.2em 0; }
 blockquote { margin: 1em 1.5em; font-style: italic; }
 ul, ol { margin: 1em 0; }
@@ -272,8 +387,16 @@ nav li { margin: 0.3em 0; }
 nav li.toc-part { margin-top: 1em; font-weight: 600; }
 `.trim();
 
+/** Nagłówek rozdziału w HTML z wierszem godziny i miejsca; tekst składany bez tytułu nie ma nagłówka wcale. */
+const chapterHeading = (section: Section) =>
+  (section.heading ? `<h2${section.note ? ` class="noted"` : ""}>${escapeXml(section.heading)}</h2>\n` : "") + (section.note ? `<p class="note">${escapeXml(section.note)}</p>\n` : "");
+
+/** Pozycja spisu treści: nagłówek, a przy tekście bez tytułu jego początek. */
+const tocLabel = (section: Section, fallback: string) => section.toc ?? (section.heading || fallback);
+
 /** Jedna strona HTML do czytania i druku (PDF przez „Drukuj” w przeglądarce). */
-export function compileHtml(book: BookSource, options: CompileOptions): string {
+export function compileHtml(source: BookSource, options: CompileOptions): string {
+  const book = titled(source, options);
   const list = sections(book, options);
   const body: string[] = [];
   if (options.titlePage) {
@@ -287,7 +410,7 @@ export function compileHtml(book: BookSource, options: CompileOptions): string {
   if (options.toc && list.length > 1) {
     body.push(
       `<nav class="toc"><h2>Spis treści</h2><ol>${list
-        .map((s, i) => `<li class="toc-${s.kind}"><a href="#s${i}">${escapeXml(s.heading)}</a></li>`)
+        .map((s, i) => `<li class="toc-${s.kind}"><a href="#s${i}">${escapeXml(tocLabel(s, book.title))}</a></li>`)
         .join("")}</ol></nav>`,
     );
   }
@@ -295,9 +418,11 @@ export function compileHtml(book: BookSource, options: CompileOptions): string {
     body.push(
       section.kind === "part"
         ? `<section class="part" id="s${i}"><h1>${escapeXml(section.heading)}</h1></section>`
-        : `<section class="chapter" id="s${i}"><h2>${escapeXml(section.heading)}</h2>\n${blocksToHtml(section.blocks, options.sceneBreak)}</section>`,
+        : `<section class="chapter" id="s${i}">${chapterHeading(section)}${blocksToHtml(section.blocks, options.sceneBreak)}</section>`,
     );
   });
+  // Bez osobnych stron nową zaczyna tylko to, co stoi po stronie tytułowej, spisie treści albo nagłówku części.
+  const breaks = options.pageBreaks ? ".title-page, .part, .toc, .chapter" : ".title-page, .part, .toc, .title-page + .chapter, .toc + .chapter, .part + .chapter";
   const print = `
 @page { margin: 2.2cm 2cm; }
 body { max-width: 34em; margin: 0 auto; padding: 2em 1.2em; color: #1d1b18; background: #fff; }
@@ -305,7 +430,7 @@ body { max-width: 34em; margin: 0 auto; padding: 2em 1.2em; color: #1d1b18; back
 .toc a { color: inherit; text-decoration: none; }
 @media print {
   body { max-width: none; padding: 0; font-size: 11.5pt; }
-  .title-page, .part, .toc, .chapter { break-before: page; }
+  ${breaks} { break-before: page; }
   .title-page { break-before: auto; }
 }`.trim();
   return `<!doctype html>
@@ -342,7 +467,8 @@ ${body}
  * Pliki książki EPUB 3 (ścieżka → treść). `mimetype` jest pierwszy i musi
  * trafić do archiwum bez kompresji.
  */
-export function epubFiles(book: BookSource, options: CompileOptions, meta: { id: string; modified: string }): Record<string, string> {
+export function epubFiles(source: BookSource, options: CompileOptions, meta: { id: string; modified: string }): Record<string, string> {
+  const book = titled(source, options);
   const list = sections(book, options);
   const files: Record<string, string> = {
     mimetype: "application/epub+zip",
@@ -364,22 +490,43 @@ export function epubFiles(book: BookSource, options: CompileOptions, meta: { id:
     );
     spine.push("title");
   }
-  const names = list.map((_, i) => `s${String(i + 1).padStart(3, "0")}`);
+  // Czytnik zaczyna nową stronę z każdym plikiem. Bez osobnych stron rozdziały idą więc w jednym pliku,
+  // jeden pod drugim; nowy plik zaczyna część i pierwszy rozdział po niej, tak jak w pliku Worda.
+  const groups: number[][] = [];
+  list.forEach((section, i) => {
+    const fresh = options.pageBreaks || section.kind === "part" || i === 0 || list[i - 1]?.kind === "part";
+    if (fresh) groups.push([]);
+    groups[groups.length - 1]?.push(i);
+  });
+  const names = groups.map((_, i) => `s${String(i + 1).padStart(3, "0")}`);
+  /** Adres rozdziału: plik, a dla rozdziału w głębi pliku także miejsce w nim. */
+  const address = new Map<number, string>();
+  groups.forEach((group, g) => {
+    for (const i of group) address.set(i, i === group[0] ? `${names[g]}.xhtml` : `${names[g]}.xhtml#c${i + 1}`);
+  });
   files["OEBPS/nav.xhtml"] = xhtml(
     "Spis treści",
     `<nav epub:type="toc" id="toc"><h2>Spis treści</h2><ol>${list
-      .map((s, i) => `<li class="toc-${s.kind}"><a href="${names[i]}.xhtml">${escapeXml(s.heading)}</a></li>`)
+      .map((s, i) => `<li class="toc-${s.kind}"><a href="${address.get(i)}">${escapeXml(tocLabel(s, book.title))}</a></li>`)
       .join("")}</ol></nav>`,
   );
   if (options.toc && list.length > 1) spine.push("nav");
-  list.forEach((section, i) => {
-    files[`OEBPS/${names[i]}.xhtml`] = xhtml(
-      section.heading,
-      section.kind === "part"
-        ? `<section class="part"><h1>${escapeXml(section.heading)}</h1></section>`
-        : `<section class="chapter"><h2>${escapeXml(section.heading)}</h2>\n${blocksToHtml(section.blocks, options.sceneBreak)}</section>`,
+  groups.forEach((group, g) => {
+    const lead = list[group[0] ?? 0];
+    files[`OEBPS/${names[g]}.xhtml`] = xhtml(
+      lead ? tocLabel(lead, book.title) : book.title,
+      group
+        .map((i) => {
+          const section = list[i];
+          if (!section) return "";
+          const id = i === group[0] ? "" : ` id="c${i + 1}"`;
+          return section.kind === "part"
+            ? `<section class="part"${id}><h1>${escapeXml(section.heading)}</h1></section>`
+            : `<section class="chapter"${id}>${chapterHeading(section)}${blocksToHtml(section.blocks, options.sceneBreak)}</section>`;
+        })
+        .join("\n"),
     );
-    spine.push(names[i] ?? "");
+    spine.push(names[g] ?? "");
   });
   const manifest = [
     `<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>`,
@@ -420,16 +567,21 @@ function para(style: string | null, lines: Inline[][], extra = ""): string {
 const PAGE_BREAK = `<w:p><w:r><w:br w:type="page"/></w:r></w:p>`;
 
 /** Pliki dokumentu DOCX (ścieżka → treść) ze stylami nagłówków, które rozpozna Word i LibreOffice. */
-export function docxFiles(book: BookSource, options: CompileOptions): Record<string, string> {
+export function docxFiles(source: BookSource, options: CompileOptions): Record<string, string> {
+  const book = titled(source, options);
   const body: string[] = [];
   if (options.titlePage) {
     body.push(para("Title", [[{ text: book.title }]]));
     if (book.subtitle) body.push(para("Subtitle", [[{ text: book.subtitle }]]));
     if (book.author) body.push(para("Author", [[{ text: book.author }]]));
   }
-  sections(book, options).forEach((section, index) => {
-    if (index > 0 || options.titlePage) body.push(PAGE_BREAK);
-    body.push(para(section.kind === "part" ? "Heading1" : "Heading2", [[{ text: section.heading }]]));
+  sections(book, options).forEach((section, index, list) => {
+    // Bez osobnych stron nową zaczyna część i pierwszy rozdział po niej albo po stronie tytułowej.
+    const fresh = options.pageBreaks || section.kind === "part" || index === 0 || list[index - 1]?.kind === "part";
+    if (fresh && (index > 0 || options.titlePage)) body.push(PAGE_BREAK);
+    // Wiersz godziny i miejsca stoi tuż pod nagłówkiem, więc nagłówek oddaje mu swój odstęp.
+    if (section.heading) body.push(para(section.kind === "part" ? "Heading1" : "Heading2", [[{ text: section.heading }]], section.note ? `<w:spacing w:after="120"/>` : ""));
+    if (section.note) body.push(para("Note", [[{ text: section.note }]]));
     let first = true;
     for (const block of section.blocks) {
       switch (block.type) {
@@ -445,7 +597,7 @@ export function docxFiles(book: BookSource, options: CompileOptions): Record<str
           break;
         case "list":
           block.items.forEach((item, i) =>
-            body.push(para("ListItem", [[{ text: block.ordered ? `${i + 1}. ` : "– " }, ...item]])),
+            body.push(para("ListItem", [[{ text: block.ordered ? `${itemMark(block, i)} ` : "– " }, ...item]])),
           );
           break;
         case "break":
@@ -477,6 +629,7 @@ ${style("Heading1", "heading 1", `<w:keepNext/><w:spacing w:before="2400" w:afte
 ${style("Heading2", "heading 2", `<w:keepNext/><w:spacing w:before="720" w:after="480"/><w:ind w:firstLine="0"/><w:jc w:val="center"/><w:outlineLvl w:val="1"/>`, `<w:b/><w:sz w:val="34"/>`)}
 ${style("Heading3", "heading 3", `<w:keepNext/><w:spacing w:before="360" w:after="180"/><w:ind w:firstLine="0"/><w:jc w:val="left"/><w:outlineLvl w:val="2"/>`, `<w:b/><w:sz w:val="26"/>`)}
 ${style("Quote", "Quote", `<w:spacing w:before="180" w:after="180"/><w:ind w:left="567" w:right="567" w:firstLine="0"/>`, `<w:i/>`)}
+${style("Note", "Entry Note", `<w:keepNext/><w:spacing w:after="360"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>`, `<w:i/>`)}
 ${style("ListItem", "List Item", `<w:ind w:left="425" w:hanging="283"/><w:jc w:val="left"/>`, "")}
 ${style("Scene", "Scene Break", `<w:spacing w:before="240" w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>`, "")}
 </w:styles>`,

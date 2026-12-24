@@ -271,6 +271,9 @@ test("zapis konspektu nie gubi pozycji, których lista autora nie pokazuje", () 
   assert.deepEqual(outlineOf([a], { items: [a], outline: [{ work: "x" }, { work: "a" }, { work: "x" }, { work: "a" }, p2, p2] }), [{ work: "x" }, { work: "a" }, p2]);
 });
 
+/** Skład bez polskiej typografii: te testy sprawdzają układ pliku, nie znaki. */
+const PLAIN = { ...DEFAULT_COMPILE, typography: false };
+
 const book = {
   title: "Latarnik & morze",
   subtitle: "Opowieść",
@@ -292,29 +295,29 @@ test("Markdown rozdziału rozkłada się na bloki", () => {
 });
 
 test("składanie: numeracja pomija części, puste tytuły dostają numer", () => {
-  const md = compileMarkdown(book, DEFAULT_COMPILE);
+  const md = compileMarkdown(book, PLAIN);
   assert.match(md, /^# Latarnik & morze\n\n\*Opowieść\*\n\nJan Przykład\n\n# Część pierwsza\n\n## Rozdział 1\. Mgła\n/);
   assert.match(md, /\n\n\* \* \*\n\n> Cytat <z nawiasem>\.\n\n- raz\n- dwa\n\n#### Podtytuł\n/);
   assert.match(md, /## Rozdział 2\n\nBez tytułu\.\n$/);
-  assert.match(compileMarkdown(book, { ...DEFAULT_COMPILE, numbering: "roman", titlePage: false }), /^# Część pierwsza\n\n## I\. Mgła/);
+  assert.match(compileMarkdown(book, { ...PLAIN, numbering: "roman", titlePage: false }), /^# Część pierwsza\n\n## I\. Mgła/);
   assert.equal(roman(1994), "MCMXCIV");
 });
 
 test("HTML, EPUB i DOCX powstają z tej samej treści i mają poprawne znaki specjalne", () => {
-  const html = compileHtml(book, DEFAULT_COMPILE);
+  const html = compileHtml(book, PLAIN);
   assert.match(html, /<h1>Latarnik &amp; morze<\/h1>/);
   assert.match(html, /<em>kursywą<\/em> i <strong>mocnym<\/strong>/);
   assert.match(html, /Cytat &lt;z nawiasem&gt;/);
   assert.match(html, /<li class="toc-chapter"><a href="#s1">Rozdział 1\. Mgła<\/a>/);
 
-  const epub = epubFiles(book, DEFAULT_COMPILE, { id: "0000", modified: "2026-12-20T10:00:00Z" });
+  const epub = epubFiles(book, PLAIN, { id: "0000", modified: "2026-12-20T10:00:00Z" });
   assert.equal(Object.keys(epub)[0], "mimetype");
   assert.equal(epub.mimetype, "application/epub+zip");
   assert.match(epub["OEBPS/content.opf"] ?? "", /<itemref idref="title"\/>\n<itemref idref="nav"\/>\n<itemref idref="s001"\/>\n<itemref idref="s002"\/>\n<itemref idref="s003"\/>/);
   assert.match(epub["OEBPS/s002.xhtml"] ?? "", /<h2>Rozdział 1\. Mgła<\/h2>/);
   assert.match(epub["OEBPS/content.opf"] ?? "", /<dc:creator>Jan Przykład<\/dc:creator>/);
 
-  const docx = docxFiles(book, DEFAULT_COMPILE);
+  const docx = docxFiles(book, PLAIN);
   const doc = docx["word/document.xml"] ?? "";
   assert.match(doc, /<w:pStyle w:val="Heading2"\/><\/w:pPr><w:r><w:t xml:space="preserve">Rozdział 1\. Mgła<\/w:t>/);
   assert.match(doc, /<w:rPr><w:i\/><\/w:rPr><w:t xml:space="preserve">kursywą<\/w:t>/);

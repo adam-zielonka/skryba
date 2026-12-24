@@ -14,6 +14,115 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.16.0 — 2026-12-23
+
+Cztery rzeczy, których w warsztacie brakowało najbardziej: pliki w obie strony, oryginał obok
+przepisanego tekstu, podstawy edytora i składanie do pliku czegoś więcej niż książki.
+
+### Nowe
+
+Pliki:
+
+- **Kopia biblioteki jednym przyciskiem.** Ustawienia → Biblioteka → „Pobierz bibliotekę” zapisuje
+  wszystkie teksty jako pliki Markdown w jednym archiwum zip: katalog na każdy zbiór, zapiski
+  czekające w Zebranych i spis zbiorów z ich ustawieniami i kolejnością rozdziałów taką, jaką
+  widać w konspekcie. Archiwum powstaje na urządzeniu, więc działa też bez sieci, i zawiera także
+  akapit, którego otwarty edytor jeszcze nie zapisał. Nie ma w nim tekstów z kosza, historii
+  wersji, zdjęć ani nagrań: te zostają na serwerze.
+- **„Wgraj pliki”** w Ustawieniach → Biblioteka i w menu każdego zbioru. Przyjmuje pliki .md, .txt
+  i .docx oraz archiwa zip, także kopię pobraną ze Skryby. Zanim cokolwiek trafi do biblioteki,
+  pokazuje listę: nowe teksty, pliki, których treść już w bibliotece jest (te pomija), i pliki ze
+  Skryby o innej treści niż tekst, który masz. Taki plik wchodzi tylko po zaznaczeniu i staje się
+  nową wersją swojego tekstu; dotychczasowa zostaje w historii. Plik pominięty, bo taka treść już
+  jest, też można zaznaczyć: wchodzi wtedy jako osobny tekst. Wgrywanie niczego nie zastępuje
+  i niczego nie usuwa.
+- Kopia wgrana do pustej biblioteki odtwarza zbiory z ich rodzajem i ustawieniami (także puste),
+  konspekt książek z częściami, etykiety, etapy pracy, streszczenia, daty, godziny, miejsca
+  i zapiski w Zebranych razem z chwilą, w której zostały złapane. Teksty wchodzą w kolejności,
+  w jakiej powstawały, ale chwilą ich powstania i ostatniej zmiany staje się chwila wgrania.
+  Ta sama kopia wgrana drugi raz niczego nie dubluje, także gdy pierwsze wgrywanie zostało
+  przerwane; dwa teksty o tej samej treści wracają oba.
+- Z dokumentów Worda przechodzą nagłówki, pogrubienie, kursywa, listy (numerowane zostają
+  numerowane), cytaty, przerwy między scenami i odstępy zrobione pustym akapitem. Dokument ze
+  śledzeniem zmian wchodzi w postaci po zmianach. Tytuł dokumentu zostaje tytułem tekstu,
+  a rozdziały pod nim schodzą o poziom niżej. Przypisów i obrazów Skryba nie przenosi, a tabela
+  wchodzi jako zwykłe akapity: lista mówi o tym przy pliku, zanim cokolwiek trafi do biblioteki.
+- Starsze pliki tekstowe z Windows są czytane z polskimi literami, a lista mówi przy pliku, że tak
+  go odczytała; plik w UTF-8 z kilkoma zepsutymi znakami zostaje plikiem w UTF-8 i też jest
+  oznaczony. Nazwy plików w archiwach ze starszych programów zachowują polskie litery. Data
+  na początku nazwy pliku (`2024-05-12 Wieczór.md`, `12.05.2024 Wieczór.md`, `12 maja 2024.md`)
+  staje się datą wpisu, a wpis dziennika bez daty może dostać datę pliku.
+- Duże wgrywanie pokazuje postęp, daje się przerwać i wznowić. Bez połączenia z serwerem zatrzymuje
+  się po kilkuset plikach i czeka w oknie, zamiast zapychać urządzenie. Jedna lista mieści 2000
+  nowych plików; pliki, które biblioteka już ma, nie liczą się do tej liczby, więc większą kopię
+  wgrywa się w kilku podejściach, wybierając za każdym razem te same pliki.
+- **Jeden tekst jako plik.** Menu tekstu → „Pobierz jako plik”: EPUB, Word, PDF z okna drukowania,
+  HTML albo Markdown. Wpis dziennika ma w pliku nad sobą datę, a pod nią godzinę i miejsce.
+  Markdown to treść tekstu znak w znak, bez poprawek typograficznych.
+
+Oryginał obok tekstu:
+
+- **Panel „Źródło”** przy tekście, który powstał ze zdjęcia kartki albo z nagrania. Pokazuje kartki
+  albo odtwarzacz, liczy miejsca, które przepisujący oznaczył jako niepewne (`[?]`,
+  `[nieczytelne]`), i prowadzi po nich strzałkami. Na komputerze i na tablecie trzymanym poziomo
+  stoi obok tekstu, żeby dało się je porównywać; na telefonie zajmuje ekran i po skoku do miejsca
+  odsłania tekst. Narzędzie widać tylko przy tekstach, które mają oryginał.
+- Kartki i nagrania leżą na serwerze. Gdy nie da się ich wczytać, panel i karta zapisku mówią
+  o tym i dają spróbować ponownie, zamiast pokazywać pustą ramkę.
+
+Edytor:
+
+- **Stopka liczy znaki i strony znormalizowane** (1800 znaków ze spacjami), a przy zaznaczeniu
+  podaje słowa i znaki samego zaznaczenia.
+- **Pasek formatowania i skróty:** pogrubienie (Ctrl/⌘B), kursywa (Ctrl/⌘I), nagłówek, cytat, lista,
+  przerwa między scenami, cofnij i ponów. Pogrubienie i kursywę widać w tekście od razu.
+  Wyróżnienie zaznaczenia, które obejmuje kilka akapitów, dostaje każdy akapit z osobna, a drugie
+  naciśnięcie je zdejmuje. Na wąskim ekranie pasek chowa się pod przyciskiem obok narzędzi.
+- **Polska typografia przy pisaniu:** znak `"` staje się „ albo ”, trzy kropki wielokropkiem, dwa
+  łączniki półpauzą, trzy pauzą, a łącznik między spacjami myślnikiem. Backspace zaraz po zamianie
+  przywraca to, co było wpisane. Listy, przerwy między scenami, kod i adresy zostają, jak były.
+  Wyłącza się w Ustawieniach → Pisanie, osobno na każdym urządzeniu.
+- **Ctrl/⌘S zapisuje wersję od razu**, bez czekania na autozapis, i pozwala ją nazwać. To samo
+  robi „Zapisz wersję” w menu tekstu. Tak zapisana wersja zostaje w historii także wtedy, gdy
+  zaraz po niej przychodzi autozapis, a urządzenie nie ma połączenia z serwerem.
+- **„Znajdź i zamień” w menu tekstu**, po polsku i w kolorach aplikacji.
+
+Składanie:
+
+- **Dziennik i teczka składają się do pliku** tak jak książka („Złóż dziennik”, „Złóż teczkę”
+  w menu zbioru). Dziennik: wpisy z wybranego okresu, każdy pod swoją datą, z godziną i miejscem
+  albo bez, z miesiącami lub latami jako częściami. Teczka: w kolejności tytułów (liczby po kolei:
+  2 przed 10), powstania albo ostatniej zmiany. Tekst bez tytułu ma nad sobą trzy gwiazdki,
+  a w spisie treści swój początek.
+- **Polska typografia w złożonym pliku:** cudzysłowy, myślniki, wielokropek i twarda spacja po
+  jednoliterowych słowach („w”, „z”, „i”), żeby nie zostawały na końcu wiersza. Kod, adresy
+  i tabele zostają bez zmian. Tekst w bibliotece się nie zmienia; przełącznik jest w oknie składania.
+- Okno składania ma przełącznik „od nowej strony” dla rozdziałów, wpisów i tekstów. Działa też
+  w EPUB: bez niego teksty idą w czytniku jeden pod drugim.
+
+### Poprawione
+
+- **Lista numerowana w złożonym pliku zostaje przy liczbach autora.** Akapit zaczynający się od
+  liczby z kropką („12. marca wyjechaliśmy”, „1945. Koniec wojny”) wychodził w książce jako „1.”,
+  a punkty 3, 5 i 9 jako 1, 2 i 3. Dotyczyło wszystkich plików i widoku „Czytaj”. Lista pisana
+  samymi jedynkami nadal liczy się od jedynki w górę.
+- Liczba stron w widoku książki nie liczy już końców wierszy jako znaków.
+- Naciśnięcie myszą komunikatu u dołu ekranu („Cofnij”, „Nazwij wersję”) nie zabiera już kursora
+  z miejsca, w którym piszesz.
+- **Zebrane: przycisk naciśnięty zaraz po wpisaniu treści działa za pierwszym razem.** W zapisku,
+  którego nie udało się przepisać, zapis wpisanej treści zdejmował komunikat o błędzie właśnie
+  w chwili naciśnięcia. Przyciski przesuwały się wtedy pod kursorem i „Nowy tekst”, „Dopisz do
+  tekstu” albo „Spróbuj ponownie” nie robiły nic. Dotyczyło myszy, nie dotyku.
+
+### Dla prowadzących serwer
+
+- Wydanie nie dodaje nowych zdarzeń ani pól. Teksty wgrane z plików są w dzienniku zwykłymi
+  zdarzeniami, takimi samymi jak przy pisaniu w aplikacji, więc powrót do 0.15.2 jest bezpieczny
+  i niczego nie kosztuje poza samymi nowościami.
+- Wgrywanie plików w aplikacji nie wymaga zatrzymania serwera i nie zastępuje skryptów importu
+  z Gita, Dziennika Apple i OneNote: te nadal przenoszą historię i daty ze źródła.
+- Pliki ze skryptu `apps/server/scripts/export.ts` mają w nagłówku także chwilę powstania tekstu
+  (`created:`), tak jak pliki z kopii pobranej w aplikacji.
 ## 0.15.3 — 2026-12-23
 
 Wydanie po przejściu wszystkich widoków na ekranie telefonu: w aplikacji z ekranu początkowego

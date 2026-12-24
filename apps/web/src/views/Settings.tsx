@@ -5,9 +5,11 @@ import {
   Check,
   ChevronRight,
   Code,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
+  FileUp,
   History,
   Info,
   LibraryBig,
@@ -62,6 +64,9 @@ import { formatCount } from "../components/charts.tsx";
 import { KIND_ICON, ShelfMenuButton } from "../components/shelf.tsx";
 import { deviceName, setDeviceName } from "../device.ts";
 import { act, today } from "../lib/actions.ts";
+import { saveFile } from "../lib/download.ts";
+import { libraryArchive } from "../lib/files.ts";
+import { useShell } from "../shell/context.ts";
 import { formatRelative, plural } from "../lib/history.ts";
 import { KIND_META, titleOf } from "../lib/meta.ts";
 import snowballLicense from "../../../../LICENSES/snowball.txt?raw";
@@ -82,9 +87,9 @@ interface SectionMeta {
 
 const SECTIONS: SectionMeta[] = [
   { id: "wyglad", label: "Wygląd", icon: PaletteIcon, group: "Aplikacja", keywords: "motyw jasny ciemny papier przy świecy paleta kolor akcent" },
-  { id: "pisanie", label: "Pisanie", icon: Type, group: "Aplikacja", keywords: "krój pisma czcionka font rozmiar tekstu szerokość kolumny interlinia pisownia dzienny cel słów" },
+  { id: "pisanie", label: "Pisanie", icon: Type, group: "Aplikacja", keywords: "krój pisma czcionka font rozmiar tekstu szerokość kolumny interlinia pisownia typografia cudzysłowy myślnik pauza wielokropek dzienny cel słów" },
   { id: "urzadzenie", label: "To urządzenie", icon: MonitorSmartphone, group: "Aplikacja", keywords: "nazwa urządzenia synchronizacja połączenie niewysłane zmiany offline" },
-  { id: "biblioteka", label: "Biblioteka", icon: LibraryBig, group: "Warsztat", keywords: "zbiory książki dzienniki teczki liczba tekstów słów rodzaj zbioru" },
+  { id: "biblioteka", label: "Biblioteka", icon: LibraryBig, group: "Warsztat", keywords: "zbiory książki dzienniki teczki liczba tekstów słów rodzaj zbioru kopia zapasowa pobierz bibliotekę eksport import wgraj pliki archiwum zip markdown word docx" },
   { id: "claude", label: "Claude i dyktowanie", icon: Sparkles, group: "Warsztat", keywords: "claude api klucz model rozumowanie namysł haiku sonnet opus fable korekta słownik spójność zdjęcia przepisywanie nagrań whisper zużycie koszt logowanie konto" },
   { id: "kosz", label: "Kosz", icon: Trash, group: "Warsztat", keywords: "usunięte teksty odrzucone zapiski zebrane przywróć" },
   { id: "o-projekcie", label: "O projekcie", icon: Info, group: "Skryba", keywords: "wersja aktualizacja aktualizacje sprawdź nowa wersja prywatność serwer licencja licencje snowball wolne oprogramowanie kod źródłowy github historia zmian błąd pomysł wersja pokazowa" },
@@ -393,7 +398,7 @@ function Writing({ library }: { library: Library }) {
     const now = sync().getState().library.prefs.dailyGoal;
     setGoal(now ? String(now) : "");
   };
-  const changed = (["font", "size", "width", "leading", "spellcheck"] as const).some((key) => prefs[key] !== DEFAULT_PREFS[key]);
+  const changed = (["font", "size", "width", "leading", "spellcheck", "typography"] as const).some((key) => prefs[key] !== DEFAULT_PREFS[key]);
   const chars = Math.round((prefs.width * 16) / (prefs.size * (prefs.font === "mono" ? 0.6 : 0.47)));
 
   return (
@@ -438,6 +443,12 @@ function Writing({ library }: { library: Library }) {
         <SliderRow title="Interlinia" value={prefs.leading} limits={LIMITS.leading} step={0.05} format={(v) => v.toFixed(2).replace(".", ",")} onChange={(leading) => setPrefs({ leading: Math.round(leading * 100) / 100 })} />
         <Row title="Podkreślanie błędów przez przeglądarkę" hint="Słownik przeglądarki albo telefonu. Korekta Claude działa niezależnie od tego.">
           <Switch checked={prefs.spellcheck} onCheckedChange={(spellcheck) => setPrefs({ spellcheck })} aria-label="Podkreślanie błędów przez przeglądarkę" />
+        </Row>
+        <Row
+          title="Polska typografia przy pisaniu"
+          hint="Cudzysłowy „ ”, wielokropek z trzech kropek i myślnik z dwóch albo trzech łączników powstają same. Backspace zaraz po zamianie przywraca to, co było wpisane."
+        >
+          <Switch checked={prefs.typography} onCheckedChange={(typography) => setPrefs({ typography })} aria-label="Polska typografia przy pisaniu" />
         </Row>
       </Group>
 
@@ -501,6 +512,13 @@ function Device() {
 function LibrarySection({ library, shelves }: { library: Library; shelves: ShelfView[] }) {
   const live = useMemo(() => Object.values(library.works).filter((w) => !w.trashed), [library.works]);
   const words = useMemo(() => live.reduce((sum, w) => sum + wordsOf(w), 0), [live]);
+  const { importFiles } = useShell();
+  const download = () => {
+    const archive = libraryArchive();
+    saveFile(archive.name, new Blob([archive.data], { type: "application/zip" }));
+    const captures = archive.captures > 0 ? ` i ${plural(archive.captures, "zapisek", "zapiski", "zapisków")}` : "";
+    sync().notify(`Kopia biblioteki: ${plural(archive.works, "tekst", "teksty", "tekstów")}${captures} w pliku ${archive.name}.`);
+  };
   return (
     <>
       <Group title="W liczbach">
@@ -529,6 +547,21 @@ function LibrarySection({ library, shelves }: { library: Library; shelves: Shelf
             </div>
           );
         })}
+      </Group>
+      <Group title="Kopia i pliki">
+        <Row
+          title="Pobierz bibliotekę"
+          hint="Wszystkie teksty jako pliki Markdown w jednym archiwum zip: katalog na każdy zbiór, zapiski z Zebranych i spis zbiorów. W kopii nie ma tekstów z kosza; historia wersji, zdjęcia i nagrania zostają na serwerze."
+        >
+          <Button variant="outline" size="sm" onClick={download}>
+            <Download /> Pobierz
+          </Button>
+        </Row>
+        <Row title="Wgraj pliki" hint="Teksty z plików .md, .txt i .docx albo całe archiwum zip, także to pobrane stąd. Przed wgraniem zobaczysz listę i wybierzesz, co ma wejść.">
+          <Button variant="outline" size="sm" onClick={() => importFiles()}>
+            <FileUp /> Wgraj pliki
+          </Button>
+        </Row>
       </Group>
     </>
   );

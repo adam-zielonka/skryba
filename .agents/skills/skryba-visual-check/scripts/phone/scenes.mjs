@@ -292,6 +292,116 @@ await scene("tekst-do-kosza", "#/w/zegarmistrz", async (s) => {
   }
 });
 
+// --- Formatowanie, pliki, składanie, oryginał -------------------------------------------------------------------
+/** Plik tekstowy do okna wgrywania. */
+const textFile = (name, body) => ({ name, mimeType: name.endsWith(".txt") ? "text/plain" : "text/markdown", buffer: Buffer.from(body, "utf8") });
+
+await scene("tekst-formatowanie", "#/w/latarnik", async (s) => {
+  await s.tap("button", "Formatowanie");
+  await s.check("pasek formatowania pod narzędziami");
+  await s.page.locator(".cm-content").tap();
+  await s.page.keyboard.press("Control+a");
+  await s.check("zaznaczony cały tekst: stopka liczy zaznaczenie");
+  await s.tap("button", "Kursywa");
+  await s.check("zaznaczenie w kursywie");
+  // Telefon nie ma klawisza ⌘, więc wersję zapisuje się z menu tekstu.
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", /Zapisz wersję/);
+  await s.check("komunikat o zapisanej wersji");
+  await s.tap("button", "Nazwij wersję");
+  await s.check("okno nazwy wersji");
+  await s.page.locator("#version-name").fill(LONG_TITLE);
+  await s.check("długa nazwa wersji");
+});
+await scene("tekst-znajdz-i-zamien", "#/w/latarnik", async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.check("menu tekstu", { end: true });
+  await s.tap("menuitem", /Znajdź i zamień/);
+  await s.check("pasek znajdź i zamień");
+  await s.type("latarni");
+  await s.check("szukane słowo z trafieniami");
+  // Panel narzędzia zakrywa na telefonie cały ekran, razem z paskiem szukania.
+  await s.tap("button", "Słownik");
+  await s.check("narzędzie otwarte przy pasku szukania");
+});
+await scene("tekst-pobierz", "#/w/pod1", async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", /Pobierz jako plik/);
+  await s.check("wpis dziennika jako plik", { end: true });
+});
+await scene("tekst-zrodlo", "#/w/pod1", async (s) => {
+  await s.tap("button", "Źródło");
+  await s.wait(900);
+  await s.check("kartka obok tekstu", { end: true });
+  // Wersja pokazowa trzyma kartkę u siebie, więc błąd wczytania jest tu wywołany sztucznie.
+  await s.page.evaluate(() => document.querySelector('aside[aria-label="Źródło"] img')?.dispatchEvent(new Event("error")));
+  await s.check("kartka, której nie udało się wczytać");
+  await s.tap("button", "Następne miejsce do sprawdzenia");
+  await s.check("po skoku do miejsca do sprawdzenia");
+});
+await scene("zloz-dziennik", `#/z/${encodeURIComponent("Podróże")}`, async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.check("menu dziennika", { end: true });
+  await s.tap("menuitem", /Złóż dziennik/);
+  await s.check("okno składania dziennika", { end: true });
+  await s.tap("combobox", "Podział");
+  await s.check("lista podziału");
+  await s.tap("option", "Miesiące jako części");
+  await s.check("miesiące jako części", { end: true });
+});
+await scene("zloz-teczke", folder, async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.check("menu teczki", { end: true });
+  await s.tap("menuitem", /Złóż teczkę/);
+  await s.check("okno składania teczki", { end: true });
+  await s.tap("combobox", "Kolejność tekstów");
+  await s.check("lista kolejności");
+  await s.page.keyboard.press("Escape");
+  await s.tap("combobox", "Nagłówki tekstów");
+  await s.check("lista nagłówków");
+});
+await scene("wgraj-pliki", "#/ustawienia/biblioteka", async (s) => {
+  await s.check("kopia i wgrywanie w ustawieniach", { end: true });
+  await s.tap("button", "Wgraj pliki");
+  await s.check("puste okno wgrywania");
+  const files = [
+    textFile("2024-03-05 Wiosna.md", "Pierwszy dzień wiosny.\n"),
+    textFile(`${LONG_WORD}.md`, `# ${LONG_TITLE}\n\nTreść pod długim tytułem.\n`),
+    textFile("Notatka.txt", "Zwykła notatka z dysku.\n"),
+    textFile("pusty.md", ""),
+    { name: "okładka.png", mimeType: "image/png", buffer: Buffer.from("nie tekst") },
+  ];
+  await s.page.locator('[data-testid="import-files"]').setInputFiles(files);
+  await s.page.waitForSelector('[data-testid="import-summary"]', { timeout: 15000 });
+  await s.check("lista plików", { end: true });
+  await s.tap("combobox", "Dokąd wgrać pliki");
+  await s.check("lista: dokąd wgrać");
+  await s.tap("option", /Nowy zbiór/);
+  await s.fill("textbox", "Nazwa nowego zbioru", LONG_TITLE);
+  await s.check("nowy zbiór z długą nazwą", { end: true });
+  await s.tap("button", /^Wgraj \d+ plik/);
+  await s.page.waitForSelector('[data-testid="import-result"]', { timeout: 20000 });
+  await s.check("wynik wgrywania", { end: true });
+  await s.tap("button", "Zamknij", 0);
+  // Te same pliki drugi raz: lista pominiętych, z których każdy można wgrać mimo to.
+  await s.tap("button", "Wgraj pliki");
+  await s.page.locator('[data-testid="import-files"]').setInputFiles(files);
+  await s.page.waitForSelector('[data-testid="import-summary"]', { timeout: 15000 });
+  await s.check("te same pliki: pominięte", { end: true });
+  await s.page.getByRole("dialog").last().getByRole("checkbox").first().tap();
+  await s.check("pominięty plik zaznaczony do wgrania", { end: true });
+  await s.tap("combobox", "Dokąd wgrać pliki");
+  await s.tap("option", /^Pomysły/);
+  await s.check("pominięty plik ma dokąd wejść", { end: true });
+});
+await scene("wgraj-pliki-z-menu-zbioru", folder, async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", /Wgraj pliki/);
+  await s.page.locator('[data-testid="import-files"]').setInputFiles([textFile("Szkic.md", "Jedno zdanie szkicu.\n")]);
+  await s.page.waitForSelector('[data-testid="import-summary"]', { timeout: 15000 });
+  await s.check("plik do tej teczki", { end: true });
+});
+
 // --- Książka, dziennik, teczka ----------------------------------------------------------------------------------
 await scene("ksiazka", book, async (s) => {
   await s.check("konspekt", { end: true });

@@ -625,6 +625,14 @@ export class Sync {
     return null;
   }
 
+  /**
+   * Autor sam kazał zapisać wersję: ostatnia zmiana w kolejce zostaje osobną wersją, także gdy jeszcze nie
+   * wyszła. Następny autozapis tego tekstu stanie za nią, zamiast ją zastąpić.
+   */
+  keepLast(): void {
+    this.chain = null;
+  }
+
   /** Zachowuje plik lokalnie, żeby zapisek ze zdjęciem lub nagraniem przetrwał brak sieci. */
   async stashBlob(sha: string, blob: Blob): Promise<void> {
     if (this.persist) await set(blobKey(sha), blob);

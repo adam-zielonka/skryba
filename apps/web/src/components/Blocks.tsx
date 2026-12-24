@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from "react";
-import type { Block, Inline } from "@skryba/core";
+import { type Block, type Inline, itemMark } from "@skryba/core";
 
 function spans(inlines: Inline[]): ReactNode {
   return inlines.map((part, index) => {
@@ -36,9 +36,12 @@ export function Blocks({ blocks, sceneBreak = "* * *" }: { blocks: Block[]; scen
           case "quote":
             return <blockquote key={key}>{lines(block.lines)}</blockquote>;
           case "list": {
+            // Lista numerowana zostaje przy liczbach autora („12. marca…”), tak jak w złożonym pliku.
             const items = block.items.map((item, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: pozycje listy nie zmieniają kolejności
-              <li key={i}>{spans(item)}</li>
+              <li key={i} {...(block.ordered ? { value: Number.parseInt(itemMark(block, i), 10) } : {})}>
+                {spans(item)}
+              </li>
             ));
             return block.ordered ? <ol key={key}>{items}</ol> : <ul key={key}>{items}</ul>;
           }

@@ -11,6 +11,7 @@ import { WorkView } from "./components/WorkView.tsx";
 import { NewShelfDialog } from "./components/shelf.tsx";
 import { Hint, Spinner } from "./components/ui.tsx";
 import { forgetPlace, lastPlace, rememberPlace } from "./lib/place.ts";
+import { applePlatform } from "./lib/platform.ts";
 import { type Route, closeOverlay, currentRoute, go, href, isOverlay, replaceRoute, useRoute } from "./lib/router.ts";
 import { warmSearch } from "./lib/search.ts";
 import { AppSidebar } from "./shell/AppSidebar.tsx";
@@ -21,6 +22,7 @@ import { sync, useSync } from "./sync.ts";
 import { BookView } from "./views/Book.tsx";
 import { CollectionView } from "./views/Collection.tsx";
 import { Home } from "./views/Home.tsx";
+import { ImportDialog } from "./views/Import.tsx";
 import { JournalView } from "./views/Journal.tsx";
 import { SearchView } from "./views/Search.tsx";
 import { SettingsView } from "./views/Settings.tsx";
@@ -52,11 +54,6 @@ function typingSomewhere(target: EventTarget | null): boolean {
   return target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
 }
 
-/** Komputery i tablety Apple: skróty aplikacji są tam pod ⌘, a Ctrl z literą to klawisze edycji tekstu. */
-function applePlatform(): boolean {
-  return /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-}
-
 /** Wyjście z widoku, który zawiódł: strona Dziś zamiast niego i czysta pamięć miejsca, żeby aplikacja otwarta od nowa nie wróciła prosto do niego. */
 function leaveFailed(failed: Route): void {
   forgetPlace(failed);
@@ -79,6 +76,7 @@ export function App() {
   const [capturing, setCapturing] = useState(false);
   const [searching, setSearching] = useState(false);
   const [newShelf, setNewShelf] = useState<ShelfKind | null>(null);
+  const [importing, setImporting] = useState<{ shelf?: string } | null>(null);
   const [focus, setFocus] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem(SIDEBAR_KEY) !== "0");
   const demo = sync().backend.demo;
@@ -155,6 +153,7 @@ export function App() {
       search: openSearch,
       jump: () => setSearching(true),
       newShelf: setNewShelf,
+      importFiles: (shelf) => setImporting(shelf === undefined ? {} : { shelf }),
       focus,
       setFocus,
     }),
@@ -271,10 +270,13 @@ export function App() {
         <CommandPalette open={searching} onOpenChange={setSearching} library={state.library} shelves={shelves} />
         {capturing && <CaptureSheet onClose={() => setCapturing(false)} stay={writing} />}
         {newShelf && <NewShelfDialog initialKind={newShelf} onClose={() => setNewShelf(null)} />}
+        {importing && <ImportDialog {...(importing.shelf !== undefined ? { shelf: importing.shelf } : {})} onClose={() => setImporting(null)} />}
 
         {notice && (
           <div className={`pointer-events-none fixed inset-x-0 z-[60] flex justify-center px-4 ${writing ? "bottom-[calc(3rem+env(safe-area-inset-bottom))]" : "bottom-[calc(5rem+env(safe-area-inset-bottom))] md:bottom-6"}`} role="status" data-notice>
-            <div className="pointer-events-auto flex max-w-md items-start gap-2 rounded-xl bg-foreground px-4 py-3 text-sm text-background shadow-lg">
+            {/* Naciśnięcie komunikatu myszą nie zabiera fokusu miejscu, w którym autor pisze: po zamknięciu komunikatu
+                albo okna, które otworzyło jego działanie („Nazwij wersję”), pisanie trafia tam, gdzie trafiało. */}
+            <div className="pointer-events-auto flex max-w-md items-start gap-2 rounded-xl bg-foreground px-4 py-3 text-sm text-background shadow-lg" onMouseDown={(event) => event.preventDefault()}>
               <span className="leading-relaxed">{notice.text}</span>
               {notice.action && (
                 <button

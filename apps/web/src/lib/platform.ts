@@ -1,0 +1,9 @@
+/** Komputery i tablety Apple: skróty aplikacji są tam pod ⌘, a Ctrl z literą to klawisze edycji tekstu. */
+export function applePlatform(): boolean {
+  return /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+}
+
+/** Skrót z klawiszem aplikacji, zapisany tak, jak wygląda na klawiaturze autora: „⌘S” albo „Ctrl+S”. */
+export function shortcut(key: string): string {
+  return applePlatform() ? `⌘${key}` : `Ctrl+${key}`;
+}
