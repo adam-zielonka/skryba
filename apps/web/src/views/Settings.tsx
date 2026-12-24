@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   Bug,
+  CalendarPlus,
   ChartColumn,
   Check,
   ChevronRight,
@@ -23,6 +24,7 @@ import {
   Sparkles,
   Sun,
   Trash,
+  TriangleAlert,
   Type,
   Undo2,
 } from "lucide-react";
@@ -39,7 +41,9 @@ import {
   type AiTask,
   type Capture,
   type Library,
+  REMINDER_FILE,
   type ShelfView,
+  aiBudget,
   aiChoice,
   aiStats,
   cleanAiPrefs,
@@ -48,6 +52,9 @@ import {
   excerpt,
   fold,
   isBlankWork,
+  isReminderTime,
+  reminderCalendar,
+  reminderDays,
   wordsOf,
 } from "@skryba/core";
 import { Button } from "@/components/ui/button";
@@ -60,10 +67,12 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { Crumb, Overlay, OverlayHeader } from "../components/Overlay.tsx";
+import { budgetStanding } from "../components/budget.tsx";
 import { formatCount } from "../components/charts.tsx";
 import { KIND_ICON, ShelfMenuButton } from "../components/shelf.tsx";
 import { deviceName, setDeviceName } from "../device.ts";
 import { act, today } from "../lib/actions.ts";
+import { markBudgetTold } from "../lib/budget.ts";
 import { saveFile } from "../lib/download.ts";
 import { libraryArchive } from "../lib/files.ts";
 import { useShell } from "../shell/context.ts";
@@ -87,10 +96,10 @@ interface SectionMeta {
 
 const SECTIONS: SectionMeta[] = [
   { id: "wyglad", label: "Wygląd", icon: PaletteIcon, group: "Aplikacja", keywords: "motyw jasny ciemny papier przy świecy paleta kolor akcent" },
-  { id: "pisanie", label: "Pisanie", icon: Type, group: "Aplikacja", keywords: "krój pisma czcionka font rozmiar tekstu szerokość kolumny interlinia pisownia typografia cudzysłowy myślnik pauza wielokropek dzienny cel słów" },
+  { id: "pisanie", label: "Pisanie", icon: Type, group: "Aplikacja", keywords: "krój pisma czcionka font rozmiar tekstu szerokość kolumny interlinia pisownia typografia cudzysłowy myślnik pauza wielokropek dzienny tygodniowy miesięczny cel słów dni wolne weekend seria" },
   { id: "urzadzenie", label: "To urządzenie", icon: MonitorSmartphone, group: "Aplikacja", keywords: "nazwa urządzenia synchronizacja połączenie niewysłane zmiany offline" },
   { id: "biblioteka", label: "Biblioteka", icon: LibraryBig, group: "Warsztat", keywords: "zbiory książki dzienniki teczki liczba tekstów słów rodzaj zbioru kopia zapasowa pobierz bibliotekę eksport import wgraj pliki archiwum zip markdown word docx" },
-  { id: "claude", label: "Claude i dyktowanie", icon: Sparkles, group: "Warsztat", keywords: "claude api klucz model rozumowanie namysł haiku sonnet opus fable korekta słownik spójność zdjęcia przepisywanie nagrań whisper zużycie koszt logowanie konto" },
+  { id: "claude", label: "Claude i dyktowanie", icon: Sparkles, group: "Warsztat", keywords: "claude api klucz model rozumowanie namysł haiku sonnet opus fable korekta słownik spójność zdjęcia przepisywanie nagrań whisper zużycie koszt próg wydatków budżet limit kosztów dolary ostrzeżenie logowanie konto" },
   { id: "kosz", label: "Kosz", icon: Trash, group: "Warsztat", keywords: "usunięte teksty odrzucone zapiski zebrane przywróć" },
   { id: "o-projekcie", label: "O projekcie", icon: Info, group: "Skryba", keywords: "wersja aktualizacja aktualizacje sprawdź nowa wersja prywatność serwer licencja licencje snowball wolne oprogramowanie kod źródłowy github historia zmian błąd pomysł wersja pokazowa" },
 ];
@@ -385,19 +394,109 @@ function SliderRow({
   );
 }
 
-function Writing({ library }: { library: Library }) {
-  const prefs = usePrefs();
-  const [goal, setGoal] = useState(library.prefs.dailyGoal ? String(library.prefs.dailyGoal) : "");
-  const saved = library.prefs.dailyGoal ?? null;
-  const saveGoal = () => {
-    const digits = goal.replace(/\s/g, "");
+/**
+ * Pole celu w słowach albo, z `money`, kwoty z groszami po przecinku. Dopóki autor w nim nie pisze, pokazuje
+ * to, co jest zapisane: zmianę z innego urządzenia widać więc od razu, a wyjście z nietkniętego pola niczego
+ * nie wysyła (inaczej stara liczba z ekranu nadpisałaby nowszą). Po odmowie w polu też stoi zapisana
+ * wartość, nie liczba, której nikt nie przyjął.
+ */
+function GoalInput({ label, saved, placeholder, onSave, money }: { label: string; saved: number | null; placeholder: string; onSave(value: number | null): void; money?: boolean }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const commit = () => {
+    if (draft === null) return;
+    const digits = draft.replace(/\s/g, "").replace(",", ".");
     // Cel wyłącza tylko naprawdę puste pole. Każda liczba idzie do sprawdzenia w całości, więc odmowa ma powód.
     const parsed = digits === "" ? null : Number(digits);
-    if (parsed !== saved) act("prefs.set", { dailyGoal: parsed });
-    // Pole pokazuje to, co jest zapisane, także po odmowie: inaczej zostałaby w nim liczba, której nikt nie przyjął.
-    const now = sync().getState().library.prefs.dailyGoal;
-    setGoal(now ? String(now) : "");
+    if (parsed !== saved) onSave(parsed);
+    setDraft(null);
   };
+  const shown = !saved ? "" : money && !Number.isInteger(saved) ? saved.toFixed(2).replace(".", ",") : String(saved);
+  return (
+    // Pole tekstowe, nie liczbowe: liczbowe oddaje pusty tekst przy każdym wpisie, którego nie rozumie, a pusty tekst wyłącza cel.
+    <Input
+      inputMode={money ? "decimal" : "numeric"}
+      value={draft ?? shown}
+      onChange={(event) => setDraft(event.target.value.replace(money ? /[^\d\s.,]/g : /[^\d\s]/g, ""))}
+      onBlur={commit}
+      onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()}
+      placeholder={placeholder}
+      aria-label={label}
+      className="w-28 bg-background text-right tabular-nums"
+    />
+  );
+}
+
+const WEEKDAYS = [
+  ["Pn", "poniedziałek"],
+  ["Wt", "wtorek"],
+  ["Śr", "środa"],
+  ["Cz", "czwartek"],
+  ["Pt", "piątek"],
+  ["So", "sobota"],
+  ["Nd", "niedziela"],
+] as const;
+
+/**
+ * Dni tygodnia, w które autor nie planuje pisać. Zaznaczenie pochodzi z biblioteki, nie z własnej pamięci
+ * przełącznika: po odmowie (siódmy dzień) i po zmianie z innego urządzenia widać to, co naprawdę obowiązuje.
+ */
+function FreeDays({ saved }: { saved: readonly number[] }) {
+  return (
+    <ToggleGroup
+      type="multiple"
+      variant="outline"
+      size="sm"
+      spacing={0}
+      value={saved.map(String)}
+      onValueChange={(values) => {
+        const next = values.map(Number).sort((a, b) => a - b);
+        act("prefs.set", { freeDays: next.length > 0 ? next : null });
+      }}
+      aria-label="Dni wolne od pisania"
+    >
+      {WEEKDAYS.map(([short, long], index) => (
+        <ToggleGroupItem key={long} value={String(index)} aria-label={long} className="px-2">
+          {short}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  );
+}
+
+/** „7:30” z „07:30”: godzina tak, jak się ją mówi. */
+const hourOf = (time: string) => `${Number(time.slice(0, 2))}:${time.slice(3, 5)}`;
+
+/**
+ * Przypomnienie o pisaniu: godzina zostaje na tym urządzeniu, a plik kalendarza niesie ją razem z dniami
+ * wolnymi z chwili pobrania. Skryba niczego nie wysyła; przypomina kalendarz, do którego autor doda plik.
+ */
+function Reminder({ time, freeDays }: { time: string; freeDays: readonly number[] }) {
+  const download = () => {
+    const calendar = reminderCalendar({ time, freeDays, now: new Date() });
+    if (!calendar) return;
+    saveFile(REMINDER_FILE, new Blob([calendar], { type: "text/calendar;charset=utf-8" }));
+    sync().notify(`Przypomnienie o pisaniu jest w pliku ${REMINDER_FILE}. Otwórz go, żeby dodać je do kalendarza.`);
+  };
+  return (
+    // Na telefonie pole stoi nad przyciskiem: obok siebie nie mieszczą się na wąskim ekranie, a pole godziny
+    // z zegarem dwunastogodzinnym („07:30 AM”) potrzebuje więcej miejsca niż z dwudziestoczterogodzinnym.
+    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
+      <Input
+        type="time"
+        value={time}
+        onChange={(event) => setPrefs({ reminder: isReminderTime(event.target.value) ? event.target.value.slice(0, 5) : "" })}
+        aria-label="Godzina przypomnienia"
+        className="bg-background tabular-nums sm:w-32"
+      />
+      <Button variant="outline" size="sm" disabled={!isReminderTime(time)} onClick={download}>
+        <CalendarPlus /> Pobierz plik kalendarza
+      </Button>
+    </div>
+  );
+}
+
+function Writing({ library }: { library: Library }) {
+  const prefs = usePrefs();
   const changed = (["font", "size", "width", "leading", "spellcheck", "typography"] as const).some((key) => prefs[key] !== DEFAULT_PREFS[key]);
   const chars = Math.round((prefs.width * 16) / (prefs.size * (prefs.font === "mono" ? 0.6 : 0.47)));
 
@@ -452,19 +551,28 @@ function Writing({ library }: { library: Library }) {
         </Row>
       </Group>
 
-      <Group title="Cel">
+      <Group title="Cele">
         <Row title="Dzienny cel słów" hint="Wspólny dla wszystkich urządzeń. Widać go na stronie Dziś i jako linię na wykresie statystyk. Puste pole wyłącza cel.">
-          {/* Pole tekstowe, nie liczbowe: liczbowe oddaje pusty tekst przy każdym wpisie, którego nie rozumie, a pusty tekst wyłącza cel. */}
-          <Input
-            inputMode="numeric"
-            value={goal}
-            onChange={(event) => setGoal(event.target.value.replace(/[^\d\s]/g, ""))}
-            onBlur={saveGoal}
-            onKeyDown={(event) => event.key === "Enter" && event.currentTarget.blur()}
-            placeholder="np. 500"
-            aria-label="Dzienny cel słów"
-            className="w-28 bg-background text-right tabular-nums"
-          />
+          <GoalInput label="Dzienny cel słów" saved={library.prefs.dailyGoal ?? null} placeholder="np. 500" onSave={(dailyGoal) => act("prefs.set", { dailyGoal })} />
+        </Row>
+        <Row title="Tygodniowy cel słów" hint="Tydzień liczy się od poniedziałku do niedzieli. Postęp widać na stronie Dziś i w statystykach.">
+          <GoalInput label="Tygodniowy cel słów" saved={library.prefs.weeklyGoal ?? null} placeholder="np. 3000" onSave={(weeklyGoal) => act("prefs.set", { weeklyGoal })} />
+        </Row>
+        <Row title="Miesięczny cel słów" hint="Miesiąc kalendarzowy, od pierwszego do ostatniego dnia.">
+          <GoalInput label="Miesięczny cel słów" saved={library.prefs.monthlyGoal ?? null} placeholder="np. 12000" onSave={(monthlyGoal) => act("prefs.set", { monthlyGoal })} />
+        </Row>
+        <Row
+          title="Dni wolne"
+          hint="Dni tygodnia, w które nie planujesz pisać. Dzień wolny bez pisania nie przerywa serii i nie liczy się do dziennego celu; to, co wtedy napiszesz, liczy się jak zwykle."
+        >
+          <FreeDays saved={library.prefs.freeDays ?? []} />
+        </Row>
+        <Row
+          title="Przypomnienie o pisaniu"
+          hint="Skryba nie wysyła powiadomień, ale da plik dla kalendarza: otwórz go w telefonie albo na komputerze, a kalendarz będzie przypominał o pisaniu o wybranej godzinie w każdy dzień, który nie jest wolny. Po zmianie godziny albo dni wolnych pobierz plik jeszcze raz."
+          status={isReminderTime(prefs.reminder) ? `W pliku: o ${hourOf(prefs.reminder)}, ${reminderDays(library.prefs.freeDays ?? [])}.` : "Wybierz godzinę przypomnienia."}
+        >
+          <Reminder time={prefs.reminder} freeDays={library.prefs.freeDays ?? []} />
         </Row>
         <Row title="Cel książki" hint="Liczbę słów i termin każdej książki ustawiasz w jej „Ustawieniach zbioru”." />
       </Group>
@@ -576,6 +684,7 @@ function Claude({ library }: { library: Library }) {
   // Miesiąc z zegara autora, liczony tak samo jak w statystykach, a nie miesiąc czasu uniwersalnego.
   const now = today();
   const usage = useMemo(() => aiStats(library, `${now.slice(0, 7)}-01`, now), [library, now]);
+  const budget = useMemo(() => aiBudget(library, now), [library, now]);
   if (!info) {
     return (
       <Group title="Claude i dyktowanie">
@@ -605,6 +714,32 @@ function Claude({ library }: { library: Library }) {
               <ChartColumn /> Szczegóły
             </a>
           </Button>
+        </Row>
+        <Row
+          title="Miesięczny próg wydatków"
+          hint="W dolarach, tak jak koszt powyżej. Przy 80% i przy 100% progu zobaczysz ostrzeżenie tutaj, w statystykach i przy narzędziach Claude. Próg tylko ostrzega: niczego nie blokuje. Puste pole go wyłącza."
+          status={
+            budget ? (
+              <span className={cn(budget.level !== "under" && "font-medium text-warn")} data-testid="budget-status" data-level={budget.level}>
+                {budget.level !== "under" && <TriangleAlert className="mr-1 inline size-3.5 align-[-0.15em]" aria-hidden />}
+                {budget.percent}% progu. {budgetStanding(budget)}
+              </span>
+            ) : (
+              ""
+            )
+          }
+        >
+          <GoalInput
+            money
+            label="Miesięczny próg wydatków na Claude w dolarach"
+            saved={library.prefs.aiBudget ?? null}
+            placeholder="np. 5"
+            onSave={(value) => {
+              // Autor widzi skutek od razu w tym wierszu: osobny komunikat o progu, który sam przed chwilą ustawił, byłby powtórzeniem.
+              if (act("prefs.set", { aiBudget: value })) markBudgetTold(aiBudget(sync().getState().library, today()));
+            }}
+          />
+          <span className="text-sm text-muted-foreground">USD</span>
         </Row>
       </Group>
       <Group title="Konto">

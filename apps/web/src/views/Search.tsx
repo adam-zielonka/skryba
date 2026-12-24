@@ -10,6 +10,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useMedia, useNarrow } from "@/hooks/use-media";
 import { cn } from "@/lib/utils";
 import { useAiBlocked } from "../components/AiPanels.tsx";
+import { BudgetNote } from "../components/budget.tsx";
 import { Overlay } from "../components/Overlay.tsx";
 import { ErrorNote, Spinner, errorMessage } from "../components/ui.tsx";
 import { plural } from "../lib/history.ts";
@@ -364,6 +365,8 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
               <Sparkles data-icon="inline-start" /> Zapytaj Claude
             </Button>
           </div>
+          {/* Przy przycisku „Zapytaj Claude”, zanim pytanie wyjdzie; wyszukiwanie na urządzeniu nic nie kosztuje. */}
+          {!blocked && <BudgetNote compact />}
         </div>
 
         <div className="flex min-h-0 flex-1">

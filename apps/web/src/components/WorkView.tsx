@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  type LimitUnit,
   MAX_TEXT,
   type Origin,
   PAGE_CHARS,
@@ -44,6 +45,7 @@ import {
   fold,
   isBlankWork,
   isIsoDate,
+  limitState,
   manuscript,
   matchRanges,
   newId,
@@ -68,6 +70,7 @@ import { type Spot, rememberSpot, spotOf } from "../lib/place.ts";
 import { applePlatform, shortcut } from "../lib/platform.ts";
 import { type Route, currentRoute, go, href, replaceRoute } from "../lib/router.ts";
 import { highlighterFor } from "../lib/search.ts";
+import { type Typing, strokeAt, writtenSeconds } from "../lib/writingtime.ts";
 import { useShell } from "../shell/context.ts";
 import { type Notice, sync, useSync } from "../sync.ts";
 import { CompileDialog } from "../views/Compile.tsx";
@@ -76,6 +79,7 @@ import { CaptureSheet } from "./Capture.tsx";
 import { Editor, type EditorHandle } from "./Editor.tsx";
 import { FormatBar } from "./FormatBar.tsx";
 import { HistoryPanel, RevisionDiff, useRevisions } from "./HistoryPanel.tsx";
+import { LIMIT_UNIT_LABEL, LimitMeter, limitText, parseLimit, sameLimit } from "./limit.tsx";
 import { SourcePanel } from "./SourcePanel.tsx";
 import { StylePanel } from "./StylePanel.tsx";
 import { StatusMenu } from "./bits.tsx";
@@ -176,6 +180,8 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
   const aiFixes = useRef(0);
   /** Opis wersji, którą zaraz zapisze treść wstawiona z zapisku; statystyki liczą ją jako słowa z zapisków. */
   const captureNote = useRef<string | null>(null);
+  /** Czas pisania w tym tekście (`lib/writingtime.ts`). Każdy tekst ma własny widok (`key` w `App.tsx`), więc i własny licznik. */
+  const typing = useRef<Typing>({ last: null, ms: 0 });
   const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const maxTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const workId = work.id;
@@ -197,6 +203,9 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
       if (text === refusedText.current && !asked) return false;
       const revisionId = newId();
       const origin: Origin = captureNote.current ? "capture" : aiFixes.current > 0 ? "ai" : "editor";
+      // Czas niesie tylko wersja pisana w edytorze. Wersja z poprawkami Claude albo z treścią wstawioną z nagrania
+      // go nie dostaje, a to, co autor przed nimi napisał, czeka na następną wersję z edytora.
+      const seconds = origin === "editor" ? writtenSeconds(typing.current.ms) : 0;
       const reason = sync().dispatch("work.revised", {
         workId,
         revisionId,
@@ -204,11 +213,14 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
         text,
         origin,
         ...(captureNote.current ? { note: captureNote.current } : aiFixes.current > 0 ? { note: `Korekta: ${plural(aiFixes.current, "poprawka", "poprawki", "poprawek")}` } : {}),
+        ...(seconds > 0 ? { seconds } : {}),
       });
       if (reason) {
         sync().notify(reason);
         return false;
       }
+      // Reszta poniżej sekundy zostaje do następnego zapisu, żeby krótkie zapisy nie gubiły czasu.
+      typing.current.ms -= seconds * 1000;
       committed.current = text;
       base.current = revisionId;
       seen.current.add(revisionId);
@@ -282,7 +294,8 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
     }, true);
 
   const onChange = useCallback(
-    (text: string) => {
+    (text: string, typed: boolean) => {
+      if (typed) typing.current = strokeAt(typing.current, Date.now());
       latest.current = text;
       dropStyleMarks();
       setWords(countWords(text));
@@ -981,10 +994,31 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
         </div>
 
         <footer className={cn("flex items-center justify-between gap-3 px-4 py-1.5 text-xs text-ink-3 safe-bottom", focus ? "opacity-70" : "border-t bg-background")}>
-          <span className="min-w-0 truncate tabular-nums" title="Strona znormalizowana to 1800 znaków ze spacjami." data-testid="counts">
+          {/* Z limitem stopka może zająć dwa wiersze: długie liczby na wąskim telefonie schodzą niżej, zamiast znikać za wielokropkiem. */}
+          <span className={cn("min-w-0 tabular-nums", work.limit && !picked ? "leading-snug" : "truncate")} title="Strona znormalizowana to 1800 znaków ze spacjami." data-testid="counts">
             {picked ? (
               <>
                 Zaznaczono: {formatNumber(picked.words)} {pluralForm(picked.words, "słowo", "słowa", "słów")} · {formatNumber(picked.chars)} {pluralForm(picked.chars, "znak", "znaki", "znaków")}
+              </>
+            ) : work.limit ? (
+              <>
+                <LimitMeter limit={work.limit} words={words} chars={chars} />
+                {/* Pozostałe liczniki: obok limitu stoją tylko tam, gdzie jest na nie miejsce. */}
+                <span className="max-sm:hidden">
+                  {work.limit.unit !== "words" && (
+                    <>
+                      {" "}
+                      · {formatNumber(words)} {pluralForm(words, "słowo", "słowa", "słów")}
+                    </>
+                  )}
+                  {work.limit.unit === "words" && (
+                    <>
+                      {" "}
+                      · {formatNumber(chars)} {pluralForm(chars, "znak", "znaki", "znaków")}
+                    </>
+                  )}
+                  {pagesOf(chars) && <> · {pagesOf(chars)}</>}
+                </span>
               </>
             ) : (
               <>
@@ -996,6 +1030,10 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
                 {pagesOf(chars) && <> · {pagesOf(chars)}</>}
               </>
             )}
+          </span>
+          {/* Czytnik ekranu słyszy o przekroczeniu raz, gdy do niego dojdzie, a nie przy każdym kolejnym znaku. */}
+          <span className="sr-only" role="status">
+            {work.limit && limitState(work.limit, { words, chars }).over > 0 ? "Tekst przekroczył ustawiony limit długości." : ""}
           </span>
           <span className="inline-flex shrink-0 items-center gap-1.5" aria-live="polite">
             {link !== "online" && <CloudOff className="size-3.5" aria-hidden />}
@@ -1197,7 +1235,10 @@ function EntryDate({ value, onCommit }: { value: string | null; onCommit(date: s
 function DetailsDialog({ work, shelf, onClose }: { work: Work; shelf: ShelfView | undefined; onClose(): void }) {
   // Wartości z chwili otwarcia okna. Zapisują się tylko pola, które autor sam zmienił: to, co w tym czasie
   // zmieniło inne urządzenie, zostaje nietknięte.
-  const [initial] = useState(() => ({ synopsis: work.synopsis ?? "", tags: work.tags, date: work.date, time: work.time ?? "", place: work.place ?? "", role: work.role ?? ("manuscript" as WorkRole) }));
+  const [initial] = useState(() => ({ synopsis: work.synopsis ?? "", tags: work.tags, date: work.date, time: work.time ?? "", place: work.place ?? "", role: work.role ?? ("manuscript" as WorkRole), limit: work.limit }));
+  const [limitCount, setLimitCount] = useState(() => limitText(initial.limit));
+  // Konkursy i wydawnictwa najczęściej podają znaki ze spacjami, więc od nich zaczyna pusta lista.
+  const [limitUnit, setLimitUnit] = useState<LimitUnit>(initial.limit?.unit ?? "chars");
   const [synopsis, setSynopsis] = useState(initial.synopsis);
   const [tags, setTags] = useState(initial.tags.join(", "));
   const { library } = useSync();
@@ -1219,7 +1260,9 @@ function DetailsDialog({ work, shelf, onClose }: { work: Work; shelf: ShelfView 
     const nextTags = [...new Set(tags.split(",").map((tag) => tag.trim().replace(/^#/, "")).filter(Boolean))];
     // Data błędna albo niedokończona nie zapisuje się wcale.
     const nextDate = dateField.current ? dateFrom(dateField.current) : undefined;
+    const nextLimit = parseLimit(limitCount, limitUnit);
     const changed = {
+      ...(sameLimit(nextLimit, initial.limit) ? {} : { limit: nextLimit }),
       ...(synopsis.trim() !== initial.synopsis ? { synopsis: synopsis.trim() } : {}),
       ...(nextTags.join("\n") !== initial.tags.join("\n") ? { tags: nextTags } : {}),
       ...(nextDate !== undefined && nextDate !== initial.date ? { date: nextDate } : {}),
@@ -1268,6 +1311,29 @@ function DetailsDialog({ work, shelf, onClose }: { work: Work; shelf: ShelfView 
             <Label htmlFor="work-place">Miejsce</Label>
             <Input id="work-place" value={place} onChange={(e) => setPlace(e.target.value)} placeholder="np. Kraków, Planty" maxLength={300} />
           </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="work-limit">Limit długości</Label>
+            {/* Pole tekstowe: liczbowe oddaje pusty tekst przy wpisie, którego nie rozumie, a puste pole znosi limit. */}
+            <Input id="work-limit" inputMode="decimal" value={limitCount} onChange={(e) => setLimitCount(e.target.value.replace(/[^\d\s,.]/g, ""))} placeholder="np. 18000" className="tabular-nums" />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="work-limit-unit">Limit liczony w</Label>
+            <Select value={limitUnit} onValueChange={(value) => setLimitUnit(value as LimitUnit)}>
+              <SelectTrigger id="work-limit-unit" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {(Object.keys(LIMIT_UNIT_LABEL) as LimitUnit[]).map((unit) => (
+                  <SelectItem key={unit} value={unit}>
+                    {LIMIT_UNIT_LABEL[unit]}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <p className="-mt-2 text-xs leading-relaxed text-muted-foreground sm:col-span-2">
+            Na przykład z regulaminu konkursu. Pod tekstem zobaczysz, ile zostało do limitu; pisania i zapisu nic nie blokuje. Strona znormalizowana to 1800 znaków ze spacjami. Puste pole znosi limit.
+          </p>
           {shelf?.kind === "book" && (
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="work-role">Miejsce w książce</Label>

@@ -8,7 +8,7 @@ export type Route =
   | { name: "work"; workId: string; /** Zapytanie, którego trafienia mają być wyróżnione w tekście. */ find?: string; /** Położenie w treści, od którego zacząć: trafienie albo samo miejsce, bez zapytania. */ at?: number }
   | { name: "inbox" }
   | { name: "settings"; section?: SettingsSection }
-  | { name: "stats" }
+  | { name: "stats"; /** Podsumowanie tego roku zamiast zwykłego widoku statystyk. */ year?: number }
   | { name: "search"; query?: string };
 
 export const SETTINGS_SECTIONS = ["wyglad", "pisanie", "urzadzenie", "biblioteka", "claude", "kosz", "o-projekcie"] as const;
@@ -48,7 +48,10 @@ function parse(hash: string): Route {
     const section = SETTINGS_SECTIONS.find((id) => id === arg);
     return section ? { name: "settings", section } : { name: "settings" };
   }
-  if (parts[0] === "statystyki") return { name: "stats" };
+  if (parts[0] === "statystyki") {
+    // Rok w adresie ma cztery cyfry; cokolwiek innego to zwykłe statystyki.
+    return /^[1-9]\d{3}$/.test(arg) ? { name: "stats", year: Number(arg) } : { name: "stats" };
+  }
   return { name: "home" };
 }
 
@@ -72,7 +75,7 @@ export function href(route: Route): string {
     case "settings":
       return route.section ? `#/ustawienia/${route.section}` : "#/ustawienia";
     case "stats":
-      return "#/statystyki";
+      return route.year ? `#/statystyki/${route.year}` : "#/statystyki";
     case "home":
       return "#/";
   }

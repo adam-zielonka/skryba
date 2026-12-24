@@ -352,7 +352,12 @@ interface Props {
   /** Zmiana klucza (np. inny utwór) tworzy edytor od nowa z `initialText`. */
   docKey: string;
   initialText: string;
-  onChange(text: string): void;
+  /**
+   * Treść się zmieniła. `typed` mówi, że zmianę zrobił autor własną ręką (klawiatura, wklejenie, pasek
+   * formatowania, cofnięcie, „znajdź i zamień”), a nie program: przyjęta poprawka Claude albo wybrany
+   * synonim zmieniają treść, ale nie są pisaniem.
+   */
+  onChange(text: string, typed: boolean): void;
   placeholderText?: string;
   /** Miejsce, w którym edytor ma się otworzyć: kursor i pierwszy widoczny wiersz. */
   initialSpot?: Spot | null;
@@ -428,7 +433,11 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText, in
           marksField,
           hitsField,
           EditorView.updateListener.of((update) => {
-            if (update.docChanged && !silent.current) onChangeRef.current(update.state.doc.toString());
+            if (update.docChanged && !silent.current) {
+              // CodeMirror opisuje każdą zmianę z ręki autora (`userEvent`); zmiany wstawiane przez narzędzia opisu nie mają.
+              const typed = update.transactions.some((transaction) => transaction.docChanged && transaction.annotation(Transaction.userEvent) !== undefined);
+              onChangeRef.current(update.state.doc.toString(), typed);
+            }
             if (update.selectionSet || update.docChanged) {
               spotSoon();
               // Pozycja spoza treści sprzed zmiany (nie powinna się zdarzyć) trafia na jej koniec, zamiast rzucać błędem.

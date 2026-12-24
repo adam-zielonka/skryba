@@ -11,6 +11,7 @@ import {
   type Shelf,
   type StoredEvent,
   type Work,
+  MAX_WRITING_SECONDS,
   apply,
   emptyLibrary,
   entryOf,
@@ -105,7 +106,7 @@ const tabLock = (tab: string) => `skryba.tab.${tab || "dawna"}`;
  * Wersja układu kopii na urządzeniu. Rośnie, gdy przybywa rodzaj zdarzenia albo pole liczone
  * z historii: starsza aplikacja takie zdarzenia pomijała, więc jej kopia czeka na świeżą migawkę.
  */
-const SNAPSHOT_SCHEMA = 3;
+const SNAPSHOT_SCHEMA = 4;
 
 /** Jak długo kolejne autozapisy tego samego tekstu sklejają się w kolejce w jedną wersję, licząc od pierwszego. */
 const COALESCE_MS = 5 * 60 * 1000;
@@ -612,6 +613,9 @@ export class Sync {
     ) {
       // Niewysłany autozapis tego samego tekstu: zastąp go nowszym, zachowując podstawę.
       event.payload.baseRevisionId = last.payload.baseRevisionId;
+      // Czas pisania zastąpionej wersji przechodzi na nową: inaczej znikałby razem z nią.
+      const seconds = Math.min(MAX_WRITING_SECONDS, (last.payload.seconds ?? 0) + (event.payload.seconds ?? 0));
+      if (seconds > 0) event.payload.seconds = seconds;
       this.pending = [...this.pending.slice(0, -1), event];
       this.gone.add(last.id);
       this.chain = { id: event.id, since: this.chain.since };

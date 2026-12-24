@@ -11,6 +11,7 @@ import type {
 } from "@skryba/core";
 import { plural } from "../lib/history.ts";
 import { sync, useSync } from "../sync.ts";
+import { BudgetNote } from "./budget.tsx";
 import type { EditorHandle, Mark } from "./Editor.tsx";
 import { Chip, ErrorNote, Hint, Panel, Spinner, errorMessage } from "./ui.tsx";
 
@@ -134,9 +135,12 @@ export function ProofreadPanel({ work, editor, onClose, onApplied }: PanelProps 
       {blocked ? (
         <Hint>{blocked}</Hint>
       ) : (
-        <button type="button" className="btn-primary w-full" onClick={run} disabled={busy}>
-          <SpellCheck className="size-4" aria-hidden /> {result ? "Sprawdź ponownie" : "Sprawdź tekst"}
-        </button>
+        <>
+          <BudgetNote />
+          <button type="button" className="btn-primary w-full" onClick={run} disabled={busy}>
+            <SpellCheck className="size-4" aria-hidden /> {result ? "Sprawdź ponownie" : "Sprawdź tekst"}
+          </button>
+        </>
       )}
       {busy && <Spinner label="Claude czyta tekst…" />}
       {error && <ErrorNote>{error}</ErrorNote>}
@@ -263,6 +267,7 @@ export function DictionaryPanel({ editor, onClose }: PanelProps) {
   return (
     <Panel title="Słownik" onClose={onClose}>
       <Hint>Zaznacz słowo lub zwrot w tekście (albo ustaw w nim kursor) i sprawdź znaczenie, pisownię i synonimy.</Hint>
+      {!blocked && <BudgetNote />}
       <form
         className="flex gap-2"
         onSubmit={(event) => {
@@ -422,9 +427,12 @@ export function CoherencePanel({ work, editor, onClose }: PanelProps) {
       {blocked ? (
         <Hint>{blocked}</Hint>
       ) : (
-        <button type="button" className="btn-primary w-full" onClick={run} disabled={busy}>
-          <ScanSearch className="size-4" aria-hidden /> {result ? "Sprawdź ponownie" : "Sprawdź spójność"}
-        </button>
+        <>
+          <BudgetNote />
+          <button type="button" className="btn-primary w-full" onClick={run} disabled={busy}>
+            <ScanSearch className="size-4" aria-hidden /> {result ? "Sprawdź ponownie" : "Sprawdź spójność"}
+          </button>
+        </>
       )}
       {busy && <Spinner label="Claude czyta uważnie; to może potrwać minutę…" />}
       {error && <ErrorNote>{error}</ErrorNote>}
@@ -486,9 +494,12 @@ export function AskPanel({ work, editor, onClose }: PanelProps) {
         {blocked ? (
           <Hint>{blocked}</Hint>
         ) : (
-          <button type="submit" className="btn-primary w-full" disabled={busy || !question.trim()}>
-            <MessageCircleQuestion className="size-4" aria-hidden /> Zapytaj
-          </button>
+          <>
+            <BudgetNote />
+            <button type="submit" className="btn-primary w-full" disabled={busy || !question.trim()}>
+              <MessageCircleQuestion className="size-4" aria-hidden /> Zapytaj
+            </button>
+          </>
         )}
       </form>
       {busy && <Spinner label="Claude odpowiada…" />}

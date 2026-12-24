@@ -14,6 +14,86 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.20.0 — 2026-12-24
+
+Statystyki i cele: tydzień i miesiąc obok dnia, dni wolne, limit długości tekstu, próg wydatków
+na Claude, zmierzony czas pisania, podsumowanie roku, pliki dla arkusza i przypomnienie w kalendarzu.
+
+### Nowe
+
+Cele:
+
+- **Cel tygodniowy i miesięczny** obok dziennego, każdy osobno i każdy do wyłączenia (Ustawienia →
+  Pisanie → Cele). Tydzień liczy się od poniedziałku do niedzieli, miesiąc kalendarzowo, a dni
+  w czasie urządzenia. Postęp widać na stronie Dziś i w statystykach; cel, którego nie ma, nie
+  zajmuje miejsca.
+- **Dni wolne.** Dni tygodnia, w które nie planujesz pisać. Dzień wolny bez pisania nie przerywa
+  serii i nie liczy się do dziennego celu, a to, co wtedy napiszesz, liczy się jak zwykle. Strona
+  Dziś mówi wprost, że dziś jest dzień wolny. Bez dni wolnych serie liczą się dokładnie jak dotąd.
+- **Limit długości tekstu** w „Szczegółach tekstu”: liczba słów, znaków ze spacjami albo stron
+  znormalizowanych (1800 znaków). Stopka edytora pokazuje, ile zostało, a po przekroczeniu mówi
+  o tym słowami, nie samym kolorem. Limit niczego nie blokuje: pisać i zapisywać można dalej.
+
+Claude:
+
+- **Miesięczny próg wydatków** w dolarach (Ustawienia → Claude i dyktowanie). Gdy koszt zapisany
+  w tym miesiącu dojdzie do 80% i do 100% progu, mówią o tym statystyki Claude, ustawienia przy
+  samym progu i narzędzia Claude przed wysłaniem zapytania, także pytanie do biblioteki. To
+  ostrzeżenie, nie blokada: nic nie jest odrzucane. Komunikat pada raz na próg, miesiąc
+  i urządzenie, a nie przy każdym zapytaniu.
+
+Statystyki:
+
+- **Czas pisania.** Edytor mierzy czas, w którym naprawdę piszesz w tekście: liczą się odstępy
+  między kolejnymi zmianami, a przerwa dłuższa niż minuta nie. Statystyki pokazują czas dzień
+  po dniu i razem oraz słowa na godzinę pisania. Czas niosą tylko wersje pisane w edytorze:
+  import, zapiski i poprawki Claude go nie mają. Wcześniejsza historia czasu nie ma, więc
+  statystyki mówią, od którego dnia jest liczony, zamiast pokazywać zera.
+- **Podsumowanie roku** dla każdego roku, w którym coś powstało: napisane słowa, dni pisania,
+  najdłuższa seria w tym roku, najlepszy dzień i miesiąc, dzień tygodnia i godzina z największą
+  liczbą słów, nowe teksty, złapane zapiski, zbiory z największą liczbą słów i wykres miesiąc
+  po miesiącu. Otwiera się z listy lat w statystykach; rok, który trwa, sięga dzisiaj.
+- **Pliki dla arkusza (CSV).** Na dole statystyk pisania: plik z wierszem na każdy dzień
+  wybranego zakresu, dla wybranego zbioru i urządzenia (data, słowa razem i według źródła, liczba
+  zapisów, czas pisania w minutach tam, gdzie był mierzony). Na dole statystyk Claude: zużycie
+  dzień po dniu według rodzaju pomocy i modelu (zapytania, tokeny, koszt w dolarach). Pliki mają
+  średniki między komórkami, przecinek w ułamkach i znacznik UTF-8, czyli to, czego oczekuje arkusz
+  z polskimi ustawieniami. Tekst, który arkusz mógłby wziąć za formułę, zostaje tekstem.
+
+Przypomnienie:
+
+- **Przypomnienie o pisaniu w kalendarzu.** Skryba nie wysyła powiadomień. W Ustawieniach →
+  Pisanie → Cele wybierasz godzinę i pobierasz plik kalendarza (.ics): po otwarciu go w telefonie
+  albo na komputerze kalendarz przypomina o tej godzinie w każdy dzień, który nie jest dniem
+  wolnym. Po zmianie godziny albo dni wolnych pobierz plik jeszcze raz. Plik niesie stały
+  identyfikator przypomnienia, po którym kalendarz może podmienić poprzednie zamiast dodać drugie;
+  jeśli Twój kalendarz tego nie robi, stare usuń ręcznie. Godzina zostaje na urządzeniu.
+
+Wersja pokazowa:
+
+- Przykładowa biblioteka ma cele na dzień, tydzień i miesiąc, wolną niedzielę, próg wydatków,
+  tekst z limitem jednej strony i zmierzony czas pisania z ostatnich tygodni.
+
+### Dla prowadzących serwer
+
+- Nowe pola opcjonalne w istniejących zdarzeniach, bez nowych typów: `weeklyGoal`, `monthlyGoal`,
+  `freeDays` i `aiBudget` w `prefs.set`, `limit` w `work.updated`, `seconds` w `work.revised`.
+  Zdarzenia bez tych pól znaczą to samo co dotąd.
+- Sprawdzone na kodzie 0.15.3 i 0.17.0: starszy serwer przyjmuje zdarzenia z nowymi polami (jego
+  `validate` ich nie odrzuca) i zapisuje je w dzienniku w całości, a składając stan, pomija to,
+  czego nie zna. Powrót do starszej wersji niczego więc nie psuje i niczego nie gubi: starsza
+  aplikacja nie pokazuje celów tygodnia i miesiąca, dni wolnych, limitu, progu ani czasu pisania,
+  a po ponownym przejściu na 0.20.0 wszystko wraca z dziennika, także czas z wersji, które
+  urządzenia z nowszą aplikacją zapisały w międzyczasie.
+- Czas pisania (`seconds`) to pełne sekundy od poprzedniego zapisu z tego samego widoku edytora,
+  od 0 do 86 400. Serwer odrzuca tylko wartość, która sama jest zła, i dolicza czas wyłącznie
+  wersjom o pochodzeniu `editor`.
+- Próg wydatków jest ostrzeżeniem w aplikacji: serwer niczego nie odmawia i nie wstrzymuje żadnego
+  wywołania Claude.
+- Urządzenia pobierają po aktualizacji świeżą migawkę biblioteki, bo ślad pisania niesie nową
+  wartość liczoną z historii.
+- Pliki CSV i plik kalendarza powstają w przeglądarce; serwer w tym nie uczestniczy.
+
 ## 0.19.0 — 2026-12-24
 
 Skryba w systemowym „Udostępnij” i skróty pod jej ikoną.

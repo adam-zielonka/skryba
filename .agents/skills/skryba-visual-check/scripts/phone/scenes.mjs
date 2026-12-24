@@ -640,6 +640,206 @@ for (const section of ["", "wyglad", "pisanie", "urzadzenie", "biblioteka", "cla
   });
 }
 
+// --- Cele i statystyki --------------------------------------------------------------------------------------------
+await scene("cele-dlugie-liczby", "#/ustawienia/pisanie", async (s) => {
+  // Największe cele, jakie przyjmuje aplikacja: liczby w paskach postępu mają się zmieścić albo zejść pod nazwę.
+  await s.fill("textbox", "Dzienny cel słów", "100000");
+  await s.fill("textbox", "Tygodniowy cel słów", "1000000");
+  await s.fill("textbox", "Miesięczny cel słów", "987654");
+  await s.page.keyboard.press("Enter");
+  await settle(s.page, 300);
+  await s.check("największe cele w ustawieniach", { end: true });
+  await s.go("#/");
+  await s.check("Dziś: długie liczby celów");
+  await s.go("#/statystyki");
+  await s.page.locator('[data-testid="stats-goals"]').evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await s.check("statystyki: długie liczby celów");
+});
+
+await scene("dni-wolne", "#/ustawienia/pisanie", async (s) => {
+  // Dzisiejszy dzień tygodnia staje się dniem wolnym, żeby strona Dziś i statystyki pokazały ten stan.
+  const names = ["niedziela", "poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota"];
+  const today = names[await s.page.evaluate(() => new Date().getDay())];
+  if (today !== "niedziela") await s.tap("button", today);
+  await s.page.locator('[aria-label="Dni wolne od pisania"]').evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await s.check("dzisiejszy dzień wolny w ustawieniach");
+  await s.go("#/");
+  await s.check("Dziś: dzień wolny");
+  await s.go("#/statystyki");
+  await s.page.locator('[data-testid="stats-goals"]').evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await s.check("statystyki: dzień wolny w celach");
+  // Siódmy dzień wolny: odmowa z powodem w komunikacie u dołu ekranu.
+  await s.go("#/ustawienia/pisanie");
+  for (const name of names) {
+    const item = s.page.getByRole("button", { name, exact: true });
+    if ((await item.getAttribute("aria-pressed")) !== "true") await item.tap();
+  }
+  await settle(s.page, 300);
+  await s.page.locator('[aria-label="Dni wolne od pisania"]').evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await s.check("siódmy dzień wolny: odmowa");
+});
+
+await scene("limit-tekstu", "#/w/latarnik", async (s) => {
+  await s.check("stopka z limitem jednej strony");
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Szczegóły tekstu");
+  await s.check("szczegóły z limitem", { end: true });
+  // Limit mniejszy niż tekst: stopka mówi o przekroczeniu słowami.
+  await s.page.locator("#work-limit").fill("90");
+  await s.page.locator("#work-limit-unit").tap();
+  await settle(s.page, 300);
+  await s.check("lista jednostek limitu");
+  await s.tap("option", "słowa");
+  await s.tap("button", "Zapisz");
+  await s.check("stopka: limit przekroczony");
+  // Największy limit i najdłuższe liczby, jakie stopka może pokazać.
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Szczegóły tekstu");
+  await s.page.locator("#work-limit").fill("1999999");
+  await s.page.locator("#work-limit-unit").tap();
+  await settle(s.page, 300);
+  await s.tap("option", "znaki ze spacjami");
+  await s.tap("button", "Zapisz");
+  await s.check("stopka: największy limit");
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Szczegóły tekstu");
+  await s.page.locator("#work-limit").fill("0");
+  await s.tap("button", "Zapisz");
+  await s.check("szczegóły: zły limit i powód");
+});
+
+await scene("prog-wydatkow", "#/ustawienia/claude", async (s) => {
+  const field = "Miesięczny próg wydatków na Claude w dolarach";
+  const amount = (value) => value.toFixed(2).replace(".", ",");
+  // Koszt miesiąca w wersji pokazowej zależy od dnia, więc próg liczy się z kwoty na ekranie: dwa centy ponad
+  // nią dają stan „blisko progu”, a jedno zapytanie (korekta kosztuje tu ponad trzy centy) go przekracza.
+  // W pierwszych dniach miesiąca, zanim przykładowe zużycie urośnie, przed zapytaniem ostrzeżenia nie będzie.
+  const spent = await s.page.evaluate(() => Number((document.body.textContent.match(/(\d+,\d\d)\sUSD\s·/)?.[1] ?? "0").replace(",", ".")));
+  await s.fill("textbox", field, amount(spent + 0.02));
+  await s.page.keyboard.press("Enter");
+  await settle(s.page, 300);
+  await s.check("próg tuż nad kosztem miesiąca", { end: true });
+  await s.go("#/statystyki");
+  await s.tap("radio", "Claude");
+  await s.check("statystyki Claude: blisko progu");
+  await s.go("#/szukaj");
+  await s.check("wyszukiwanie: notka o progu nad wynikami");
+  await s.go("#/w/latarnik");
+  await s.tap("button", "Korekta");
+  await s.check("korekta: ostrzeżenie przed wysłaniem");
+  await s.tap("button", "Sprawdź tekst");
+  await settle(s.page, 2500);
+  await s.check("korekta: próg przekroczony i komunikat u dołu");
+  // Największy próg, jaki przyjmuje aplikacja, i odmowa z powodem.
+  await s.go("#/ustawienia/claude");
+  await s.fill("textbox", field, "100000");
+  await s.page.keyboard.press("Enter");
+  await settle(s.page, 300);
+  await s.check("największy próg", { end: true });
+  await s.fill("textbox", field, "0");
+  await s.page.keyboard.press("Enter");
+  await settle(s.page, 300);
+  await s.check("zły próg: powód w komunikacie", { end: true });
+});
+
+await scene("czas-pisania", "#/statystyki", async (s) => {
+  const panel = (id) => s.page.locator(`[data-testid="${id}"]`).evaluate((element) => element.closest("section").scrollIntoView({ block: "start" }));
+  // 30 dni: pomiar zaczyna się w trakcie okresu, więc panel mówi, od którego dnia czas się liczy.
+  await panel("stats-time");
+  await s.check("30 dni: czas, tempo i wykres od pierwszego dnia pomiaru");
+  // Zestawienie dzień po dniu: kolumna czasu z kreską tam, gdzie nikt nie mierzył.
+  await s.tap("radio", "Dzień");
+  await s.page.getByRole("radio", { name: "Dzień", exact: true }).evaluate((element) => element.closest("section").scrollIntoView({ block: "start" }));
+  await s.check("zestawienie z kolumną czasu");
+  // Cała historia: te same liczby, wykres dalej tylko od dnia pomiaru.
+  await s.tap("radio", "Całość");
+  await panel("stats-time");
+  await s.check("całość: wykres od dnia pomiaru");
+  // Zbiór, w którym nikt nie mierzył czasu: jedno zdanie zamiast zer.
+  await s.tap("combobox", "Zbiór");
+  await s.tap("option", "Sennik");
+  await panel("time-empty");
+  await s.check("zbiór bez pomiaru");
+});
+
+await scene("podsumowanie-roku", "#/statystyki", async (s) => {
+  const year = await s.page.evaluate(() => new Date().getFullYear());
+  // Lista lat w statystykach, potem rok bieżący: kafle, wykres miesięcy i zbiory.
+  await s.page.locator('[data-testid="stats-years"]').evaluate((element) => element.closest("section").scrollIntoView({ block: "center" }));
+  await s.check("statystyki: lata do otwarcia");
+  await s.tap("link", `Podsumowanie roku ${year}`);
+  await s.check("rok bieżący: kafle");
+  await s.check("rok bieżący: wykres i zbiory", { end: true });
+  // Lista lat w nagłówku i rok, w którym nic nie powstało.
+  await s.tap("combobox", "Rok");
+  await s.check("lista lat");
+  await s.page.keyboard.press("Escape");
+  await s.go("#/statystyki/1999");
+  await s.check("rok bez pisania");
+  await s.go(`#/statystyki/${year + 3}`);
+  await s.check("rok, który nie nadszedł");
+});
+
+await scene("eksport-csv", "#/statystyki", async (s) => {
+  const panel = (id) => s.page.locator(`[data-testid="${id}"]`).evaluate((element) => element.closest("section").scrollIntoView({ block: "center" }));
+  // Plik dla arkusza stoi na końcu statystyk pisania; po zapisaniu komunikat mówi, jak plik się nazywa.
+  await panel("csv-writing");
+  await s.check("plik z pisaniem");
+  await s.tap("button", "Pobierz plik CSV");
+  await s.check("komunikat z nazwą pliku");
+  // Zbiór i urządzenie naraz: najdłuższe zdanie o tym, co trafi do pliku.
+  await s.tap("combobox", "Zbiór");
+  await s.tap("option", "Poranne strony");
+  await s.tap("combobox", "Urządzenie");
+  await s.tap("option", "iPhone");
+  await panel("csv-writing");
+  await s.check("plik z jednego zbioru i urządzenia");
+  // Teczka, w której od dwóch tygodni nic nie powstało: przycisk nieczynny i powód obok.
+  await s.tap("combobox", "Zbiór");
+  await s.tap("option", "Pomysły");
+  await s.tap("radio", "7 dni");
+  await panel("csv-writing");
+  await s.check("nie ma czego zapisać");
+  // Drugi plik: zużycie Claude.
+  await s.tap("radio", "Claude");
+  await s.tap("radio", "30 dni");
+  await panel("csv-claude");
+  await s.check("plik ze zużyciem Claude");
+});
+
+await scene("przypomnienie", "#/ustawienia/pisanie", async (s) => {
+  const field = s.page.getByLabel("Godzina przypomnienia");
+  const show = () => field.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  // Bez godziny: puste pole, nieczynny przycisk i zdanie o tym, co zrobić.
+  await show();
+  await s.check("bez godziny: przycisk nieczynny");
+  await field.fill("07:30");
+  await settle(s.page, 300);
+  await show();
+  await s.check("godzina wybrana");
+  await s.tap("button", "Pobierz plik kalendarza");
+  await s.check("komunikat z nazwą pliku");
+  // Komunikat zasłania to, co pod nim, dopóki nie zniknie: dalszy stan mierzy się już bez niego. Przycisk
+  // szukany jest po atrybucie, bo otwarte okno ustawień chowa resztę strony przed wyszukiwaniem po roli.
+  await s.page.locator('[data-notice] button[aria-label="Zamknij komunikat"]').tap({ timeout: 4000 });
+  await settle(s.page, 300);
+  // Sześć dni wolnych: najdłuższe zdanie o tym, kiedy plik przypomni. Niedziela, wolna w przykładowej
+  // bibliotece, schodzi pierwsza: z nią szósty dzień byłby siódmym, a tego aplikacja nie przyjmuje.
+  for (const name of ["niedziela", "poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota"]) {
+    const item = s.page.getByRole("button", { name, exact: true });
+    const pressed = (await item.getAttribute("aria-pressed")) === "true";
+    if (pressed !== (name !== "niedziela")) await item.tap();
+  }
+  await settle(s.page, 300);
+  await show();
+  await s.check("sześć dni wolnych: najdłuższe zdanie", { end: true });
+});
+await scene("przypomnienie-zapamietane", "#/ustawienia/pisanie", async (s) => {
+  // Godzina wybrana wcześniej na tym urządzeniu wraca po otwarciu aplikacji.
+  await s.page.getByLabel("Godzina przypomnienia").evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await s.check("godzina z pamięci urządzenia");
+}, { storage: { "skryba.prefs": JSON.stringify({ reminder: "21:05" }) } });
+
 // --- Komunikaty i stany szczególne ------------------------------------------------------------------------------
 await scene("komunikat-w-tekscie", "#/w/sen1", async (s) => {
   await s.tap("button", "Więcej działań");

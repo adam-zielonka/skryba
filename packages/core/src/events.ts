@@ -23,6 +23,16 @@ export type WorkStatus = "idea" | "draft" | "revision" | "done";
 /** Miejsce tekstu w książce: rękopis, notatki (postacie, miejsca, research) albo odłożone fragmenty. */
 export type WorkRole = "manuscript" | "note" | "cut";
 
+/** W czym liczy się limit długości tekstu: słowa, znaki ze spacjami albo strony znormalizowane (po 1800 znaków). */
+export type LimitUnit = "words" | "chars" | "pages";
+
+/** Limit długości jednego tekstu, na przykład z regulaminu konkursu. */
+export interface WorkLimit {
+  /** Słowa i znaki to liczba całkowita; strony mogą mieć jedno miejsce po przecinku. */
+  count: number;
+  unit: LimitUnit;
+}
+
 /** Pozycja konspektu książki: rozdział (utwór) albo nagłówek części. */
 export type OutlineItem = { work: string } | { part: string; id: string };
 
@@ -70,6 +80,12 @@ export interface EventPayloads {
     text: string;
     origin: Origin;
     note?: string;
+    /**
+     * Czas pisania od poprzedniego zapisu z tego widoku edytora, w pełnych sekundach: tylko chwile, w których
+     * autor naprawdę pisał (dłuższa przerwa się nie liczy). Niosą go wyłącznie wersje pisane w edytorze;
+     * brak pola znaczy „nie mierzono”, nie „zero”.
+     */
+    seconds?: number;
   };
   "work.updated": {
     workId: string;
@@ -85,6 +101,8 @@ export interface EventPayloads {
     time?: string | null;
     /** Miejsce pisania; null albo pusty tekst je usuwa. */
     place?: string | null;
+    /** Limit długości tekstu; null go znosi. Niczego nie blokuje: edytor tylko pokazuje, ile zostało. */
+    limit?: WorkLimit | null;
   };
   "work.trashed": {
     workId: string;
@@ -172,6 +190,20 @@ export interface EventPayloads {
   "prefs.set": {
     /** Ile słów dziennie autor chce pisać; null wyłącza cel. */
     dailyGoal?: number | null;
+    /** Ile słów autor chce napisać w tygodniu, od poniedziałku do niedzieli; null wyłącza cel. */
+    weeklyGoal?: number | null;
+    /** Ile słów autor chce napisać w miesiącu kalendarzowym; null wyłącza cel. */
+    monthlyGoal?: number | null;
+    /**
+     * Dni tygodnia, w które autor nie planuje pisać: 0 to poniedziałek, 6 niedziela. Całość zastępuje
+     * poprzedni wybór; null albo pusta lista znosi dni wolne. Przynajmniej jeden dzień zostaje na pisanie.
+     */
+    freeDays?: number[] | null;
+    /**
+     * Miesięczny próg wydatków na Claude w dolarach, tak jak koszt w `ai.used`; null go wyłącza.
+     * To ostrzeżenie, nie blokada: serwer niczego z jego powodu nie odmawia.
+     */
+    aiBudget?: number | null;
     /**
      * Model i głębokość rozumowania Claude. Całość zastępuje poprzedni wybór;
      * null wraca do modelu z konfiguracji serwera i namysłu dobranego do zadania.

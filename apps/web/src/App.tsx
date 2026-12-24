@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type ShelfKind, entryOf, shelfViews } from "@skryba/core";
+import { type ShelfKind, aiBudget, entryOf, shelfViews } from "@skryba/core";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { CaptureSheet } from "./components/Capture.tsx";
@@ -10,6 +10,8 @@ import { Overlay, OverlayHeader } from "./components/Overlay.tsx";
 import { WorkView } from "./components/WorkView.tsx";
 import { NewShelfDialog } from "./components/shelf.tsx";
 import { Hint, Spinner } from "./components/ui.tsx";
+import { today } from "./lib/actions.ts";
+import { announceBudget } from "./lib/budget.ts";
 import { forgetPlace, lastPlace, rememberPlace } from "./lib/place.ts";
 import { applePlatform } from "./lib/platform.ts";
 import { type Route, closeOverlay, currentRoute, go, href, isOverlay, replaceRoute, useRoute } from "./lib/router.ts";
@@ -148,6 +150,11 @@ export function App() {
     if (state.ready) warmSearch();
   }, [state.ready]);
 
+  // O progu wydatków na Claude urządzenie mówi raz na poziom i miesiąc, gdy tylko zobaczy, że koszt do niego doszedł.
+  useEffect(() => {
+    if (state.ready) announceBudget(aiBudget(state.library, today()));
+  }, [state.ready, state.library]);
+
   // Komunikaty znikają same; dłuższe zostają dłużej. Te o czymś, czego nie da się powtórzyć, czekają na zamknięcie.
   const notice = state.notice;
   useEffect(() => {
@@ -273,7 +280,7 @@ export function App() {
           }}
         >
           {address.name === "settings" && <SettingsView section={address.section ?? null} library={state.library} shelves={shelves} onClose={() => closeOverlay(route)} />}
-          {address.name === "stats" && <StatsView library={state.library} shelves={shelves} onClose={() => closeOverlay(route)} />}
+          {address.name === "stats" && <StatsView library={state.library} shelves={shelves} year={address.year ?? null} onClose={() => closeOverlay(route)} />}
           {address.name === "search" && <SearchView initial={address.query ?? ""} library={state.library} shelves={shelves} onClose={() => closeOverlay(route)} />}
         </ErrorBoundary>
         <CommandPalette open={searching} onOpenChange={setSearching} library={state.library} shelves={shelves} />

@@ -1,7 +1,7 @@
-import type { AnyDraftEvent, BlobRef, CaptureKind, EventType, Origin, OutlineItem, ShelfGoal, ShelfKind, WorkRole, WorkStatus } from "./events.ts";
+import type { AnyDraftEvent, BlobRef, CaptureKind, EventType, Origin, OutlineItem, ShelfGoal, ShelfKind, WorkLimit, WorkRole, WorkStatus } from "./events.ts";
 import { type AiPrefs, aiPrefsError, cleanAiPrefs } from "./assistant.ts";
 import { CLIENT_EVENT_TYPES } from "./events.ts";
-import { countWords, isBlankWork, isClockTime, isIsoDate, isIsoInstant, rememberWords, wordsOf } from "./text.ts";
+import { countWords, isBlankWork, isClockTime, isIsoDate, isIsoInstant, limitError, rememberWords, wordsOf } from "./text.ts";
 
 export interface Work {
   id: string;
@@ -25,6 +25,8 @@ export interface Work {
   time?: string;
   /** Miejsce pisania. */
   place?: string;
+  /** Limit długości, do którego autor chce się zmieścić. */
+  limit?: WorkLimit;
   /** Ustawione, gdy dwa urządzenia zapisały różne wersje z tej samej podstawy. */
   conflict?: { revisionId: string; otherRevisionId: string };
 }
@@ -93,6 +95,8 @@ export interface ActivityEntry {
   added: number;
   removed: number;
   saves: number;
+  /** Czas pisania w edytorze, w sekundach. Brak pola znaczy, że w tej godzinie nikt go nie mierzył. */
+  seconds?: number;
 }
 
 /** Zużycie API w jednej godzinie, w podziale na rodzaj pomocy i model. */
@@ -109,6 +113,13 @@ export interface AiEntry {
 /** Ustawienia autora wspólne dla wszystkich urządzeń. */
 export interface Prefs {
   dailyGoal?: number;
+  /** Cel na tydzień (od poniedziałku) i na miesiąc kalendarzowy, w słowach. */
+  weeklyGoal?: number;
+  monthlyGoal?: number;
+  /** Dni tygodnia bez planowanego pisania, rosnąco: 0 to poniedziałek, 6 niedziela. Brak pola: nie ma dni wolnych. */
+  freeDays?: number[];
+  /** Miesięczny próg wydatków na Claude w dolarach, z dokładnością do centa. Brak pola: progu nie ma. */
+  aiBudget?: number;
   /** Wybór modelu i namysłu Claude; brak oznacza ustawienia domyślne. */
   ai?: AiPrefs;
 }
@@ -151,7 +162,20 @@ function hourOf(at: string): string {
   return Number.isNaN(time) ? at.slice(0, 13) : new Date(time).toISOString().slice(0, 13);
 }
 
-function withActivity(lib: Library, event: AnyDraftEvent, workId: string, origin: Origin, delta: number): Library["activity"] {
+/** Najdłuższy czas pisania, jaki niesie jedna wersja: doba. */
+export const MAX_WRITING_SECONDS = 86_400;
+
+/**
+ * Czas pisania z wersji, tak jak wchodzi do śladu. Liczy się tylko przy wersji pisanej w edytorze: import,
+ * zapisek, poprawka Claude i przywrócona wersja nie są chwilą pisania, choćby zdarzenie niosło to pole.
+ * Dziennik sprzed tej wersji serwera mógł przyjąć dowolną wartość, więc zła liczy się jak brak.
+ */
+function writingSeconds(origin: Origin, seconds: unknown): number {
+  if (origin !== "editor" || typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 1) return 0;
+  return Math.min(MAX_WRITING_SECONDS, Math.floor(seconds));
+}
+
+function withActivity(lib: Library, event: AnyDraftEvent, workId: string, origin: Origin, delta: number, seconds = 0): Library["activity"] {
   const hour = hourOf(event.at);
   const month = hour.slice(0, 7);
   const key = `${hour}|${workId}|${event.device}|${origin}`;
@@ -162,6 +186,7 @@ function withActivity(lib: Library, event: AnyDraftEvent, workId: string, origin
     added: prev.added + Math.max(0, delta),
     removed: prev.removed + Math.max(0, -delta),
     saves: prev.saves + 1,
+    ...(seconds > 0 ? { seconds: (prev.seconds ?? 0) + seconds } : {}),
   };
   return { ...lib.activity, [month]: { ...bucket, [key]: next } };
 }
@@ -172,6 +197,12 @@ const MAX_NOTE = 4000;
 const MAX_ID = 200;
 const MAX_BLOBS = 500;
 const MAX_TAGS = 500;
+/** Największy cel dzienny oraz tygodniowy i miesięczny, w słowach. */
+export const MAX_DAILY_GOAL = 100_000;
+export const MAX_GOAL = 1_000_000;
+/** Granice miesięcznego progu wydatków na Claude, w dolarach. */
+export const MIN_AI_BUDGET = 0.01;
+export const MAX_AI_BUDGET = 100_000;
 const KINDS: readonly string[] = ["book", "journal", "collection"];
 const STATUSES: readonly string[] = ["idea", "draft", "revision", "done"];
 const ROLES: readonly string[] = ["manuscript", "note", "cut"];
@@ -262,6 +293,10 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       if (p.baseRevisionId !== null && p.baseRevisionId !== undefined && !isString(p.baseRevisionId, MAX_ID)) return "Zła wersja wyjściowa.";
       if (!ORIGINS.includes(p.origin)) return "Nieznane pochodzenie wersji.";
       if (!isOptionalString(p.note, MAX_NOTE)) return "Za długi opis wersji albo źródła.";
+      // Pole wolno pominąć (starsze urządzenia, import, zapiski); odrzucana jest tylko wartość, która nie jest czasem.
+      if (p.seconds !== undefined && !(Number.isInteger(p.seconds) && p.seconds >= 0 && p.seconds <= MAX_WRITING_SECONDS)) {
+        return "Czas pisania to pełne sekundy, od 0 do 86 400.";
+      }
       return null;
     }
     case "work.updated": {
@@ -278,6 +313,7 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       if (p.role !== undefined && !ROLES.includes(p.role)) return "Nieznane miejsce w książce.";
       if (p.time !== undefined && p.time !== null && !isClockTime(p.time)) return "Godzina ma postać GG:MM.";
       if (p.place !== undefined && p.place !== null && (typeof p.place !== "string" || p.place.length > MAX_TITLE)) return "Za długa nazwa miejsca.";
+      if (p.limit !== undefined && p.limit !== null) return limitError(p.limit);
       return null;
     }
     case "shelf.set": {
@@ -381,7 +417,19 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
     }
     case "prefs.set": {
       const goal = event.payload.dailyGoal;
-      if (goal !== undefined && goal !== null && (!Number.isInteger(goal) || goal < 1 || goal > 100_000)) return "Dzienny cel to liczba słów od 1 do 100 000.";
+      if (goal !== undefined && goal !== null && (!Number.isInteger(goal) || goal < 1 || goal > MAX_DAILY_GOAL)) return "Dzienny cel to liczba słów od 1 do 100 000.";
+      for (const [name, value] of [["Tygodniowy", event.payload.weeklyGoal], ["Miesięczny", event.payload.monthlyGoal]] as const) {
+        if (value !== undefined && value !== null && (!Number.isInteger(value) || value < 1 || value > MAX_GOAL)) return `${name} cel to liczba słów od 1 do 1 000 000.`;
+      }
+      const free = event.payload.freeDays;
+      if (free !== undefined && free !== null) {
+        if (!Array.isArray(free) || free.some((day) => !Number.isInteger(day) || day < 0 || day > 6) || new Set(free).size !== free.length) return "Dni wolne to dni tygodnia, każdy najwyżej raz.";
+        if (free.length > 6) return "Przynajmniej jeden dzień tygodnia musi zostać dniem pisania.";
+      }
+      const budget = event.payload.aiBudget;
+      if (budget !== undefined && budget !== null && (typeof budget !== "number" || !Number.isFinite(budget) || budget < MIN_AI_BUDGET || budget > MAX_AI_BUDGET)) {
+        return "Miesięczny próg wydatków na Claude to kwota od 0,01 do 100 000 dolarów.";
+      }
       const ai = event.payload.ai;
       if (ai !== undefined && ai !== null) return aiPrefsError(ai);
       return null;
@@ -443,7 +491,11 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
       };
       const count = countWords(p.text);
       rememberWords(work, count);
-      return { ...lib, works: { ...lib.works, [work.id]: work }, activity: withActivity(lib, event, work.id, p.origin, count - wordsOf(previous)) };
+      return {
+        ...lib,
+        works: { ...lib.works, [work.id]: work },
+        activity: withActivity(lib, event, work.id, p.origin, count - wordsOf(previous), writingSeconds(p.origin, p.seconds)),
+      };
     }
     case "work.updated": {
       const p = event.payload;
@@ -458,6 +510,7 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         ...(p.role !== undefined ? { role: p.role === "manuscript" ? undefined : p.role } : {}),
         ...(p.time !== undefined ? { time: p.time ?? undefined } : {}),
         ...(p.place !== undefined ? { place: p.place?.trim() || undefined } : {}),
+        ...(p.limit !== undefined ? { limit: p.limit ? { count: p.limit.count, unit: p.limit.unit } : undefined } : {}),
       }));
     }
     case "shelf.set": {
@@ -574,9 +627,18 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
       });
     case "prefs.set": {
       const prefs: Prefs = { ...lib.prefs };
-      const goal = event.payload.dailyGoal;
-      if (goal === null) delete prefs.dailyGoal;
-      else if (goal !== undefined) prefs.dailyGoal = goal;
+      for (const name of ["dailyGoal", "weeklyGoal", "monthlyGoal"] as const) {
+        const goal = event.payload[name];
+        if (goal === null) delete prefs[name];
+        else if (goal !== undefined) prefs[name] = goal;
+      }
+      const free = event.payload.freeDays;
+      if (free === null || (Array.isArray(free) && free.length === 0)) delete prefs.freeDays;
+      else if (Array.isArray(free)) prefs.freeDays = [...free].sort((a, b) => a - b);
+      const budget = event.payload.aiBudget;
+      if (budget === null) delete prefs.aiBudget;
+      // Próg trzymany w centach: tyle pokazuje interfejs, więc tyle też porównuje się z kosztem.
+      else if (budget !== undefined) prefs.aiBudget = Math.round(budget * 100) / 100;
       const ai = event.payload.ai;
       if (ai !== undefined) {
         const next = ai === null ? {} : cleanAiPrefs(ai);

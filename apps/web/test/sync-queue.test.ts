@@ -125,6 +125,50 @@ test("autozapisy bez sieci sklejają się w jedną wersję, ale nie przez inne z
   }
 });
 
+test("sklejone autozapisy sumują czas pisania, a wersja, która nie ustąpiła, zostaje przy swoim", async () => {
+  const server = fakeServer();
+  const link = server.client();
+  const sync = new Sync(link.backend);
+  await sync.start();
+  const times = () =>
+    (sync as unknown as { pending: AnyDraftEvent[] }).pending.flatMap((event) => (event.type === "work.revised" ? [`${event.payload.revisionId}:${event.payload.seconds ?? "-"}`] : []));
+  const write = (revisionId: string, text: string, seconds?: number, origin: "editor" | "ai" = "editor") =>
+    expect(sync.dispatch("work.revised", { ...revised("w1", revisionId, headOf(sync, "w1"), text, origin), ...(seconds === undefined ? {} : { seconds }) })).toBeNull();
+  const measured = (library: ReturnType<typeof server.library>) =>
+    Object.values(library.activity)
+      .flatMap((bucket) => Object.values(bucket))
+      .reduce((sum, entry) => sum + (entry.seconds ?? 0), 0);
+
+  sync.dispatch("work.created", created("w1", "Brzeg", ""));
+  write("r1", "Raz.", 20);
+  write("r2", "Raz. Dwa.", 35);
+  // autozapis bez czasu (wklejony akapit) nie gubi tego, co niosły poprzednie
+  write("r3", "Raz. Dwa. Trzy.");
+  expect(times()).toEqual(["r3:55"]);
+  // kopia biblioteki na urządzeniu liczy czas każdej wersji raz, także tej, która ustąpiła następnej
+  expect(measured(sync.getState().library)).toBe(55);
+
+  // wersja z poprawkami Claude jest osobna i czasu nie niesie; autozapis po niej zaczyna od własnego
+  write("r4", "Raz, dwa, trzy.", undefined, "ai");
+  write("r5", "Raz, dwa, trzy. Cztery.", 12);
+  expect(times()).toEqual(["r3:55", "r4:-", "r5:12"]);
+
+  // wersja zapisana na życzenie nie ustępuje następnej: obie zostają przy swoim czasie
+  sync.keepLast();
+  write("r6", "Raz, dwa, trzy. Cztery. Pięć.", 7);
+  expect(times()).toEqual(["r3:55", "r4:-", "r5:12", "r6:7"]);
+
+  // suma nie przekracza doby, bo dłuższego czasu serwer by nie przyjął, a odmowa zabrałaby całą wersję
+  write("r7", "Raz, dwa, trzy. Cztery. Pięć. Sześć.", 86_399);
+  expect(times().at(-1)).toBe("r7:86400");
+
+  link.hello();
+  await drained(sync, link);
+  expect(server.refusals).toEqual([]);
+  expect(measured(server.library())).toBe(55 + 12 + 86_400);
+  expect(measured(sync.getState().library)).toBe(55 + 12 + 86_400);
+});
+
 test("plik, który chwilowo nie doszedł, zatrzymuje tylko swój zapisek: reszta kolejki idzie, a dopisek czeka na swoją kolej", async () => {
   const server = fakeServer();
   const link = server.client();
@@ -945,7 +989,7 @@ test("kopia zapisana przez starszą wersję aplikacji działa od razu, a po poł
   expect(server.state.snapshots).toBe(1);
   expect(sync.getState().library.captures.c1?.status).toBe("ready");
   await sync.saved();
-  expect(disk.data.get("skryba.snapshot")).toMatchObject({ seq: 3, schema: 3 });
+  expect(disk.data.get("skryba.snapshot")).toMatchObject({ seq: 3, schema: 4 });
 
   // kopia w bieżącym układzie nie prosi o migawkę przy każdym otwarciu
   const again = server.client(false);

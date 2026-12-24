@@ -32,9 +32,16 @@ A job is `{ "name", "hash", "w", "h", "dark", "prefs", "steps" }`:
   headers, 360×740.
 - `prefs` presets device settings (palette, editor font and size).
 - `steps` run in order: `{ "click": "accessible name", "role": "button" }`
-  (toggle items are `radio`, tabs are `tab`), `{ "files": "css selector",
-  "path": "file" }` for file inputs, `{ "hover": "css selector" }`,
-  `{ "scroll": "css selector", "y": 800 }`, `{ "wait": 3000 }`.
+  (toggle items are `radio`, tabs are `tab`), `{ "fill": "css selector",
+  "text": "5" }` (types into a field and leaves it, because settings fields
+  save on leaving), `{ "files": "css selector", "path": "file" }` for file
+  inputs, `{ "hover": "css selector" }`,
+  `{ "scroll": "css selector", "y": 800 }`, `{ "into": "css selector" }`
+  (scrolls that element to the middle of the screen, whatever container holds
+  it: the settings and statistics windows have two scrolling areas, so a
+  container selector easily picks the wrong one), `{ "go": "#/statystyki" }`
+  (moves to another route without reloading, so what earlier steps changed in
+  the demo library stays), `{ "wait": 3000 }`.
 
 Each line of output says whether the page overflows horizontally and whether
 the console reported errors; the exit code is non-zero when either happened.

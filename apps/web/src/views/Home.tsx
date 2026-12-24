@@ -1,10 +1,11 @@
 import { BookOpenText, CalendarDays, ChartColumn, Flame, FolderOpen, Inbox, PenLine, Plus, Search, Settings } from "lucide-react";
 import { useMemo } from "react";
-import { type Library, type ShelfView, type Work, excerpt, goalProgress, manuscript, onThisDay, streaks } from "@skryba/core";
+import { type Library, type ShelfView, type Work, excerpt, goalProgress, manuscript, onThisDay, streaks, writingGoals } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Progress } from "@/components/ui/progress";
 import { Page, PageHeader, SectionTitle, StatusBadge } from "../components/bits.tsx";
+import { GoalMeter, wordsCount } from "../components/goals.tsx";
 import { createWork, today } from "../lib/actions.ts";
 import { formatRelative, plural, pluralForm } from "../lib/history.ts";
 import { formatLongDate, formatNumber, tintOf, titleOf } from "../lib/meta.ts";
@@ -41,42 +42,57 @@ export function BookCard({ shelf, library }: { shelf: ShelfView; library: Librar
   );
 }
 
-/** Dzisiejszy dorobek, dzienny cel i seria; prowadzi do statystyk. */
+/**
+ * Dzisiejszy dorobek, cele i seria; prowadzi do statystyk. Cel dzienny stoi w pierwszym wierszu, przy
+ * dzisiejszych słowach; tygodniowy i miesięczny pod spodem, obok siebie, a na telefonie jeden pod drugim.
+ * Cel, którego autor nie ustawił, nie zajmuje miejsca. W dzień wolny miejsce celu dziennego zajmuje zdanie
+ * o dniu wolnym, także gdy coś już dziś powstało: te słowa liczą się do serii, tygodnia i miesiąca.
+ */
 function TodayStrip({ library }: { library: Library }) {
   const date = today();
   const run = useMemo(() => streaks(library, date), [library, date]);
-  const goal = library.prefs.dailyGoal;
+  const goals = useMemo(() => writingGoals(library, date), [library, date]);
   if (!run.firstDay) return null;
-  const percent = goal ? Math.min(100, Math.round((run.today / goal) * 100)) : 0;
+  const day = goals.day;
   return (
-    <a
-      href={href({ name: "stats" })}
-      aria-label="Dzisiejsze pisanie i statystyki"
-      className="card flex flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3 transition-colors hover:border-ring/60 hover:bg-accent/40"
-    >
-      <div>
-        <p className="text-xs text-muted-foreground">Dziś napisane</p>
-        <p className="text-lg leading-tight font-semibold">
-          {formatNumber(run.today)} <span className="text-sm font-normal text-muted-foreground">{pluralForm(run.today, "słowo", "słowa", "słów")}</span>
-        </p>
-      </div>
-      {goal ? (
-        <div className="flex min-w-40 flex-1 flex-col gap-1.5">
-          <Progress value={percent} aria-label={`Dzienny cel: ${percent}%`} />
-          <p className="text-xs text-muted-foreground">
-            {percent >= 100 ? "Cel na dziś osiągnięty" : `${percent}% dziennego celu`} · {formatNumber(goal)} słów
+    <a href={href({ name: "stats" })} aria-label="Dzisiejsze pisanie i statystyki" className="card flex flex-col gap-3 px-4 py-3 transition-colors hover:border-ring/60 hover:bg-accent/40">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+        <div>
+          <p className="text-xs text-muted-foreground">Dziś napisane</p>
+          <p className="text-lg leading-tight font-semibold">
+            {formatNumber(run.today)} <span className="text-sm font-normal text-muted-foreground">{pluralForm(run.today, "słowo", "słowa", "słów")}</span>
           </p>
         </div>
-      ) : (
-        <span className="flex-1" />
+        {goals.freeToday ? (
+          // Dzień wolny: zamiast niespełnionego celu stoi wprost, że dziś nic nie trzeba.
+          <div className="flex min-w-40 flex-1 flex-col gap-0.5" data-testid="free-day">
+            <p className="text-sm font-medium">Dziś dzień wolny</p>
+            <p className="text-xs text-muted-foreground">{day ? "Cel dzienny dziś nie obowiązuje, a seria się nie przerwie." : "Seria się nie przerwie, nawet jeśli nic nie napiszesz."}</p>
+          </div>
+        ) : day ? (
+          <div className="flex min-w-40 flex-1 flex-col gap-1.5" data-testid="goal-day">
+            <Progress value={day.percent} aria-label={`Dzienny cel: ${day.percent}%`} />
+            <p className="text-xs text-muted-foreground">
+              {day.remaining === 0 ? "Cel na dziś osiągnięty" : `${day.percent}% dziennego celu`} · {wordsCount(day.goal)}
+            </p>
+          </div>
+        ) : (
+          <span className="flex-1" />
+        )}
+        <p className="flex items-center gap-1.5 text-sm">
+          <Flame className={`size-4 ${run.current > 0 ? "text-primary" : "text-muted-foreground"}`} aria-hidden />
+          {run.current > 0 ? `Seria: ${plural(run.current, "dzień", "dni", "dni")}` : "Zacznij serię dziś"}
+        </p>
+        <span className="flex items-center gap-1.5 text-sm font-medium text-primary max-sm:hidden">
+          <ChartColumn className="size-4" aria-hidden /> Statystyki
+        </span>
+      </div>
+      {(goals.week || goals.month) && (
+        <div className="grid grid-cols-1 gap-x-6 gap-y-3 border-t pt-3 sm:grid-cols-2">
+          {goals.week && <GoalMeter id="week" label="Ten tydzień" name="Cel tygodniowy" goal={goals.week} />}
+          {goals.month && <GoalMeter id="month" label="Ten miesiąc" name="Cel miesięczny" goal={goals.month} />}
+        </div>
       )}
-      <p className="flex items-center gap-1.5 text-sm">
-        <Flame className={`size-4 ${run.current > 0 ? "text-primary" : "text-muted-foreground"}`} aria-hidden />
-        {run.current > 0 ? `Seria: ${plural(run.current, "dzień", "dni", "dni")}` : "Zacznij serię dziś"}
-      </p>
-      <span className="flex items-center gap-1.5 text-sm font-medium text-primary max-sm:hidden">
-        <ChartColumn className="size-4" aria-hidden /> Statystyki
-      </span>
     </a>
   );
 }

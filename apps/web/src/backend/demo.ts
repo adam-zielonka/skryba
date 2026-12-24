@@ -290,15 +290,18 @@ function seed(): AnyDraftEvent[] {
     event(ago(DAY * 60), "Mac", "shelf.set", { shelf: "Podróże", kind: "journal", color: "teal" }),
     event(ago(DAY * 60), "Mac", "shelf.set", { shelf: "Codziennik", kind: "journal", color: "amber" }),
     event(ago(DAY * 95), "Mac", "shelf.set", { shelf: "Poranne strony", kind: "journal", color: "olive", description: "Trzy strony zaraz po przebudzeniu, bez poprawiania." }),
-    event(ago(DAY * 60), "Mac", "prefs.set", { dailyGoal: 300 }),
+    // Niedziela jest dniem wolnym: w ustawieniach, w statystykach i raz w tygodniu na stronie Dziś widać, co to zmienia.
+    event(ago(DAY * 60), "Mac", "prefs.set", { dailyGoal: 300, weeklyGoal: 1800, monthlyGoal: 6500, freeDays: [6], aiBudget: 1 }),
     event(ago(DAY * 60), "Mac", "shelf.set", { shelf: "Opowiadania", kind: "collection" }),
     event(ago(DAY * 60), "Mac", "shelf.set", { shelf: "Pomysły", kind: "collection", description: "Zalążki, do których warto wrócić." }),
 
     event(ago(DAY * 9), "Mac", "work.created", { workId: "latarnik", revisionId: "l1", title: "Latarnik", shelf: "Opowiadania", date: null, text: LATARNIK_1, origin: "editor", status: "revision" }),
     event(ago(DAY * 9 - 6), "Mac", "work.revised", { workId: "latarnik", revisionId: "l2", baseRevisionId: "l1", text: LATARNIK_2, origin: "editor" }),
     event(ago(DAY * 9 - 7), "Mac", "revision.labeled", { workId: "latarnik", revisionId: "l2", label: "pierwszy szkic" }),
-    event(ago(60 * 26), "iPhone", "work.revised", { workId: "latarnik", revisionId: "l3", baseRevisionId: "l2", text: LATARNIK_3.replace(" Postawił lampę na podłodze, usiadł na ostatnim, sto dwudziestym stopniu i postanowił, że tym razem nie zapyta o nic.", ""), origin: "editor" }),
-    event(ago(60 * 26 - 4), "iPhone", "work.revised", { workId: "latarnik", revisionId: "l4", baseRevisionId: "l3", text: LATARNIK_3, origin: "editor" }),
+    // Opowiadanie „na konkurs”: limit jednej strony znormalizowanej widać w stopce edytora.
+    event(ago(DAY * 9 - 8), "Mac", "work.updated", { workId: "latarnik", limit: { count: 1, unit: "pages" } }),
+    event(ago(60 * 26), "iPhone", "work.revised", { workId: "latarnik", revisionId: "l3", baseRevisionId: "l2", text: LATARNIK_3.replace(" Postawił lampę na podłodze, usiadł na ostatnim, sto dwudziestym stopniu i postanowił, że tym razem nie zapyta o nic.", ""), origin: "editor", seconds: 560 }),
+    event(ago(60 * 26 - 4), "iPhone", "work.revised", { workId: "latarnik", revisionId: "l4", baseRevisionId: "l3", text: LATARNIK_3, origin: "editor", seconds: 95 }),
     event(ago(DAY * 20), "Mac", "work.created", { workId: "zegarmistrz", revisionId: "z1", title: "Zegarmistrz", shelf: "Opowiadania", date: null, text: MALE, origin: "editor", status: "draft" }),
     event(ago(DAY * 30), "Mac", "work.created", { workId: "tesknota", revisionId: "t1", title: "Latarnia tęsknoty", shelf: "Pomysły", date: null, text: POMYSL, origin: "editor", status: "idea" }),
     event(ago(DAY * 14), "iPhone", "work.created", { workId: "dni", revisionId: "d1", title: "Wypożyczalnia dni", shelf: "Pomysły", date: null, text: POMYSL_2, origin: "capture", note: "Z zapisku (tekst)", status: "idea" }),
@@ -368,6 +371,8 @@ function seed(): AnyDraftEvent[] {
   }
 
   // „Poranne strony”: prawie codzienny wpis z ostatnich trzech miesięcy.
+  // Czas pisania „jest mierzony” dopiero od kilku tygodni, jak po prawdziwej aktualizacji: starsze wpisy go nie mają.
+  const TIMED_DAYS = 24;
   const random = generator(20261221);
   for (let daysAgo = 88; daysAgo >= 0; daysAgo--) {
     const skipped = random() < (daysAgo > 60 ? 0.45 : 0.2) && daysAgo > 3;
@@ -384,22 +389,23 @@ function seed(): AnyDraftEvent[] {
     }
     if (skipped) continue;
     const at = new Date(Math.min(morning.getTime(), now - 20 * 60_000)).toISOString();
-    events.push(
-      event(at, onPhone ? "iPhone" : "Mac", "work.created", {
-        workId: `ps-${daysAgo}`,
-        revisionId: `ps-${daysAgo}-1`,
-        title: "",
-        shelf: "Poranne strony",
-        date: dateOf(daysAgo),
-        text: sentences.join(" "),
-        origin: dictated ? "capture" : "editor",
-        ...(dictated ? { note: "Z zapisku (nagranie)" } : {}),
-      }),
-    );
+    const text = sentences.join(" ");
+    const device = onPhone ? "iPhone" : "Mac";
+    const page = { workId: `ps-${daysAgo}`, revisionId: `ps-${daysAgo}-1`, title: "", shelf: "Poranne strony", date: dateOf(daysAgo) };
+    if (!dictated && daysAgo <= TIMED_DAYS) {
+      // Wpis pisany w edytorze: powstaje pusty, a jego treść przychodzi wersją, która niesie czas pisania.
+      // Tempo zależy od dnia, nie od losowania, żeby reszta przykładu została taka sama.
+      const seconds = Math.round((text.split(" ").length / (700 + ((daysAgo * 37) % 9) * 60)) * 3600);
+      events.push(
+        event(new Date(Date.parse(at) - seconds * 1000).toISOString(), device, "work.created", { ...page, text: "", origin: "editor" }),
+        event(at, device, "work.revised", { workId: page.workId, revisionId: `ps-${daysAgo}-2`, baseRevisionId: page.revisionId, text, origin: "editor", seconds }),
+      );
+      continue;
+    }
+    events.push(event(at, device, "work.created", { ...page, text, origin: dictated ? "capture" : "editor", ...(dictated ? { note: "Z zapisku (nagranie)" } : {}) }));
   }
 
   // Przykładowe zużycie Claude z ostatniego miesiąca.
-  const AI_KINDS: [string, number][] = [["korekta", 0.034], ["słownik", 0.006], ["spójność", 0.052], ["pytanie", 0.021], ["biblioteka", 0.038], ["zdjęcie", 0.043], ["dyktowanie", 0.012]];
   for (let i = 0; i < 26; i++) {
     const [kind, cost] = AI_KINDS[Math.floor(random() * AI_KINDS.length)] ?? ["korekta", 0.03];
     const scale = 0.6 + random() * 0.9;
@@ -429,6 +435,9 @@ function seed(): AnyDraftEvent[] {
 }
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Przykładowy koszt jednego zapytania każdego rodzaju, w dolarach. */
+const AI_KINDS: [string, number][] = [["korekta", 0.034], ["słownik", 0.006], ["spójność", 0.052], ["pytanie", 0.021], ["biblioteka", 0.038], ["zdjęcie", 0.043], ["dyktowanie", 0.012]];
 
 export function createDemoBackend(): Backend {
   let library: Library = emptyLibrary();
@@ -465,6 +474,12 @@ export function createDemoBackend(): Backend {
       time: photo ? (text === PRZEPISANE ? "21:40" : "06:30") : (recorded?.time ?? null),
       reason: "Luźna obserwacja do sprawdzenia, jak inne zapiski, które odkładasz do Pomysłów.",
     });
+  };
+
+  /** Jak prawdziwy serwer: każde zapytanie do Claude zostawia w dzienniku swój koszt, więc statystyki i próg wydatków żyją. */
+  const used = (kind: string) => {
+    const cost = AI_KINDS.find(([name]) => name === kind)?.[1] ?? 0.03;
+    emit("ai.used", { kind, model: "claude-opus-5-6", inputTokens: Math.round(cost * 90_000), outputTokens: Math.round(cost * 14_000), cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: cost });
   };
 
   for (const event of seed()) append(event);
@@ -574,6 +589,7 @@ export function createDemoBackend(): Backend {
 
     async proofread(_workId, text) {
       await delay(1400);
+      used("korekta");
       const suggestions = TYPOS.filter((s) => text.includes(s.original));
       return {
         suggestions,
@@ -586,6 +602,7 @@ export function createDemoBackend(): Backend {
 
     async define(word) {
       await delay(900);
+      used("słownik");
       return {
         lemma: word.toLowerCase(),
         partOfSpeech: "przykład",
@@ -601,6 +618,7 @@ export function createDemoBackend(): Backend {
 
     async coherence(_workId, text) {
       await delay(1800);
+      used("spójność");
       const findings = [];
       if (text.includes("sto dwadzieścia trzy") && text.includes("sto dwudziestym stopniu")) {
         findings.push({
@@ -629,6 +647,7 @@ export function createDemoBackend(): Backend {
 
     async ask() {
       await delay(1200);
+      used("pytanie");
       return {
         answer:
           "To przykładowa odpowiedź wersji pokazowej. W prawdziwej aplikacji Claude odpowiada na pytanie o Twój tekst, cytując jego fragmenty.",
@@ -641,6 +660,7 @@ export function createDemoBackend(): Backend {
       const index = new SearchIndex();
       index.sync(library);
       const passages = findPassages(index, library, [question], { shelves, limit: 4 });
+      used("biblioteka");
       if (passages.length === 0) {
         return { answer: "W bibliotece nie ma fragmentów, które pasowałyby do tego pytania. Spróbuj użyć słów, które mogły paść w tekście.", sources: [], queries: [] };
       }

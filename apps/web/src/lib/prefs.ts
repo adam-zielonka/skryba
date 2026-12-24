@@ -1,9 +1,11 @@
+import { isReminderTime } from "@skryba/core";
 import { useSyncExternalStore } from "react";
 
 /**
  * Ustawienia tego urządzenia: wygląd i skład tekstu w edytorze. Trzymane lokalnie,
  * bo telefon i komputer potrzebują innego rozmiaru pisma. Ustawienia wspólne
- * dla wszystkich urządzeń (np. dzienny cel) żyją w bibliotece.
+ * dla wszystkich urządzeń (np. dzienny cel) żyją w bibliotece. Godzina przypomnienia
+ * o pisaniu też zostaje tutaj: plik kalendarza pobiera się na to urządzenie.
  */
 
 export type Palette = "kasztan" | "atrament" | "mech" | "wrzos" | "morze" | "grafit";
@@ -20,9 +22,11 @@ export interface DevicePrefs {
   spellcheck: boolean;
   /** Polska typografia przy pisaniu: cudzysłowy „ ”, myślniki i wielokropek ze zwykłych znaków klawiatury. */
   typography: boolean;
+  /** Godzina przypomnienia o pisaniu („GG:MM”), którą niesie plik kalendarza; pusty tekst, dopóki autor jej nie wybrał. */
+  reminder: string;
 }
 
-export const DEFAULT_PREFS: DevicePrefs = { palette: "kasztan", font: "serif", size: 18, width: 44, leading: 1.75, spellcheck: true, typography: true };
+export const DEFAULT_PREFS: DevicePrefs = { palette: "kasztan", font: "serif", size: 18, width: 44, leading: 1.75, spellcheck: true, typography: true, reminder: "" };
 
 export const PALETTES: { id: Palette; label: string; light: string; dark: string }[] = [
   { id: "kasztan", label: "Kasztan", light: "#8a3b2a", dark: "#e0a560" },
@@ -62,6 +66,7 @@ function read(): DevicePrefs {
       leading: clamp(stored.leading, LIMITS.leading, DEFAULT_PREFS.leading),
       spellcheck: stored.spellcheck !== false,
       typography: stored.typography !== false,
+      reminder: isReminderTime(stored.reminder) ? stored.reminder.slice(0, 5) : DEFAULT_PREFS.reminder,
     };
   } catch {
     return DEFAULT_PREFS;

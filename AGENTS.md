@@ -110,6 +110,41 @@ Interfejs i komunikaty są po polsku.
   bez godziny — żadna, chyba że zapisek odłożono w dniu wpisu. Nowe pole wyliczane z historii
   i nowy rodzaj zdarzenia wymagają świeżej migawki u klientów ze starszą kopią: podnieś
   `SNAPSHOT_SCHEMA` w `apps/web/src/sync.ts`.
+- Cele pisania są trzy (`dailyGoal`, `weeklyGoal`, `monthlyGoal` w `prefs.set`); `freeDays` to dni tygodnia,
+  w które autor nie planuje pisać (0 = poniedziałek). Liczą je `writingGoals` i `streaks` w `stats.ts`:
+  tydzień od poniedziałku, dni w czasie urządzenia, cała biblioteka bez filtrów widoku. Seria (`runs`) składa
+  się tylko z dni z pisaniem: dzień wolny bez pisania jej nie przerywa i do niej nie wchodzi, więc bez dni
+  wolnych liczby są takie jak dawniej. Siedmiu dni wolnych `validate` nie przyjmuje, a taka lista w starszym
+  dzienniku znaczy „brak dni wolnych” (`freeWeekdays`).
+- Limit tekstu (`Work.limit` z `work.updated`: liczba i jednostka — słowa, znaki ze spacjami albo strony po
+  1800 znaków) liczy `limitState` w `text.ts`, a stopka edytora mówi o nim słowami (`components/limit.tsx`).
+  Limit niczego nie blokuje. Tekst z limitem nie jest pusty (`isBlankWork`), więc nie znika sam.
+- Próg wydatków na Claude (`prefs.aiBudget`, dolary z dokładnością do centa) to ostrzeżenie, nie blokada:
+  serwer niczego nie odmawia. `aiBudget` w `stats.ts` liczy koszt z `ai.used` w miesiącu kalendarzowym
+  urządzenia i poziomy 80% i 100%. Mówią o nim statystyki Claude, ustawienia, `BudgetNote` przy przycisku
+  wysyłki każdego narzędzia Claude (`components/budget.tsx`; nowe narzędzie też ją dostaje) i komunikat,
+  który pada raz na próg, miesiąc, wartość progu i urządzenie (`lib/budget.ts`).
+- Czas pisania: `work.revised` niesie `seconds`, czyli czas, w którym autor naprawdę pisał w tym widoku
+  edytora od poprzedniego zapisu. Edytor mówi w `onChange`, czy zmiana przyszła od autora (`typed`:
+  transakcja z `userEvent`), a `WorkView` sumuje odstępy między takimi zmianami, każdy najwyżej minutowy
+  (`lib/writingtime.ts`). Czas niosą tylko zapisy o pochodzeniu `editor`; przyjęta poprawka Claude go nie
+  zabiera, zostaje dla następnego zapisu z edytora. Autozapisy sklejane w kolejce sumują sekundy (`dispatch`
+  w `sync.ts`). Brak pola znaczy „nie mierzono”, nie zero: statystyki mówią, od którego dnia czas jest
+  liczony (`writingTimeSince`), i nie pokazują zer jako pomiaru.
+- Podsumowanie roku (`yearSummary` w `stats.ts`) ma adres `#/statystyki/<rok>` i jest tym samym oknem
+  statystyk (`StatsView` z `year`). Liczy całą bibliotekę bez filtrów, rok bieżący do dziś, a serię tylko
+  z dni tego roku. Zmiana roku zastępuje adres (`replaceRoute`), więc „wstecz” wraca do statystyk.
+- Pliki dla arkusza robi `packages/core/src/csv.ts`: `csv` (znacznik BOM, średnik, CRLF, przecinek
+  dziesiętny, cudzysłów tam, gdzie trzeba, i apostrof przed tekstem, który arkusz wziąłby za formułę),
+  `writingCsv` (dzień po dniu z zakresem i filtrami widoku; części według źródła dają razem słowa dnia,
+  bo zaokrągla je `roundToTotal` w `stats.ts`) i `aiUsageCsv`. Nowa kolumna idzie przez `csv`, nigdy przez
+  własne sklejanie napisów. Czas w pliku jest pusty przed pierwszym dniem pomiaru.
+- Przypomnienie o pisaniu to plik kalendarza z `packages/core/src/calendar.ts` (`reminderCalendar`): jedno
+  powtarzane zdarzenie z alarmem, CRLF, wiersze łamane po 75 bajtach między znakami, stały `REMINDER_UID`,
+  godzina bez strefy, `RRULE` z `BYDAY` bez dni wolnych. Początek jest pierwszym dniem pisania, w którym
+  godzina jeszcze nie minęła, bo musi sam być jednym z powtórzeń. Godzina to ustawienie urządzenia
+  (`reminder` w `lib/prefs.ts`). Skryba nie wysyła powiadomień: push wymaga usługi i kluczy, czyli decyzji
+  właściciela.
 - Urządzenia dostają zdarzenia w kolejności numerów: `Engine.deliver` kolejkuje to, co słuchacz
   dopisze w trakcie rozsyłania (np. „przepisuję” zaraz po nowym zapisku). Kopia w przeglądarce
   składa je tylko po kolei; numer przed czasem czeka, a zgubioną zmianę naprawia migawka
@@ -183,7 +218,10 @@ Interfejs i komunikaty są po polsku.
   Do Claude idą tylko te fragmenty, nigdy cała biblioteka. Cytat ze źródła jest sprawdzany w tekście
   (`locateQuote`); niedosłowny znika, zostaje wskazanie miejsca.
 - Ustawienia są dwojakie: wspólne dla urządzeń (zdarzenie `prefs.set`, np. dzienny cel)
-  i lokalne dla urządzenia (`apps/web/src/lib/prefs.ts`: paleta, skład tekstu w edytorze).
+  i lokalne dla urządzenia (`apps/web/src/lib/prefs.ts`: paleta, skład tekstu w edytorze, godzina
+  przypomnienia). Lokalne czyta się z pamięci przeglądarki raz, przy wczytaniu modułu (`read`), i ten
+  odczyt łapie własne błędy: stoi więc po wszystkim, czego używa, a tego, że ustawienia naprawdę wracają,
+  pilnuje test w `apps/web/test/reminder.test.tsx`.
 - Miejsce autora też jest lokalne dla urządzenia (`apps/web/src/lib/place.ts`): ostatni widok
   i położenie w ostatnio otwieranych tekstach. Adres strony (`#/…`) zawsze wygrywa; pamięć
   działa tylko, gdy aplikacja startuje bez adresu (ikona na ekranie telefonu, powrót

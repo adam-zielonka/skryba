@@ -1,3 +1,5 @@
+import type { LimitUnit, WorkLimit } from "./events.ts";
+
 const DIACRITICS = /[\u0300-\u036f]/g;
 
 /** Sprowadza tekst do postaci porównywalnej: małe litery, bez polskich znaków. */
@@ -21,6 +23,45 @@ export function countChars(text: string): number {
     if (code === 10 || code === 13) breaks++;
   }
   return text.length - breaks;
+}
+
+export const LIMIT_UNITS: readonly LimitUnit[] = ["words", "chars", "pages"];
+/** Największy limit: tyle znaków przyjmuje jeden tekst, a w stronach — tyle, ile nikt nie napisze. */
+export const MAX_LIMIT = 2_000_000;
+export const MAX_LIMIT_PAGES = 10_000;
+
+/** Powód, dla którego limit jest zły sam w sobie, albo `null`. */
+export function limitError(limit: unknown): string | null {
+  const { count, unit } = (limit !== null && typeof limit === "object" ? limit : {}) as Partial<WorkLimit>;
+  if (!LIMIT_UNITS.includes(unit as LimitUnit)) return "Limit tekstu liczy się w słowach, znakach albo stronach.";
+  if (typeof count !== "number" || !Number.isFinite(count) || count <= 0) return "Limit tekstu to liczba większa od zera.";
+  if (unit === "pages") {
+    // Dziesiąte części strony: tak samo dokładnie objętość pokazuje stopka edytora.
+    if (count > MAX_LIMIT_PAGES || Math.abs(count * 10 - Math.round(count * 10)) > 1e-6) return "Limit w stronach to liczba od 0,1 do 10 000, najwyżej z jednym miejscem po przecinku.";
+    return null;
+  }
+  if (!Number.isInteger(count) || count > MAX_LIMIT) return "Limit w słowach albo znakach to liczba całkowita od 1 do 2 000 000.";
+  return null;
+}
+
+/** Stan tekstu wobec jego limitu. Strony przelicza się na znaki: to w nich widać, ile zostało. */
+export interface LimitState {
+  unit: "words" | "chars";
+  used: number;
+  max: number;
+  /** Ile zostało do limitu; zero, gdy tekst go osiągnął albo przekroczył. */
+  left: number;
+  /** O ile tekst przekracza limit; zero, gdy się w nim mieści (także co do znaku). */
+  over: number;
+  /** Zajęta część limitu w procentach, najwyżej 100; sto dopiero wtedy, gdy limit jest pełny. */
+  percent: number;
+}
+
+export function limitState(limit: WorkLimit, counts: { words: number; chars: number }): LimitState {
+  const unit = limit.unit === "words" ? "words" : "chars";
+  const max = limit.unit === "pages" ? Math.round(limit.count * PAGE_CHARS) : limit.count;
+  const used = unit === "words" ? counts.words : counts.chars;
+  return { unit, used, max, left: Math.max(0, max - used), over: Math.max(0, used - max), percent: max > 0 ? Math.min(100, Math.floor((used / max) * 100)) : 100 };
 }
 
 const counted = new WeakMap<object, number>();
@@ -75,7 +116,7 @@ export function isIsoInstant(value: unknown): value is string {
 
 /**
  * Tekst, w którym nigdy niczego nie było: bez tytułu, bez treści, bez wcześniejszych wersji
- * i bez niczego, co autor wpisał o nim sam (etykiety, streszczenie, godzina, miejsce, etap).
+ * i bez niczego, co autor wpisał o nim sam (etykiety, streszczenie, godzina, miejsce, etap, limit).
  * Taki wpis powstaje od samego kliknięcia „nowy”; nie ma w nim nic do odzyskania.
  */
 export function isBlankWork(work: {
@@ -87,6 +128,7 @@ export function isBlankWork(work: {
   time?: string;
   place?: string;
   status?: string;
+  limit?: object;
 }): boolean {
   return (
     !work.text.trim() &&
@@ -96,7 +138,8 @@ export function isBlankWork(work: {
     !work.synopsis?.trim() &&
     !work.time &&
     !work.place?.trim() &&
-    !work.status
+    !work.status &&
+    !work.limit
   );
 }
 
