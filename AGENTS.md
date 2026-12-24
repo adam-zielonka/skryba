@@ -393,7 +393,7 @@ Interfejs i komunikaty są po polsku.
   zapiski i teksty bierze ze stanu w pamięci, pliki z tabeli `blobs`, a odnośników `/api/blobs/<sha>` w treści
   (tak import Dziennika Apple wstawia zdjęcia do wpisów) szuka raz dla każdego obiektu, bo `apply` zostawia
   nietknięte teksty tymi samymi obiektami. Plik liczy się raz, pod najmocniejszym ze stanów (czeka, odłożony,
-  odrzucony, w treści tekstu, bez wskazania). „Bez wskazania” nie znaczy „wolno usunąć”: usuwanie musiałoby
+  odrzucony, w treści tekstu, okładka książki, bez wskazania). „Bez wskazania” nie znaczy „wolno usunąć”: usuwanie musiałoby
   sprawdzić także starsze wersje tekstów w dzienniku (przywrócenie wersji przywraca odnośnik), `capture.added`
   w kolejkach urządzeń (plik wychodzi przed zdarzeniem), `capture.restored` na odrzuconym zapisku, zapiski
   z `workId` (oryginał tekstu także po odrzuceniu) i serię zdjęć, której zapiski dzielą te same kartki.
@@ -463,6 +463,51 @@ Interfejs i komunikaty są po polsku.
   w bloku listy); pisana jednym numerem liczy się od niego w górę. EPUB zaczyna nową stronę z każdym
   plikiem, więc bez „od nowej strony” rozdziały idą w jednym pliku. Markdown jednego tekstu to jego
   treść znak w znak (`fileBody`), bez typografii, pod tym samym nagłówkiem co w pozostałych plikach.
+- Wybór tekstów do pliku (`Chooser` w `views/CompileChoice.tsx`): lista w kolejności pliku z polami wyboru,
+  „Wszystkie” i „Żadne”, a w książce także pole przy nagłówku części i przy każdym etapie pracy (trzy stany:
+  wszystkie, żaden, część). Okno trzyma zbiór pominiętych identyfikatorów (`skipped`), z którego liczą się
+  podgląd, liczba słów i każdy plik; nagłówek części bez rozdziałów znika, a numery rozdziałów idą po tym,
+  co jest w pliku. Urządzenie pamięta, co autor odznaczył, osobno dla zbioru (`lib/choice.ts`), a nie to,
+  co zostawił: tekst, który przybędzie później, trafia do pliku bez pytania. Pamięć ma granice
+  (`SKIPPED_LIMIT`, `SHELVES_LIMIT`), bo ten sam `localStorage` trzyma końcówkę kolejki zmian; gdy wyboru
+  nie da się zapamiętać, okno mówi to wprost (`Forgotten`).
+- Strony dodatkowe książki (`packages/core/src/pages.ts`): dedykacja, motto ze źródłem, posłowie i nota
+  o autorze to pięć pól opcjonalnych `shelf.set` (Markdown, granice w `BOOK_PAGE_LIMIT`, pusty napis usuwa
+  stronę). Autor pisze je w ustawieniach książki (`components/BookPagesFields.tsx`): zapis niesie tylko
+  zmienione strony (`changedPages`), a zamknięcie okna z niezapisaną stroną albo okładką najpierw pyta.
+  W pliku (`frontPages`, `backPages` w `manuscript.ts`) dedykacja i motto stoją na własnych stronach przed
+  tekstem i poza spisem treści, posłowie i „O autorze” po tekście, w spisie, bez numeru rozdziału.
+  Strony jadą w spisie kopii biblioteki (`PortableShelf`) i wracają przy wgrywaniu; gdy serwer nie przyjął
+  zmiany albo wrócił z innym dziennikiem, oddaje je autorowi `shelfWritings` (jak treść tekstów w `sync.ts`).
+- Numery stron w złożonym pliku (`CompileOptions.pageNumbers`). Word: pole PAGE w stopce sekcji; strona
+  tytułowa, dedykacja i motto są osobną sekcją bez stopki (`docxContent` dzieli treść na `front` i `body`,
+  `docxPackage` składa części pliku z opisu `DocxLayout`). Wydruk: pola marginesu CSS (`pageMargins`), a strony
+  bez numeru (tytułowa, dedykacja, motto, tytuł części) to nazwane strony z `UNNUMBERED`. Puste pole
+  marginesu zostaje także przy wyłączonych numerach: Chromium nie dokłada wtedy własnego nagłówka i stopki.
+  Inne przeglądarki decydują o nich w oknie drukowania i okno składania to mówi (`PRINT_NOTE`).
+- Maszynopis znormalizowany (`manuscriptDocxFiles`): drugi układ Worda z tej samej treści (`docxContent`).
+  Courier New 12 pt, 60 znaków w wierszu i 30 wierszy na stronie (`MANUSCRIPT_LINE`, `MANUSCRIPT_LINES`;
+  rachunek jest przy `MANUSCRIPT_PAGE`), wiersze dokładnie co 24 pt, tekst do lewej z wcięciem, żywa pagina
+  „autor / tytuł” z numerem strony (`runningHead` skraca ją bez wiszącej litery), każdy rozdział od nowej
+  strony i zawsze z numerami, niezależnie od przełączników okna. Objętość w oknie (`volumeOf` w `Compile.tsx`,
+  `standardPages` w `lib/meta.ts`) to znaki ze spacjami wybranych tekstów i stron dodatkowych. Części obu
+  plików Worda sprawdza `packages/core/test/ooxml.ts` (poprawny XML, kolejność elementów, relacje, typy
+  części); na serwerze deweloperskim nie ma edytora tekstu, więc otwarcia pliku w Wordzie nikt nie sprawdził.
+- Okładka książki (`BookCover` w `events.ts`: wskazanie pliku w magazynie załączników i wymiary w pikselach)
+  to pole `cover` w `shelf.set`; `null` ją zdejmuje, `validate` przyjmuje tylko JPEG i PNG (`COVER_MIMES`).
+  Urządzenie zmniejsza obraz i zapisuje go jako JPEG (`prepareCover` w `apps/web/src/lib/cover.ts`), wysyła
+  od razu przy wyborze (`uploadCover`), a nie przez kolejkę zmian: bez połączenia autor dostaje komunikat
+  i wybiera obraz jeszcze raz. Wskazanie zapisuje dopiero „Zapisz” w ustawieniach książki
+  (`components/BookCoverField.tsx`). Okładkę dostaje tylko EPUB: `epubFiles` z `meta.cover` dopisuje stronę
+  okładki i wpisy spisu, a bajty obrazu dokłada okno składania pod `epubCoverPath` (`views/CompileCover.tsx`
+  pobiera je przy otwarciu okna; gdy się nie da, plik powstaje bez okładki i okno to mówi). `svg` na stronie
+  okładki ma `display: block`: bez tego strona wystaje o kilka pikseli i czytnik dokłada pustą. Kod okładki
+  stoi osobno od obrazów w tekstach. Magazyn niczego nie usuwa, więc zmieniona okładka zostawia stary plik
+  na serwerze; kopia biblioteki okładki nie niesie. Wersja pokazowa rysuje swoją na płótnie (`coverImage`
+  w `backend/demo.ts`), więc w jsdom jej nie ma.
+- Testy, które prowadzą całą aplikację przez okno składania albo ustawienia książki i rozpakowują archiwa
+  (`compile*.test.tsx`, `book-*.test.tsx`), mają limit 60 s (`vi.setConfig`): na zajętej maszynie
+  20 s nie wystarcza, a zwykle kończą się w kilka sekund.
 - Kolory serii na wykresach (`--chart-*`, `--heat-*` w `styles.css`) są sprawdzone pod
   kątem rozróżnialności przy daltonizmie w obu motywach; zmieniając je, sprawdź ponownie.
 

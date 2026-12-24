@@ -5,7 +5,7 @@
  * i przerwa między scenami (`***`).
  */
 
-import { typeset, typesetBlocks } from "./typography.ts";
+import { typeset, typesetBlocks, typesetInlines } from "./typography.ts";
 
 export interface Inline {
   text: string;
@@ -179,6 +179,17 @@ export interface BookSource {
   subtitle?: string;
   author?: string;
   chapters: BookChapter[];
+  /**
+   * Strony dodatkowe książki, w Markdownie. Dedykacja i motto stoją przed tekstem, każde na własnej stronie
+   * i poza spisem treści; posłowie i nota o autorze po tekście, w spisie treści. Pusta strona nie powstaje.
+   */
+  dedication?: string;
+  motto?: string;
+  /** Skąd pochodzi motto: jeden wiersz pod nim, do prawej. */
+  mottoSource?: string;
+  /** Strona zaczęta własnym nagłówkiem (`# Od autorki`) nosi go zamiast „Posłowie” albo „O autorze”. */
+  afterword?: string;
+  aboutAuthor?: string;
 }
 
 export type Numbering = "none" | "arabic" | "roman";
@@ -193,9 +204,14 @@ export interface CompileOptions {
   typography: boolean;
   /** Każdy rozdział zaczyna nową stronę w druku i w pliku Worda; bez tego teksty idą jeden pod drugim. */
   pageBreaks: boolean;
+  /**
+   * Numer u dołu strony w pliku Worda i w druku. Strona tytułowa, dedykacja i motto liczą się, ale numeru
+   * nie noszą, jak w drukowanej książce; EPUB i Markdown stron nie mają.
+   */
+  pageNumbers: boolean;
 }
 
-export const DEFAULT_COMPILE: CompileOptions = { titlePage: true, toc: true, numbering: "arabic", sceneBreak: "* * *", typography: true, pageBreaks: true };
+export const DEFAULT_COMPILE: CompileOptions = { titlePage: true, toc: true, numbering: "arabic", sceneBreak: "* * *", typography: true, pageBreaks: true, pageNumbers: true };
 
 export function roman(n: number): string {
   const table: [number, string][] = [[1000, "M"], [900, "CM"], [500, "D"], [400, "CD"], [100, "C"], [90, "XC"], [50, "L"], [40, "XL"], [10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"]];
@@ -211,7 +227,8 @@ export function roman(n: number): string {
 }
 
 export interface Section {
-  kind: "part" | "chapter";
+  /** `back` to strona po tekście (posłowie, nota o autorze): bez numeru rozdziału i zawsze od nowej strony. */
+  kind: "part" | "chapter" | "back";
   heading: string;
   blocks: Block[];
   /** Wiersz pod nagłówkiem (godzina i miejsce wpisu). */
@@ -223,11 +240,57 @@ export interface Section {
 /** Nagłówek tekstu bez tytułu, jak nad wierszem w tomiku. */
 export const UNTITLED = "* * *";
 
-/** Rozdziały z gotowymi nagłówkami (numeracja liczy same rozdziały, bez części). */
+/** Nagłówki stron po tekście, gdy autor nie zaczął ich własnym. */
+const BACK_PAGES = [
+  ["afterword", "Posłowie"],
+  ["aboutAuthor", "O autorze"],
+] as const;
+
+/** Strony po tekście: posłowie i nota o autorze, każda pod swoim nagłówkiem. */
+function backPages(book: BookSource, options: CompileOptions): Section[] {
+  const pages: Section[] = [];
+  for (const [field, fallback] of BACK_PAGES) {
+    const text = book[field];
+    if (!text?.trim()) continue;
+    const parsed = parseBlocks(text);
+    const [first, ...rest] = options.typography ? typesetBlocks(parsed) : parsed;
+    // Autor może nazwać stronę po swojemu („O autorce”, „Od tłumacza”): jej pierwszy nagłówek zastępuje domyślny.
+    const own = first?.type === "heading" ? first.inlines.map((inline) => inline.text).join("").trim() : "";
+    // Domyślny nagłówek składa się jak każdy inny: po „O” w „O autorze” staje twarda spacja.
+    pages.push({ kind: "back", heading: own || (options.typography ? typeset(fallback) : fallback), blocks: own || !first ? rest : [first, ...rest] });
+  }
+  return pages;
+}
+
+/** Strona przed tekstem: dedykacja albo motto. Stoi sama na stronie i nie ma jej w spisie treści. */
+export interface FrontPage {
+  kind: "dedication" | "motto";
+  blocks: Block[];
+  /** Skąd pochodzi motto: jeden wiersz pod nim. */
+  source?: Inline[];
+}
+
+/** Dedykacja i motto książki, w tej kolejności; strona bez treści nie powstaje, a źródło bez motta nie ma gdzie stanąć. */
+export function frontPages(book: BookSource, options: CompileOptions): FrontPage[] {
+  const blocksOf = (text: string) => {
+    // Cała strona jest już wyróżniona, więc cytat Markdowna jest na niej zwykłym akapitem.
+    const blocks = parseBlocks(text).map((block): Block => (block.type === "quote" ? { type: "paragraph", lines: block.lines } : block));
+    return options.typography ? typesetBlocks(blocks) : blocks;
+  };
+  const pages: FrontPage[] = [];
+  if (book.dedication?.trim()) pages.push({ kind: "dedication", blocks: blocksOf(book.dedication) });
+  if (book.motto?.trim()) {
+    const source = parseInline((book.mottoSource ?? "").replace(/\s+/g, " ").trim());
+    pages.push({ kind: "motto", blocks: blocksOf(book.motto), ...(source.length > 0 ? { source: options.typography ? typesetInlines(source) : source } : {}) });
+  }
+  return pages;
+}
+
+/** Rozdziały z gotowymi nagłówkami (numeracja liczy same rozdziały, bez części), a po nich strony po tekście. */
 export function sections(book: BookSource, options: CompileOptions): Section[] {
   let number = 0;
   const set = (text: string) => (options.typography ? typeset(text) : text);
-  return book.chapters.map((chapter) => {
+  const chapters = book.chapters.map((chapter): Section => {
     if (chapter.part !== undefined) return { kind: "part", heading: set(chapter.part), blocks: [] };
     number++;
     const title = chapter.title.trim();
@@ -253,6 +316,7 @@ export function sections(book: BookSource, options: CompileOptions): Section[] {
       ...(incipit ? { toc: `[${set(incipit)}]` } : {}),
     };
   });
+  return [...chapters, ...backPages(book, options)];
 }
 
 /** Tytuł i podtytuł na stronę tytułową, złożone tak samo jak treść. */
@@ -277,36 +341,52 @@ export function noteLine(note: string): string {
   return `*${note.replace(/([\\*_])/g, "\\$1")}*`;
 }
 
+/** Treść rozdziału albo strony dodatkowej z powrotem w Markdownie, blok po bloku. */
+function mdBlocks(blocks: Block[], sceneBreak: string): string[] {
+  return blocks.map((block) => {
+    switch (block.type) {
+      case "heading":
+        return `${"#".repeat(Math.min(6, block.level + 2))} ${mdInline(block.inlines)}`;
+      case "paragraph":
+        return block.lines.map(mdInline).join("\n");
+      case "quote":
+        return block.lines.map((l) => `> ${mdInline(l)}`).join("\n");
+      case "list":
+        return block.items.map((l, i) => `${block.ordered ? itemMark(block, i) : "-"} ${mdInline(l)}`).join("\n");
+      case "break":
+        return sceneBreak;
+    }
+  });
+}
+
 export function compileMarkdown(source: BookSource, options: CompileOptions): string {
   const book = titled(source, options);
+  const list = sections(book, options);
   const out: string[] = [];
   if (options.titlePage) {
     out.push(`# ${book.title}`);
     if (book.subtitle) out.push(`*${book.subtitle}*`);
     if (book.author) out.push(book.author);
   }
-  for (const section of sections(book, options)) {
-    if (section.heading) out.push(`${section.kind === "part" ? "#" : "##"} ${section.heading}`);
+  for (const page of frontPages(book, options)) {
+    const body = [...mdBlocks(page.blocks, options.sceneBreak), ...(page.source ? [mdInline(page.source)] : [])];
+    // Dedykacja stoi zwykłymi akapitami pod tytułem; motto jest cytatem, ze źródłem w ostatnim wierszu.
+    if (page.kind === "dedication") out.push(...body);
+    else
+      out.push(
+        body
+          .join("\n\n")
+          .split("\n")
+          .map((line) => (line ? `> ${line}` : ">"))
+          .join("\n"),
+      );
+  }
+  // W książce z częściami strona po tekście nie należy do ostatniej z nich, więc stoi na ich poziomie.
+  const back = list.some((section) => section.kind === "part") ? "#" : "##";
+  for (const section of list) {
+    if (section.heading) out.push(`${section.kind === "part" ? "#" : section.kind === "back" ? back : "##"} ${section.heading}`);
     if (section.note) out.push(noteLine(section.note));
-    for (const block of section.blocks) {
-      switch (block.type) {
-        case "heading":
-          out.push(`${"#".repeat(Math.min(6, block.level + 2))} ${mdInline(block.inlines)}`);
-          break;
-        case "paragraph":
-          out.push(block.lines.map(mdInline).join("\n"));
-          break;
-        case "quote":
-          out.push(block.lines.map((l) => `> ${mdInline(l)}`).join("\n"));
-          break;
-        case "list":
-          out.push(block.items.map((l, i) => `${block.ordered ? itemMark(block, i) : "-"} ${mdInline(l)}`).join("\n"));
-          break;
-        case "break":
-          out.push(options.sceneBreak);
-          break;
-      }
-    }
+    out.push(...mdBlocks(section.blocks, options.sceneBreak));
   }
   return `${out.join("\n\n")}\n`;
 }
@@ -374,6 +454,11 @@ h1, h2, h3, h4 { font-weight: 600; line-height: 1.25; }
 .title-page .author { margin-top: 3em; font-size: 1.1em; }
 .title-page p { text-align: center; text-indent: 0; }
 .part { text-align: center; padding-top: 30%; }
+.dedication { padding-top: 22%; margin-left: 35%; font-style: italic; }
+.dedication p { margin: 0 0 0.6em; text-align: right; text-indent: 0; }
+.motto { padding-top: 22%; margin-left: 42%; font-size: 0.95em; font-style: italic; }
+.motto p { margin: 0 0 0.6em; text-align: left; text-indent: 0; }
+.motto p.motto-source { margin-top: 1em; text-align: right; font-style: normal; }
 .chapter h2 { margin: 2.5em 0 1.5em; text-align: center; }
 .chapter h2.noted { margin-bottom: 0.4em; }
 p { margin: 0; text-indent: 1.5em; text-align: justify; }
@@ -385,14 +470,43 @@ ul, ol { margin: 1em 0; }
 nav ol { list-style: none; padding: 0; }
 nav li { margin: 0.3em 0; }
 nav li.toc-part { margin-top: 1em; font-weight: 600; }
+nav li.toc-chapter + li.toc-back { margin-top: 1em; }
 `.trim();
 
 /** Nagłówek rozdziału w HTML z wierszem godziny i miejsca; tekst składany bez tytułu nie ma nagłówka wcale. */
 const chapterHeading = (section: Section) =>
   (section.heading ? `<h2${section.note ? ` class="noted"` : ""}>${escapeXml(section.heading)}</h2>\n` : "") + (section.note ? `<p class="note">${escapeXml(section.note)}</p>\n` : "");
 
+/** Dedykacja albo motto jako XHTML; `mark` to znacznik rodzaju strony dla czytnika EPUB. */
+function frontHtml(page: FrontPage, sceneBreak: string, mark = ""): string {
+  const source = page.source ? `\n<p class="motto-source">${htmlInline(page.source)}</p>` : "";
+  return `<section class="${page.kind}"${mark}>${blocksToHtml(page.blocks, sceneBreak)}${source}</section>`;
+}
+
+/** Część, rozdział albo strona po tekście jako XHTML. */
+function sectionHtml(section: Section, sceneBreak: string, id: string): string {
+  if (section.kind === "part") return `<section class="part"${id}><h1>${escapeXml(section.heading)}</h1></section>`;
+  return `<section class="chapter${section.kind === "back" ? " back" : ""}"${id}>${chapterHeading(section)}${blocksToHtml(section.blocks, sceneBreak)}</section>`;
+}
+
 /** Pozycja spisu treści: nagłówek, a przy tekście bez tytułu jego początek. */
 const tocLabel = (section: Section, fallback: string) => section.toc ?? (section.heading || fallback);
+
+/** Strony druku, które liczą się, ale numeru nie noszą: tytułowa, dedykacja, motto i tytuł części. */
+const UNNUMBERED = ".title-page, .dedication, .motto, .part";
+
+/**
+ * Marginesy strony w druku. Numer stawia sam dokument, w polu marginesu (CSS Paged Media): w Chrome i Edge
+ * wychodzi na wydruku i w PDF. Pole wypełnione choćby pustym napisem wyłącza tam własny nagłówek albo stopkę
+ * przeglądarki przy tej krawędzi strony (datę, adres, „1/12”), więc także bez numerów strona zostaje czysta.
+ * Przeglądarka, która pól marginesów nie zna, pomija te reguły i drukuje po swojemu. Reguły stoją osobno od
+ * marginesu strony, żeby nie pociągnęły go za sobą tam, gdzie są pomijane.
+ */
+function pageMargins(numbers: boolean): string {
+  if (!numbers) return `@page { @top-center { content: ""; } @bottom-center { content: ""; } }`;
+  return `@page { @top-center { content: ""; } @bottom-center { content: counter(page); font-family: Georgia, "Times New Roman", serif; font-size: 10pt; color: #1d1b18; } }
+@page plain { @bottom-center { content: ""; } }`;
+}
 
 /** Jedna strona HTML do czytania i druku (PDF przez „Drukuj” w przeglądarce). */
 export function compileHtml(source: BookSource, options: CompileOptions): string {
@@ -407,6 +521,8 @@ export function compileHtml(source: BookSource, options: CompileOptions): string
         "</section>",
     );
   }
+  // Dedykacja i motto stoją po stronie tytułowej, przed spisem treści, i nie ma ich w nim.
+  for (const page of frontPages(book, options)) body.push(frontHtml(page, options.sceneBreak));
   if (options.toc && list.length > 1) {
     body.push(
       `<nav class="toc"><h2>Spis treści</h2><ol>${list
@@ -414,24 +530,20 @@ export function compileHtml(source: BookSource, options: CompileOptions): string
         .join("")}</ol></nav>`,
     );
   }
-  list.forEach((section, i) => {
-    body.push(
-      section.kind === "part"
-        ? `<section class="part" id="s${i}"><h1>${escapeXml(section.heading)}</h1></section>`
-        : `<section class="chapter" id="s${i}">${chapterHeading(section)}${blocksToHtml(section.blocks, options.sceneBreak)}</section>`,
-    );
-  });
+  list.forEach((section, i) => body.push(sectionHtml(section, options.sceneBreak, ` id="s${i}"`)));
   // Bez osobnych stron nową zaczyna tylko to, co stoi po stronie tytułowej, spisie treści albo nagłówku części.
   const breaks = options.pageBreaks ? ".title-page, .part, .toc, .chapter" : ".title-page, .part, .toc, .title-page + .chapter, .toc + .chapter, .part + .chapter";
   const print = `
 @page { margin: 2.2cm 2cm; }
+${pageMargins(options.pageNumbers)}
 body { max-width: 34em; margin: 0 auto; padding: 2em 1.2em; color: #1d1b18; background: #fff; }
-.title-page, .part { min-height: 60vh; }
+.title-page, .part, .dedication, .motto { min-height: 60vh; }
 .toc a { color: inherit; text-decoration: none; }
 @media print {
   body { max-width: none; padding: 0; font-size: 11.5pt; }
   ${breaks} { break-before: page; }
-  .title-page { break-before: auto; }
+  .dedication, .motto, .back, .dedication + .chapter, .motto + .chapter { break-before: page; }
+  .title-page { break-before: auto; }${options.pageNumbers ? `\n  ${UNNUMBERED} { page: plain; }` : ""}
 }`.trim();
   return `<!doctype html>
 <html lang="pl">
@@ -463,13 +575,62 @@ ${body}
 `;
 }
 
+/** Okładka w pliku EPUB: rodzaj obrazu i jego wymiary w pikselach. */
+export interface EpubCover {
+  mime: string;
+  width: number;
+  height: number;
+}
+
+/**
+ * Ścieżka obrazu okładki w archiwum EPUB. Sam obraz dokłada ten, kto pakuje archiwum: `epubFiles` oddaje
+ * tylko pliki tekstowe.
+ */
+export function epubCoverPath(cover: Pick<EpubCover, "mime">): string {
+  return `OEBPS/cover.${cover.mime === "image/png" ? "png" : "jpg"}`;
+}
+
+/**
+ * To, co okładka wnosi do pliku EPUB: stronę z obrazem na początek kolejności czytania, pozycje spisu
+ * plików (obraz z własnością `cover-image`, po której czytnik pokazuje go w swojej bibliotece) i wpis w metadanych
+ * dla czytników starszych niż EPUB 3. Obraz stoi w ramce SVG o jego wymiarach: tak każdy czytnik
+ * mieści go na jednej stronie w całości, bez przycinania i bez rozciągania. Ramka jest blokiem, nie
+ * częścią wiersza: inaczej pod obrazem zostaje miejsce na dolne wydłużenia liter i strona robi się
+ * o kilka pikseli wyższa od ekranu, czyli czytnik dokłada po okładce pustą kartkę.
+ */
+function epubCover(cover: EpubCover, title: string): { page: string; manifest: string[]; meta: string } {
+  const file = epubCoverPath(cover).slice("OEBPS/".length);
+  const side = (value: number) => (Number.isFinite(value) && value >= 1 ? Math.round(value) : 1);
+  const width = side(cover.width);
+  const height = side(cover.height);
+  const label = escapeXml(`Okładka: ${title}`);
+  return {
+    page: `<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="pl" lang="pl">
+<head><meta charset="utf-8"/><title>Okładka</title><style>@page { margin: 0; padding: 0; } html, body { height: 100%; margin: 0; padding: 0; } svg { display: block; }</style></head>
+<body epub:type="cover">
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" width="100%" height="100%" viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid meet"><title>${label}</title><image width="${width}" height="${height}" xlink:href="${file}"/></svg>
+</body>
+</html>
+`,
+    manifest: [
+      `<item id="cover-image" href="${file}" media-type="${cover.mime === "image/png" ? "image/png" : "image/jpeg"}" properties="cover-image"/>`,
+      `<item id="cover" href="cover.xhtml" media-type="application/xhtml+xml" properties="svg"/>`,
+    ],
+    meta: `<meta name="cover" content="cover-image"/>`,
+  };
+}
+
 /**
  * Pliki książki EPUB 3 (ścieżka → treść). `mimetype` jest pierwszy i musi
- * trafić do archiwum bez kompresji.
+ * trafić do archiwum bez kompresji. Z okładką (`meta.cover`) plik dostaje jej stronę i wpisy; obraz
+ * pod ścieżką `epubCoverPath` dokłada pakujący.
  */
-export function epubFiles(source: BookSource, options: CompileOptions, meta: { id: string; modified: string }): Record<string, string> {
+export function epubFiles(source: BookSource, options: CompileOptions, meta: { id: string; modified: string; cover?: EpubCover }): Record<string, string> {
   const book = titled(source, options);
   const list = sections(book, options);
+  const cover = meta.cover ? epubCover(meta.cover, book.title) : null;
   const files: Record<string, string> = {
     mimetype: "application/epub+zip",
     "META-INF/container.xml": `<?xml version="1.0" encoding="utf-8"?>
@@ -480,6 +641,10 @@ export function epubFiles(source: BookSource, options: CompileOptions, meta: { i
     "OEBPS/style.css": `${BOOK_CSS}\n`,
   };
   const spine: string[] = [];
+  if (cover) {
+    files["OEBPS/cover.xhtml"] = cover.page;
+    spine.push("cover");
+  }
   if (options.titlePage) {
     files["OEBPS/title.xhtml"] = xhtml(
       book.title,
@@ -490,11 +655,17 @@ export function epubFiles(source: BookSource, options: CompileOptions, meta: { i
     );
     spine.push("title");
   }
+  // Dedykacja i motto: każde we własnym pliku, w kolejności czytania przed spisem treści, poza samym spisem.
+  const front = frontPages(book, options);
+  for (const page of front) {
+    files[`OEBPS/${page.kind}.xhtml`] = xhtml(page.kind === "dedication" ? "Dedykacja" : "Motto", frontHtml(page, options.sceneBreak, ` epub:type="${page.kind === "dedication" ? "dedication" : "epigraph"}"`));
+    spine.push(page.kind);
+  }
   // Czytnik zaczyna nową stronę z każdym plikiem. Bez osobnych stron rozdziały idą więc w jednym pliku,
-  // jeden pod drugim; nowy plik zaczyna część i pierwszy rozdział po niej, tak jak w pliku Worda.
+  // jeden pod drugim; nowy plik zaczyna część, pierwszy rozdział po niej i strona po tekście, tak jak w pliku Worda.
   const groups: number[][] = [];
   list.forEach((section, i) => {
-    const fresh = options.pageBreaks || section.kind === "part" || i === 0 || list[i - 1]?.kind === "part";
+    const fresh = options.pageBreaks || section.kind !== "chapter" || i === 0 || list[i - 1]?.kind === "part";
     if (fresh) groups.push([]);
     groups[groups.length - 1]?.push(i);
   });
@@ -518,11 +689,7 @@ export function epubFiles(source: BookSource, options: CompileOptions, meta: { i
       group
         .map((i) => {
           const section = list[i];
-          if (!section) return "";
-          const id = i === group[0] ? "" : ` id="c${i + 1}"`;
-          return section.kind === "part"
-            ? `<section class="part"${id}><h1>${escapeXml(section.heading)}</h1></section>`
-            : `<section class="chapter"${id}>${chapterHeading(section)}${blocksToHtml(section.blocks, options.sceneBreak)}</section>`;
+          return section ? sectionHtml(section, options.sceneBreak, i === group[0] ? "" : ` id="c${i + 1}"`) : "";
         })
         .join("\n"),
     );
@@ -531,7 +698,9 @@ export function epubFiles(source: BookSource, options: CompileOptions, meta: { i
   const manifest = [
     `<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>`,
     `<item id="css" href="style.css" media-type="text/css"/>`,
+    ...(cover ? cover.manifest : []),
     ...(options.titlePage ? [`<item id="title" href="title.xhtml" media-type="application/xhtml+xml"/>`] : []),
+    ...front.map((page) => `<item id="${page.kind}" href="${page.kind}.xhtml" media-type="application/xhtml+xml"/>`),
     ...names.map((n) => `<item id="${n}" href="${n}.xhtml" media-type="application/xhtml+xml"/>`),
   ];
   files["OEBPS/content.opf"] = `<?xml version="1.0" encoding="utf-8"?>
@@ -540,7 +709,7 @@ export function epubFiles(source: BookSource, options: CompileOptions, meta: { i
 <dc:identifier id="book-id">urn:uuid:${escapeXml(meta.id)}</dc:identifier>
 <dc:title>${escapeXml(book.title)}</dc:title>
 <dc:language>pl</dc:language>
-${book.author ? `<dc:creator>${escapeXml(book.author)}</dc:creator>\n` : ""}<meta property="dcterms:modified">${meta.modified}</meta>
+${book.author ? `<dc:creator>${escapeXml(book.author)}</dc:creator>\n` : ""}<meta property="dcterms:modified">${meta.modified}</meta>${cover ? `\n${cover.meta}` : ""}
 </metadata>
 <manifest>
 ${manifest.join("\n")}
@@ -566,74 +735,260 @@ function para(style: string | null, lines: Inline[][], extra = ""): string {
 
 const PAGE_BREAK = `<w:p><w:r><w:br w:type="page"/></w:r></w:p>`;
 
-/** Pliki dokumentu DOCX (ścieżka → treść) ze stylami nagłówków, które rozpozna Word i LibreOffice. */
-export function docxFiles(source: BookSource, options: CompileOptions): Record<string, string> {
-  const book = titled(source, options);
+/**
+ * Akapity treści w dokumencie Worda. Pierwszy akapit po nagłówku i po przerwie między scenami ma styl
+ * `lead` (bez wcięcia), pozostałe `rest`; dedykacja i motto podają tu własny styl dla wszystkich.
+ */
+function docxBlocks(blocks: Block[], sceneBreak: string, lead: string | null = "First", rest: string | null = null): string[] {
+  const out: string[] = [];
+  let first = true;
+  for (const block of blocks) {
+    switch (block.type) {
+      case "heading":
+        out.push(para("Heading3", [block.inlines]));
+        first = true;
+        continue;
+      case "paragraph":
+        out.push(para(first ? lead : rest, block.lines));
+        break;
+      case "quote":
+        out.push(para("Quote", block.lines));
+        break;
+      case "list":
+        block.items.forEach((item, i) => out.push(para("ListItem", [[{ text: block.ordered ? `${itemMark(block, i)} ` : "– " }, ...item]])));
+        break;
+      case "break":
+        out.push(para("Scene", [[{ text: sceneBreak }]]));
+        first = true;
+        continue;
+    }
+    first = false;
+  }
+  return out;
+}
+
+const W_NS = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`;
+const R_NS = `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"`;
+const XML_HEAD = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>`;
+
+/** Pole Worda z numerem bieżącej strony; cyfrę w środku program podmienia, gdy układa strony. */
+const PAGE_FIELD = `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t xml:space="preserve">1</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+
+/** Kartka A4 z marginesami 2,5 cm. */
+const BOOK_PAGE = `<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1417" w:right="1417" w:bottom="1417" w:left="1417" w:header="708" w:footer="708" w:gutter="0"/>`;
+
+const docxStyle = (id: string, name: string, pPr: string, rPr: string, based = "Normal") =>
+  `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/><w:basedOn w:val="${based}"/><w:next w:val="Normal"/><w:qFormat/><w:pPr>${pPr}</w:pPr>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ""}</w:style>`;
+
+/**
+ * Dopisuje do akapitu koniec sekcji (`w:sectPr` jest ostatnim dzieckiem `w:pPr`): następna sekcja zaczyna
+ * się od nowej strony. Koniec stoi w ostatnim akapicie strony, nie w dodanym pustym, który przy pełnej
+ * stronie spadłby na następną i zostawił pustą kartkę.
+ */
+function endSection(paragraph: string, sectPr: string): string {
+  return paragraph.startsWith("<w:p><w:pPr>") ? paragraph.replace("</w:pPr>", () => `${sectPr}</w:pPr>`) : paragraph.replace("<w:p>", () => `<w:p><w:pPr>${sectPr}</w:pPr>`);
+}
+
+/**
+ * Akapity dokumentu Worda: strony przed tekstem (tytułowa, dedykacja, motto) i sam tekst.
+ * `noteGap` to odstęp między nagłówkiem a wierszem godziny i miejsca pod nim.
+ */
+function docxContent(book: BookSource, options: CompileOptions, noteGap = 120): { front: string[]; body: string[] } {
+  const list = sections(book, options);
+  const front: string[] = [];
   const body: string[] = [];
   if (options.titlePage) {
-    body.push(para("Title", [[{ text: book.title }]]));
-    if (book.subtitle) body.push(para("Subtitle", [[{ text: book.subtitle }]]));
-    if (book.author) body.push(para("Author", [[{ text: book.author }]]));
+    front.push(para("Title", [[{ text: book.title }]]));
+    if (book.subtitle) front.push(para("Subtitle", [[{ text: book.subtitle }]]));
+    if (book.author) front.push(para("Author", [[{ text: book.author }]]));
   }
-  sections(book, options).forEach((section, index, list) => {
-    // Bez osobnych stron nową zaczyna część i pierwszy rozdział po niej albo po stronie tytułowej.
-    const fresh = options.pageBreaks || section.kind === "part" || index === 0 || list[index - 1]?.kind === "part";
-    if (fresh && (index > 0 || options.titlePage)) body.push(PAGE_BREAK);
+  // Dedykacja i motto: każde na własnej stronie, w jej górnej części, bez nagłówka (więc i poza spisem treści Worda).
+  for (const page of frontPages(book, options)) {
+    if (front.length > 0) front.push(PAGE_BREAK);
+    const style = page.kind === "dedication" ? "Dedication" : "Motto";
+    front.push(`<w:p><w:pPr><w:spacing w:before="2400" w:after="0"/></w:pPr></w:p>`, ...docxBlocks(page.blocks, options.sceneBreak, style, style));
+    if (page.source) front.push(para("MottoSource", [page.source]));
+  }
+  const parts = list.some((section) => section.kind === "part");
+  list.forEach((section, index) => {
+    // Bez osobnych stron nową zaczyna część, pierwszy rozdział po niej i strona po tekście. Pierwsza rzecz
+    // w tekście przerwy nie potrzebuje: od stron przed tekstem oddziela ją `docxPackage`.
+    const fresh = options.pageBreaks || section.kind !== "chapter" || list[index - 1]?.kind === "part";
+    if (fresh && body.length > 0) body.push(PAGE_BREAK);
     // Wiersz godziny i miejsca stoi tuż pod nagłówkiem, więc nagłówek oddaje mu swój odstęp.
-    if (section.heading) body.push(para(section.kind === "part" ? "Heading1" : "Heading2", [[{ text: section.heading }]], section.note ? `<w:spacing w:after="120"/>` : ""));
+    // Strona po tekście wygląda jak rozdział, ale w książce z częściami nie należy do ostatniej z nich.
+    const extra = `${section.note ? `<w:spacing w:after="${noteGap}"/>` : ""}${section.kind === "back" && parts ? `<w:outlineLvl w:val="0"/>` : ""}`;
+    if (section.heading) body.push(para(section.kind === "part" ? "Heading1" : "Heading2", [[{ text: section.heading }]], extra));
     if (section.note) body.push(para("Note", [[{ text: section.note }]]));
-    let first = true;
-    for (const block of section.blocks) {
-      switch (block.type) {
-        case "heading":
-          body.push(para("Heading3", [block.inlines]));
-          first = true;
-          continue;
-        case "paragraph":
-          body.push(para(first ? "First" : null, block.lines));
-          break;
-        case "quote":
-          body.push(para("Quote", block.lines));
-          break;
-        case "list":
-          block.items.forEach((item, i) =>
-            body.push(para("ListItem", [[{ text: block.ordered ? `${itemMark(block, i)} ` : "– " }, ...item]])),
-          );
-          break;
-        case "break":
-          body.push(para("Scene", [[{ text: options.sceneBreak }]]));
-          first = true;
-          continue;
-      }
-      first = false;
-    }
+    body.push(...docxBlocks(section.blocks, options.sceneBreak));
   });
-  const style = (id: string, name: string, pPr: string, rPr: string, based = "Normal") =>
-    `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/><w:basedOn w:val="${based}"/><w:next w:val="Normal"/><w:qFormat/><w:pPr>${pPr}</w:pPr><w:rPr>${rPr}</w:rPr></w:style>`;
-  const ns = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`;
+  return { front, body };
+}
+
+interface DocxLayout {
+  front: string[];
+  body: string[];
+  /** Style akapitów: wnętrze `w:styles`. */
+  styles: string;
+  /** Rozmiar i marginesy strony (`w:pgSz`, `w:pgMar`). */
+  page: string;
+  /** Akapit stopki albo nagłówka na stronach tekstu. Strony przed tekstem go nie dostają. */
+  margin?: { part: "header" | "footer"; paragraph: string };
+  /** Numer pierwszej strony tekstu; bez niego strony przed tekstem liczą się do numeracji. */
+  firstPage?: number;
+}
+
+/**
+ * Pliki dokumentu DOCX z gotowych akapitów. Nagłówek i stopka należą w Wordzie do sekcji, więc gdy tekst
+ * je ma, strony przed nim są osobną sekcją bez nich: liczą się, ale numeru nie noszą.
+ */
+function docxPackage(layout: DocxLayout): Record<string, string> {
+  const { front, body, page } = layout;
+  const margin = body.length > 0 ? layout.margin : undefined;
+  const file = margin ? `${margin.part}1.xml` : "";
+  const last = `<w:sectPr>${margin ? `<w:${margin.part}Reference w:type="default" r:id="rId2"/>` : ""}${page}${margin && layout.firstPage !== undefined ? `<w:pgNumType w:start="${layout.firstPage}"/>` : ""}</w:sectPr>`;
+  const paragraphs =
+    front.length === 0 || body.length === 0
+      ? [...front, ...body]
+      : margin
+        ? [...front.slice(0, -1), endSection(front[front.length - 1] ?? "", `<w:sectPr>${page}</w:sectPr>`), ...body]
+        : [...front, PAGE_BREAK, ...body];
+  const kind = "application/vnd.openxmlformats-officedocument.wordprocessingml";
+  const relation = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
   return {
-    "[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`,
-    "_rels/.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
-    "word/_rels/document.xml.rels": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
-    "word/styles.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:styles ${ns}><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia" w:cs="Georgia"/><w:sz w:val="24"/><w:lang w:val="pl-PL"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:line="336" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
-<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:pPr><w:ind w:firstLine="425"/><w:jc w:val="both"/></w:pPr></w:style>
-${style("First", "First Paragraph", `<w:ind w:firstLine="0"/>`, "")}
-${style("Title", "Title", `<w:spacing w:before="3600" w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>`, `<w:b/><w:sz w:val="56"/>`)}
-${style("Subtitle", "Subtitle", `<w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>`, `<w:i/><w:sz w:val="32"/>`)}
-${style("Author", "Author", `<w:spacing w:before="960"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>`, `<w:sz w:val="28"/>`)}
-${style("Heading1", "heading 1", `<w:keepNext/><w:spacing w:before="2400" w:after="480"/><w:ind w:firstLine="0"/><w:jc w:val="center"/><w:outlineLvl w:val="0"/>`, `<w:b/><w:sz w:val="44"/>`)}
-${style("Heading2", "heading 2", `<w:keepNext/><w:spacing w:before="720" w:after="480"/><w:ind w:firstLine="0"/><w:jc w:val="center"/><w:outlineLvl w:val="1"/>`, `<w:b/><w:sz w:val="34"/>`)}
-${style("Heading3", "heading 3", `<w:keepNext/><w:spacing w:before="360" w:after="180"/><w:ind w:firstLine="0"/><w:jc w:val="left"/><w:outlineLvl w:val="2"/>`, `<w:b/><w:sz w:val="26"/>`)}
-${style("Quote", "Quote", `<w:spacing w:before="180" w:after="180"/><w:ind w:left="567" w:right="567" w:firstLine="0"/>`, `<w:i/>`)}
-${style("Note", "Entry Note", `<w:keepNext/><w:spacing w:after="360"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>`, `<w:i/>`)}
-${style("ListItem", "List Item", `<w:ind w:left="425" w:hanging="283"/><w:jc w:val="left"/>`, "")}
-${style("Scene", "Scene Break", `<w:spacing w:before="240" w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>`, "")}
+    "[Content_Types].xml": `${XML_HEAD}
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${kind}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="${kind}.styles+xml"/>${margin ? `<Override PartName="/word/${file}" ContentType="${kind}.${margin.part}+xml"/>` : ""}</Types>`,
+    "_rels/.rels": `${XML_HEAD}
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${relation}/officeDocument" Target="word/document.xml"/></Relationships>`,
+    "word/_rels/document.xml.rels": `${XML_HEAD}
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${relation}/styles" Target="styles.xml"/>${margin ? `<Relationship Id="rId2" Type="${relation}/${margin.part}" Target="${file}"/>` : ""}</Relationships>`,
+    "word/styles.xml": `${XML_HEAD}
+<w:styles ${W_NS}>${layout.styles}
 </w:styles>`,
-    "word/document.xml": `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document ${ns}><w:body>${body.join("")}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1417" w:right="1417" w:bottom="1417" w:left="1417" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>`,
+    ...(margin ? { [`word/${file}`]: `${XML_HEAD}\n<w:${margin.part === "header" ? "hdr" : "ftr"} ${W_NS}>${margin.paragraph}</w:${margin.part === "header" ? "hdr" : "ftr"}>` } : {}),
+    "word/document.xml": `${XML_HEAD}
+<w:document ${W_NS}${margin ? ` ${R_NS}` : ""}><w:body>${paragraphs.join("")}${last}</w:body></w:document>`,
   };
+}
+
+/** Style dokumentu do czytania i redakcji: szeryfowe pismo, wyjustowane akapity z wcięciem. */
+const BOOK_STYLES = `<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Georgia" w:hAnsi="Georgia" w:cs="Georgia"/><w:sz w:val="24"/><w:lang w:val="pl-PL"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:line="336" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>
+<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:pPr><w:ind w:firstLine="425"/><w:jc w:val="both"/></w:pPr></w:style>
+${docxStyle("First", "First Paragraph", `<w:ind w:firstLine="0"/>`, "")}
+${docxStyle("Title", "Title", `<w:spacing w:before="3600" w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>`, `<w:b/><w:sz w:val="56"/>`)}
+${docxStyle("Subtitle", "Subtitle", `<w:spacing w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>`, `<w:i/><w:sz w:val="32"/>`)}
+${docxStyle("Author", "Author", `<w:spacing w:before="960"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>`, `<w:sz w:val="28"/>`)}
+${docxStyle("Heading1", "heading 1", `<w:keepNext/><w:spacing w:before="2400" w:after="480"/><w:ind w:firstLine="0"/><w:jc w:val="center"/><w:outlineLvl w:val="0"/>`, `<w:b/><w:sz w:val="44"/>`)}
+${docxStyle("Heading2", "heading 2", `<w:keepNext/><w:spacing w:before="720" w:after="480"/><w:ind w:firstLine="0"/><w:jc w:val="center"/><w:outlineLvl w:val="1"/>`, `<w:b/><w:sz w:val="34"/>`)}
+${docxStyle("Heading3", "heading 3", `<w:keepNext/><w:spacing w:before="360" w:after="180"/><w:ind w:firstLine="0"/><w:jc w:val="left"/><w:outlineLvl w:val="2"/>`, `<w:b/><w:sz w:val="26"/>`)}
+${docxStyle("Quote", "Quote", `<w:spacing w:before="180" w:after="180"/><w:ind w:left="567" w:right="567" w:firstLine="0"/>`, `<w:i/>`)}
+${docxStyle("Note", "Entry Note", `<w:keepNext/><w:spacing w:after="360"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>`, `<w:i/>`)}
+${docxStyle("ListItem", "List Item", `<w:ind w:left="425" w:hanging="283"/><w:jc w:val="left"/>`, "")}
+${docxStyle("Scene", "Scene Break", `<w:spacing w:before="240" w:after="240"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>`, "")}
+${docxStyle("Dedication", "Dedication", `<w:spacing w:after="120"/><w:ind w:left="3118" w:firstLine="0"/><w:jc w:val="right"/>`, `<w:i/>`)}
+${docxStyle("Motto", "Motto", `<w:spacing w:after="120"/><w:ind w:left="3969" w:firstLine="0"/><w:jc w:val="left"/>`, `<w:i/><w:sz w:val="22"/>`)}
+${docxStyle("MottoSource", "Motto Source", `<w:spacing w:before="120"/><w:ind w:left="3969" w:firstLine="0"/><w:jc w:val="right"/>`, `<w:sz w:val="22"/>`)}
+${docxStyle("Footer", "footer", `<w:spacing w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>`, `<w:sz w:val="20"/>`)}`;
+
+/** Pliki dokumentu DOCX (ścieżka → treść) ze stylami nagłówków, które rozpozna Word i LibreOffice. */
+export function docxFiles(source: BookSource, options: CompileOptions): Record<string, string> {
+  return docxPackage({
+    ...docxContent(titled(source, options), options),
+    styles: BOOK_STYLES,
+    page: BOOK_PAGE,
+    // Numer strony u dołu, pośrodku: pole, które Word i LibreOffice przeliczają same.
+    ...(options.pageNumbers ? { margin: { part: "footer" as const, paragraph: `<w:p><w:pPr><w:pStyle w:val="Footer"/></w:pPr>${PAGE_FIELD}</w:p>` } } : {}),
+  });
+}
+
+/** Wiersz maszynopisu znormalizowanego mieści tyle znaków, a strona tyle wierszy: razem 1800 znaków. */
+export const MANUSCRIPT_LINE = 60;
+export const MANUSCRIPT_LINES = 30;
+
+/** Tyle znaków ma żywa pagina, żeby w tym samym wierszu zmieścił się jeszcze numer strony. */
+const RUNNING_HEAD = 52;
+
+/** Skraca napis do `max` znaków: na granicy słowa (odstęp albo łącznik w nazwisku), z wielokropkiem na końcu. */
+function shortened(text: string, max: number): string {
+  const signs = Array.from(text);
+  if (signs.length <= max) return text;
+  const room = Math.max(1, max - 1);
+  const head = signs.slice(0, room).join("");
+  const next = signs[room];
+  const edge = Math.max(head.lastIndexOf(" "), head.lastIndexOf("-"));
+  // Cięcie trafia w koniec słowa albo cofa się do ostatniego odstępu. Słowo dłuższe niż pół wiersza
+  // jest cięte w środku: inaczej z napisu zostałby sam początek.
+  let kept = next === " " || next === "-" || edge < head.length / 2 ? head : head.slice(0, edge);
+  // Przed wielokropkiem nie zostaje znak przestankowy ani wyraz z jednej litery („latarnik z…”).
+  // Napis ma tu najwyżej `max` znaków, więc pętla jest krótka.
+  for (let before = ""; before !== kept; ) {
+    before = kept;
+    kept = kept.replace(/[\s.,;:!?…–—-]+$/u, "").replace(/\s[aiouwzAIOUWZ]$/u, "");
+  }
+  return `${kept}…`;
+}
+
+/**
+ * Żywa pagina maszynopisu: autor i tytuł w jednym wierszu. Długi tytuł jest skracany, bo nagłówek w dwóch
+ * wierszach zepchnąłby tekst w dół strony i wiersze przestałyby się liczyć do trzydziestu.
+ */
+export function runningHead(book: Pick<BookSource, "title" | "author">, room = RUNNING_HEAD): string {
+  const title = book.title.replace(/\s+/g, " ").trim();
+  const author = (book.author ?? "").replace(/\s+/g, " ").trim();
+  if (!author) return shortened(title, room);
+  const full = `${author} / ${title}`;
+  if (Array.from(full).length <= room) return full;
+  // Autor zostaje cały, dopóki mieści się w połowie wiersza; resztę dostaje tytuł.
+  const name = shortened(author, Math.floor(room / 2) - 2);
+  return `${name} / ${shortened(title, room - Array.from(name).length - 3)}`;
+}
+
+/**
+ * Kartka maszynopisu: A4, lewy margines 3,5 cm na uwagi redaktora. Na szerokość tekstu (8700 dwudziestych
+ * części punktu) wchodzi 60 znaków pisma Courier New 12 pt (znak ma 0,6 kwadratu, czyli 144 jednostki),
+ * a 61. już nie; na wysokość (14 500) 30 wierszy co 24 pt, a 31. już nie.
+ */
+const MANUSCRIPT_PAGE = `<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1170" w:right="1222" w:bottom="1168" w:left="1984" w:header="567" w:footer="567" w:gutter="0"/>`;
+const MANUSCRIPT_WIDTH = 8700;
+
+/**
+ * Style maszynopisu znormalizowanego: jedno pismo maszynowe w jednym stopniu, wiersze dokładnie co 24 pt
+ * (podwójny odstęp), tekst do lewej z wcięciem akapitowym na pięć znaków, bez przenoszenia wdów i sierot,
+ * bo strona ma mieć swoje 30 wierszy. Odstępy nagłówków są wielokrotnością wiersza, żeby siatka się nie rozjechała.
+ * Courier New jest w Windows i macOS, a LibreOffice podstawia za niego pismo o tych samych szerokościach.
+ */
+const MANUSCRIPT_STYLES = `<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Courier New" w:eastAsia="Courier New" w:hAnsi="Courier New" w:cs="Courier New"/><w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="pl-PL"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:widowControl w:val="0"/><w:spacing w:before="0" w:after="0" w:line="480" w:lineRule="exact"/></w:pPr></w:pPrDefault></w:docDefaults>
+<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:pPr><w:ind w:firstLine="720"/><w:jc w:val="left"/></w:pPr></w:style>
+${docxStyle("First", "First Paragraph", `<w:ind w:firstLine="720"/>`, "")}
+${docxStyle("Title", "Title", `<w:spacing w:before="4800" w:after="480"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>`, `<w:b/>`)}
+${docxStyle("Subtitle", "Subtitle", `<w:spacing w:after="480"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>`, `<w:i/>`)}
+${docxStyle("Author", "Author", `<w:spacing w:before="480"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>`, "")}
+${docxStyle("Heading1", "heading 1", `<w:keepNext/><w:spacing w:before="4800" w:after="480"/><w:ind w:firstLine="0"/><w:jc w:val="center"/><w:outlineLvl w:val="0"/>`, `<w:b/>`)}
+${docxStyle("Heading2", "heading 2", `<w:keepNext/><w:spacing w:after="480"/><w:ind w:firstLine="0"/><w:jc w:val="center"/><w:outlineLvl w:val="1"/>`, `<w:b/>`)}
+${docxStyle("Heading3", "heading 3", `<w:keepNext/><w:spacing w:before="480"/><w:ind w:firstLine="0"/><w:jc w:val="left"/><w:outlineLvl w:val="2"/>`, `<w:b/>`)}
+${docxStyle("Quote", "Quote", `<w:ind w:left="720" w:firstLine="0"/>`, `<w:i/>`)}
+${docxStyle("Note", "Entry Note", `<w:keepNext/><w:spacing w:after="480"/><w:ind w:firstLine="0"/><w:jc w:val="center"/>`, `<w:i/>`)}
+${docxStyle("ListItem", "List Item", `<w:ind w:left="720" w:hanging="432"/>`, "")}
+${docxStyle("Scene", "Scene Break", `<w:ind w:firstLine="0"/><w:jc w:val="center"/>`, "")}
+${docxStyle("Dedication", "Dedication", `<w:ind w:left="2880" w:firstLine="0"/><w:jc w:val="right"/>`, `<w:i/>`)}
+${docxStyle("Motto", "Motto", `<w:ind w:left="2880" w:firstLine="0"/>`, `<w:i/>`)}
+${docxStyle("MottoSource", "Motto Source", `<w:ind w:left="2880" w:firstLine="0"/><w:jc w:val="right"/>`, "")}
+${docxStyle("Header", "header", `<w:tabs><w:tab w:val="right" w:pos="${MANUSCRIPT_WIDTH}"/></w:tabs><w:spacing w:line="240" w:lineRule="auto"/><w:ind w:firstLine="0"/>`, "")}`;
+
+/**
+ * Maszynopis znormalizowany w pliku DOCX, do wysłania wydawnictwu albo na konkurs: około 1800 znaków na
+ * stronie (30 wierszy po 60 znaków), pismo maszynowe, podwójny odstęp, szerokie marginesy, tekst do lewej
+ * z wcięciami akapitów, każdy rozdział od nowej strony. Strony tekstu mają u góry autora i tytuł, a po prawej
+ * numer liczony od pierwszej strony tekstu; strona tytułowa, dedykacja i motto zostają bez nagłówka.
+ * Ten układ numeruje strony zawsze: maszynopisu bez numerów nikt nie przyjmie.
+ */
+export function manuscriptDocxFiles(source: BookSource, options: CompileOptions): Record<string, string> {
+  const book = titled(source, options);
+  return docxPackage({
+    ...docxContent(book, { ...options, pageBreaks: true }, 0),
+    styles: MANUSCRIPT_STYLES,
+    page: MANUSCRIPT_PAGE,
+    margin: { part: "header", paragraph: `<w:p><w:pPr><w:pStyle w:val="Header"/></w:pPr><w:r><w:t xml:space="preserve">${escapeXml(runningHead(book))}</w:t></w:r><w:r><w:tab/></w:r>${PAGE_FIELD}</w:p>` },
+    firstPage: 1,
+  });
 }

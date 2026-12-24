@@ -1,6 +1,7 @@
 import { Download, Printer } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import {
+  type BookChapter,
   type BookSource,
   type CompileOptions,
   DEFAULT_COMPILE,
@@ -9,14 +10,19 @@ import {
   type ShelfView,
   SCENE_BREAK,
   type Work,
+  type WorkStatus,
+  bookPages,
   byEntryTime,
   compileHtml,
   compileMarkdown,
+  countChars,
   countWords,
   docxFiles,
+  epubCoverPath,
   epubFiles,
   fileBody,
   fold,
+  manuscriptDocxFiles,
   noteLine,
   parseBlocks,
   wordsOf,
@@ -27,10 +33,13 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Modal } from "../components/ui.tsx";
+import { type Forgotten, rememberSkipped, skippedIn } from "../lib/choice.ts";
 import { saveFile } from "../lib/download.ts";
 import { zip } from "../lib/files.ts";
 import { pluralForm } from "../lib/history.ts";
-import { formatFullDate, formatMonth, formatNumber } from "../lib/meta.ts";
+import { formatFullDate, formatMonth, formatNumber, standardPages } from "../lib/meta.ts";
+import { Chooser } from "./CompileChoice.tsx";
+import { CoverNote, useCoverFile } from "./CompileCover.tsx";
 
 function download(name: string, data: BlobPart, mime: string): void {
   saveFile(name, new Blob([data], { type: mime }));
@@ -47,25 +56,67 @@ export function fileName(title: string, fallback = "ksiazka"): string {
   );
 }
 
-/** Tytuł, podtytuł i autor zbioru: to, co trafia na stronę tytułową. */
-function cover(shelf: ShelfView): Pick<BookSource, "title" | "subtitle" | "author"> {
+/**
+ * Tytuł, podtytuł i autor zbioru: to, co trafia na stronę tytułową. Książka niesie też swoje strony
+ * dodatkowe (dedykację, motto, posłowie, notę o autorze); dziennik i teczka ich nie mają.
+ */
+function cover(shelf: ShelfView): Omit<BookSource, "chapters"> {
   return {
     title: shelf.name,
     ...(shelf.meta?.subtitle ? { subtitle: shelf.meta.subtitle } : {}),
     ...(shelf.meta?.author ? { author: shelf.meta.author } : {}),
+    ...(shelf.kind === "book" ? bookPages(shelf.meta) : {}),
   };
 }
 
-/** Rękopis jako materiał do złożenia; puste rozdziały (same tytuły z konspektu) są pomijane. */
-export function bookSource(shelf: ShelfView, book: Manuscript, onlyDone: boolean): BookSource {
-  const chapters: BookSource["chapters"] = [];
-  for (const item of book.items) {
-    if (item.type === "part") chapters.push({ part: item.title, title: "", text: "" });
-    else if (item.work.text.trim() && (!onlyDone || item.work.status === "done")) chapters.push({ title: item.work.title, text: item.work.text });
+/**
+ * Pozycja materiału do złożenia: nagłówek części albo tekst, który autor może zostawić poza plikiem.
+ * Ta sama lista daje wiersze wyboru w oknie i rozdziały pliku, więc kolejność jest jedna.
+ */
+export type Piece =
+  | { type: "part"; title: string }
+  | { type: "text"; id: string; /** Nazwa na liście wyboru. */ label: string; words: number; status?: WorkStatus; chapter: BookChapter };
+
+const NONE: ReadonlySet<string> = new Set();
+
+function textPiece(work: Work, label: string, chapter: BookChapter): Piece {
+  return { type: "text", id: work.id, label, words: wordsOf(work), ...(work.status ? { status: work.status } : {}), chapter };
+}
+
+/**
+ * Rozdziały pliku z pozycji, których autor nie odznaczył. Część, w której nie został żaden tekst,
+ * nie trafia do pliku: jej nagłówek ustępuje następnemu.
+ */
+export function chaptersOf(pieces: readonly Piece[], skip: ReadonlySet<string> = NONE): BookChapter[] {
+  const chapters: BookChapter[] = [];
+  const dropEmptyPart = () => {
+    if (chapters[chapters.length - 1]?.part !== undefined) chapters.pop();
+  };
+  for (const piece of pieces) {
+    if (piece.type === "text") {
+      if (!skip.has(piece.id)) chapters.push(piece.chapter);
+      continue;
+    }
+    dropEmptyPart();
+    chapters.push({ part: piece.title, title: "", text: "" });
   }
-  // Część, w której nie został żaden rozdział, nie trafia do książki.
-  const kept = chapters.filter((chapter, index) => chapter.part === undefined || (chapters[index + 1] !== undefined && chapters[index + 1]?.part === undefined));
-  return { ...cover(shelf), chapters: kept };
+  dropEmptyPart();
+  return chapters;
+}
+
+/** Rękopis w kolejności konspektu; puste rozdziały (same tytuły z konspektu) są pomijane. */
+export function bookPieces(book: Manuscript): Piece[] {
+  const pieces: Piece[] = [];
+  for (const item of book.items) {
+    if (item.type === "part") pieces.push({ type: "part", title: item.title });
+    else if (item.work.text.trim()) pieces.push(textPiece(item.work, item.work.title.trim() || "Bez tytułu", { title: item.work.title, text: item.work.text }));
+  }
+  return pieces;
+}
+
+/** Rękopis jako materiał do złożenia, bez rozdziałów, które autor zostawił poza plikiem (`skip`). */
+export function bookSource(shelf: ShelfView, book: Manuscript, skip: ReadonlySet<string> = NONE): BookSource {
+  return { ...cover(shelf), chapters: chaptersOf(bookPieces(book), skip) };
 }
 
 export type JournalGroup = "none" | "month" | "year";
@@ -88,11 +139,11 @@ export function datedEntries(shelf: ShelfView): Work[] {
 }
 
 /**
- * Dziennik jako materiał do złożenia: wpisy z wybranego okresu po kolei, każdy pod swoją datą.
+ * Wpisy dziennika z wybranego okresu po kolei, każdy pod swoją datą, z miesiącami albo latami jako częściami.
  * Wpis bez daty nie ma miejsca w tej kolejności, więc do pliku nie trafia.
  */
-export function journalSource(shelf: ShelfView, choice: JournalChoice): BookSource {
-  const chapters: BookSource["chapters"] = [];
+export function journalPieces(shelf: ShelfView, choice: JournalChoice): Piece[] {
+  const pieces: Piece[] = [];
   let group = "";
   for (const work of datedEntries(shelf)) {
     const date = work.date as string;
@@ -100,13 +151,19 @@ export function journalSource(shelf: ShelfView, choice: JournalChoice): BookSour
     const key = choice.group === "month" ? date.slice(0, 7) : choice.group === "year" ? date.slice(0, 4) : "";
     if (key !== group) {
       group = key;
-      chapters.push({ part: choice.group === "month" ? capitalized(formatMonth(date)) : key, title: "", text: "" });
+      pieces.push({ type: "part", title: choice.group === "month" ? capitalized(formatMonth(date)) : key });
     }
     // Godzina i miejsce idą osobnym polem, nie Markdownem w treści: nazwa miejsca może mieć w sobie gwiazdkę.
     const facts = choice.details ? whenAndWhere(work) : "";
-    chapters.push({ title: entryHeading(work), text: work.text, ...(facts ? { note: facts } : {}) });
+    const title = entryHeading(work);
+    pieces.push(textPiece(work, title, { title, text: work.text, ...(facts ? { note: facts } : {}) }));
   }
-  return { ...cover(shelf), chapters };
+  return pieces;
+}
+
+/** Dziennik jako materiał do złożenia, bez wpisów, które autor zostawił poza plikiem (`skip`). */
+export function journalSource(shelf: ShelfView, choice: JournalChoice, skip: ReadonlySet<string> = NONE): BookSource {
+  return { ...cover(shelf), chapters: chaptersOf(journalPieces(shelf, choice), skip) };
 }
 
 /** Nagłówek wpisu: pełna data, a po niej tytuł, gdy wpis go ma. */
@@ -143,9 +200,9 @@ export function incipitOf(text: string): string {
 
 export type CollectionOrder = "title" | "created" | "updated";
 
-/** Teczka jako materiał do złożenia: teksty z treścią w wybranej kolejności. */
-export function collectionSource(shelf: ShelfView, order: CollectionOrder, onlyDone: boolean): BookSource {
-  const works = shelf.works.filter((work) => work.text.trim() !== "" && (!onlyDone || work.status === "done"));
+/** Teksty teczki, które mają treść, w wybranej kolejności. */
+export function collectionPieces(shelf: ShelfView, order: CollectionOrder): Piece[] {
+  const works = shelf.works.filter((work) => work.text.trim() !== "");
   // Tekst bez tytułu nie nazywa się „Bez tytułu”: nagłówkiem jest u niego data albo trzy gwiazdki.
   const named = (work: Work) => work.title.trim() || (work.date ? formatFullDate(work.date) : "");
   const byBirth = (a: Work, b: Work) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
@@ -157,7 +214,17 @@ export function collectionSource(shelf: ShelfView, order: CollectionOrder, onlyD
         ? byBirth
         : (a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id),
   );
-  return { ...cover(shelf), chapters: works.map((work) => (named(work) ? { title: named(work), text: work.text } : { title: "", text: work.text, incipit: incipitOf(work.text) })) };
+  return works.map((work) => {
+    const title = named(work);
+    if (title) return textPiece(work, title, { title, text: work.text });
+    const incipit = incipitOf(work.text);
+    return textPiece(work, incipit ? `[${incipit}]` : "Bez tytułu", { title: "", text: work.text, incipit });
+  });
+}
+
+/** Teczka jako materiał do złożenia, bez tekstów, które autor zostawił poza plikiem (`skip`). */
+export function collectionSource(shelf: ShelfView, order: CollectionOrder, skip: ReadonlySet<string> = NONE): BookSource {
+  return { ...cover(shelf), chapters: chaptersOf(collectionPieces(shelf, order), skip) };
 }
 
 /**
@@ -201,43 +268,75 @@ const COPY = {
     title: "Złóż książkę",
     description: "Rozdziały w kolejności z konspektu trafiają do jednego pliku. Notatki, odłożone fragmenty i puste rozdziały są pomijane.",
     unit: ["rozdział", "rozdziały", "rozdziałów"],
-    done: "Tylko rozdziały oznaczone „Gotowe”",
+    of: ["rozdziału", "rozdziałów"],
+    choice: "Rozdziały w pliku",
     pages: "Każdy rozdział od nowej strony",
+    fresh: ", każdy rozdział od nowej strony",
     heading: "Nagłówki rozdziałów",
-    empty: "Nie ma czego składać: żaden rozdział nie spełnia warunków.",
+    empty: "Nie ma czego składać: żaden rozdział nie ma jeszcze treści.",
+    unpicked: "Żaden rozdział nie jest zaznaczony. Zaznacz na liście choć jeden, żeby złożyć plik.",
     preview: "Podgląd książki",
   },
   journal: {
     title: "Złóż dziennik",
     description: "Wpisy z wybranego okresu trafiają do jednego pliku, od najstarszego. Wpisy bez daty i puste są pomijane.",
     unit: ["wpis", "wpisy", "wpisów"],
-    done: "",
+    of: ["wpisu", "wpisów"],
+    choice: "Wpisy w pliku",
     pages: "Każdy wpis od nowej strony",
+    fresh: ", każdy wpis od nowej strony",
     heading: "",
     empty: "Nie ma czego składać: w tym okresie nie ma wpisów z datą i treścią.",
+    unpicked: "Żaden wpis nie jest zaznaczony. Zaznacz na liście choć jeden, żeby złożyć plik.",
     preview: "Podgląd dziennika",
   },
   collection: {
     title: "Złóż teczkę",
     description: "Teksty z teczki trafiają do jednego pliku w wybranej kolejności. Puste teksty są pomijane.",
     unit: ["tekst", "teksty", "tekstów"],
-    done: "Tylko teksty oznaczone „Gotowe”",
+    of: ["tekstu", "tekstów"],
+    choice: "Teksty w pliku",
     pages: "Każdy tekst od nowej strony",
+    fresh: ", każdy tekst od nowej strony",
     heading: "Nagłówki tekstów",
-    empty: "Nie ma czego składać: żaden tekst nie spełnia warunków.",
+    empty: "Nie ma czego składać: żaden tekst w tej teczce nie ma jeszcze treści.",
+    unpicked: "Żaden tekst nie jest zaznaczony. Zaznacz na liście choć jeden, żeby złożyć plik.",
     preview: "Podgląd teczki",
   },
   work: {
     title: "Pobierz tekst",
     description: "Ten tekst jako plik do czytania, druku albo wysłania dalej.",
     unit: ["tekst", "teksty", "tekstów"],
-    done: "",
+    of: ["tekstu", "tekstów"],
+    choice: "",
     pages: "",
+    fresh: "",
     heading: "",
     empty: "Ten tekst jest pusty: nie ma czego pobrać.",
+    unpicked: "",
     preview: "Podgląd tekstu",
   },
 } as const;
+
+/**
+ * Numer strony w wydruku stawia sam dokument, w polu marginesu strony. Umie to Chromium (Chrome, Edge); w innej
+ * przeglądarce numerów z dokumentu nie ma, a to, co dopisuje jej okno drukowania, jest poza zasięgiem aplikacji.
+ */
+const PRINT_NOTE = "Numery stron mają plik Worda i wydruk: w wydruku stawiają je Chrome i Edge, a w innych przeglądarkach o nagłówku i stopce decyduje okno drukowania.";
+
+const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+/**
+ * Objętość tak, jak liczą ją wydawnictwa i konkursy: znaki ze spacjami i strony znormalizowane po 1800 znaków.
+ * Ułamek strony odmienia się inaczej niż liczba całkowita: „2,5 strony”, ale „5 stron”.
+ */
+export function volumeOf(chars: number): string {
+  const signs = `${formatNumber(chars)} ${pluralForm(chars, "znak", "znaki", "znaków")} ze spacjami`;
+  const pages = standardPages(chars);
+  if (pages === null) return signs;
+  const unit = Number.isInteger(pages) ? pluralForm(pages, "strona znormalizowana", "strony znormalizowane", "stron znormalizowanych") : "strony znormalizowanej";
+  return `${signs}, czyli ${formatNumber(pages)} ${unit}`;
+}
 
 /** Ustawienia, od których zaczyna okno: dziennik i teczka nie numerują tekstów, a wpisy idą jeden pod drugim. */
 function initialOptions(kind: CompileTarget["kind"]): CompileOptions {
@@ -246,12 +345,11 @@ function initialOptions(kind: CompileTarget["kind"]): CompileOptions {
   return { ...DEFAULT_COMPILE, numbering: "none", pageBreaks: kind === "collection" };
 }
 
-/** Składanie w jeden plik: kilka ustawień, podgląd i pobranie. */
+/** Składanie w jeden plik: kilka ustawień, wybór tekstów, podgląd i pobranie. */
 export function CompileDialog({ target, onClose }: { target: CompileTarget; onClose(): void }) {
   const kind = target.kind;
   const copy = COPY[kind];
   const [options, setOptions] = useState<CompileOptions>(() => initialOptions(kind));
-  const [onlyDone, setOnlyDone] = useState(false);
   const [order, setOrder] = useState<CollectionOrder>("title");
   const entries = useMemo(() => (target.kind === "journal" ? datedEntries(target.shelf) : []), [target]);
   const [journal, setJournal] = useState<JournalChoice>(() => ({
@@ -260,29 +358,51 @@ export function CompileDialog({ target, onClose }: { target: CompileTarget; onCl
     group: "none",
     details: entries.some((work) => work.time || work.place),
   }));
+  const shelf = target.kind === "work" ? null : target.shelf;
+  // To, co autor odznaczył poprzednim razem w tym zbiorze, zostaje odznaczone; nowe teksty wchodzą do pliku same.
+  const [skipped, setSkipped] = useState<ReadonlySet<string>>(() => new Set(shelf ? skippedIn(shelf.name) : []));
+  const [forgotten, setForgotten] = useState<Forgotten | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
+  // Okładkę ma tylko książka i tylko jej plik EPUB.
+  const bookCover = target.kind === "book" ? (target.shelf.meta?.cover ?? null) : null;
+  const coverFile = useCoverFile(bookCover);
 
-  const source = useMemo(() => {
+  const pieces = useMemo(() => {
     switch (target.kind) {
       case "book":
-        return bookSource(target.shelf, target.book, onlyDone);
+        return bookPieces(target.book);
       case "journal":
-        return journalSource(target.shelf, journal);
+        return journalPieces(target.shelf, journal);
       case "collection":
-        return collectionSource(target.shelf, order, onlyDone);
+        return collectionPieces(target.shelf, order);
       case "work":
-        return workSource(target.work, target.text, target.author);
+        return [];
     }
-  }, [target, onlyDone, journal, order]);
+  }, [target, journal, order]);
+  const source = useMemo(
+    () => (target.kind === "work" ? workSource(target.work, target.text, target.author) : { ...cover(target.shelf), chapters: chaptersOf(pieces, skipped) }),
+    [target, pieces, skipped],
+  );
   const html = useMemo(() => compileHtml(source, options), [source, options]);
-  const texts = source.chapters.filter((chapter) => chapter.part === undefined);
-  const count = texts.filter((chapter) => chapter.text.trim() !== "").length;
-  const words = useMemo(() => {
-    if (target.kind === "book") return target.book.chapters.filter((w) => w.text.trim() && (!onlyDone || w.status === "done")).reduce((sum, w) => sum + wordsOf(w), 0);
-    return texts.reduce((sum, chapter) => sum + countWords(chapter.text), 0);
-  }, [target, onlyDone, texts]);
+  /** Teksty, które mogą trafić do pliku, i te z nich, które autor zostawił zaznaczone. */
+  const listed = useMemo(() => pieces.filter((piece) => piece.type === "text"), [pieces]);
+  const picked = useMemo(() => listed.filter((piece) => !skipped.has(piece.id)), [listed, skipped]);
+  const count = target.kind === "work" ? Number(target.text.trim() !== "") : picked.length;
+  const words = useMemo(() => (target.kind === "work" ? countWords(target.text) : picked.reduce((sum, piece) => sum + piece.words, 0)), [target, picked]);
+  // Znaki tego, co trafia do pliku: treść wybranych tekstów i strony dodatkowe książki, bez nagłówków, tak jak w stopce edytora.
+  const chars = useMemo(
+    () => source.chapters.reduce((sum, chapter) => sum + countChars(chapter.text), 0) + [source.dedication, source.motto, source.mottoSource, source.afterword, source.aboutAuthor].reduce((sum, page) => sum + countChars(page ?? ""), 0),
+    [source],
+  );
   const name = target.kind === "work" ? fileName(source.title, "tekst") : fileName(target.shelf.name, kind === "book" ? "ksiazka" : kind === "journal" ? "dziennik" : "teczka");
   const set = (patch: Partial<CompileOptions>) => setOptions((current) => ({ ...current, ...patch }));
+  const choose = (next: ReadonlySet<string>) => {
+    setSkipped(next);
+    if (!shelf) return;
+    // Wybór dotyczy tekstów, które zbiór nadal ma: wyrzucone i przeniesione gdzie indziej nie zajmują pamięci.
+    const here = new Set(shelf.works.map((work) => work.id));
+    setForgotten(rememberSkipped(shelf.name, [...next].filter((id) => here.has(id))));
+  };
   // Pojedynczy tekst w Markdownie to jego źródło, znak w znak (złożony plik zgubiłby np. odsyłacze),
   // pod tym samym nagłówkiem co w pozostałych plikach. Wcięcie pierwszego wiersza zostaje.
   const markdown = () => {
@@ -290,6 +410,18 @@ export function CompileDialog({ target, onClose }: { target: CompileTarget; onCl
     const [chapter] = source.chapters;
     return `${[chapter?.title ? `# ${chapter.title}` : "", chapter?.note ? noteLine(chapter.note) : "", fileBody(target.text)].filter(Boolean).join("\n\n")}\n`;
   };
+  /** EPUB: pliki tekstowe z rdzenia, a obok nich obraz okładki, jeśli książka ją ma i dał się wczytać. */
+  const epub = async () => {
+    const image = bookCover ? await coverFile.image() : null;
+    const files: Record<string, string | Uint8Array> = epubFiles(source, options, {
+      id: crypto.randomUUID(),
+      modified: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
+      ...(bookCover && image ? { cover: bookCover } : {}),
+    });
+    if (bookCover && image) files[epubCoverPath(bookCover)] = image;
+    download(`${name}.epub`, zip(files), "application/epub+zip");
+  };
+  const counted = picked.length === listed.length ? `${count} ${pluralForm(count, copy.unit[0], copy.unit[1], copy.unit[2])}` : `${count} z ${listed.length} ${pluralForm(listed.length, copy.of[0], copy.of[1], copy.of[1])}`;
 
   return (
     <Modal wide title={copy.title} description={copy.description} onClose={onClose}>
@@ -368,12 +500,10 @@ export function CompileDialog({ target, onClose }: { target: CompileTarget; onCl
               </label>
             </>
           )}
-          {copy.done && (
-            <label className="flex items-center justify-between gap-3 text-sm">
-              {copy.done}
-              <Switch checked={onlyDone} onCheckedChange={setOnlyDone} />
-            </label>
-          )}
+          <label className="flex items-center justify-between gap-3 text-sm" title="U dołu strony w pliku Worda i w wydruku. Strona tytułowa, dedykacja i motto liczą się, ale numeru nie mają.">
+            Numery stron
+            <Switch checked={options.pageNumbers} onCheckedChange={(pageNumbers) => set({ pageNumbers })} />
+          </label>
           <label className="flex items-center justify-between gap-3 text-sm" title="Cudzysłowy „ ”, myślniki zamiast łączników, wielokropek i twarda spacja po „w”, „z”, „i”. Tekst w bibliotece się nie zmienia.">
             Polska typografia
             <Switch checked={options.typography} onCheckedChange={(typography) => set({ typography })} />
@@ -405,24 +535,31 @@ export function CompileDialog({ target, onClose }: { target: CompileTarget; onCl
           )}
         </div>
 
+        {listed.length > 0 && <Chooser title={copy.choice} pieces={pieces} skipped={skipped} forgotten={forgotten} onChange={choose} />}
+
         <div className="flex flex-col gap-1.5">
           <p className="label">
-            Podgląd{kind !== "work" && ` · ${count} ${pluralForm(count, copy.unit[0], copy.unit[1], copy.unit[2])}`} · {formatNumber(words)} {pluralForm(words, "słowo", "słowa", "słów")}
+            Podgląd{kind !== "work" && ` · ${counted}`} · {formatNumber(words)} {pluralForm(words, "słowo", "słowa", "słów")}
           </p>
           <iframe ref={frame} title={copy.preview} sandbox="allow-same-origin allow-modals" srcDoc={html} className="h-72 w-full rounded-lg border bg-white sm:h-80" />
         </div>
 
         {count === 0 ? (
-          <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">{copy.empty}</p>
+          <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="status">
+            {listed.length > 0 ? copy.unpicked : copy.empty}
+          </p>
         ) : (
           <div className="flex flex-col gap-2">
             <p className="label">Pobierz</p>
             <div className="flex flex-wrap gap-2">
-              <Button onClick={() => download(`${name}.epub`, zip(epubFiles(source, options, { id: crypto.randomUUID(), modified: new Date().toISOString().replace(/\.\d+Z$/, "Z") })), "application/epub+zip")}>
+              <Button onClick={() => void epub()}>
                 <Download data-icon="inline-start" /> EPUB
               </Button>
-              <Button variant="outline" onClick={() => download(`${name}.docx`, zip(docxFiles(source, options)), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")}>
+              <Button variant="outline" onClick={() => download(`${name}.docx`, zip(docxFiles(source, options)), DOCX_MIME)}>
                 <Download data-icon="inline-start" /> Word (DOCX)
+              </Button>
+              <Button variant="outline" onClick={() => download(`${name}-maszynopis.docx`, zip(manuscriptDocxFiles(source, options)), DOCX_MIME)}>
+                <Download data-icon="inline-start" /> Maszynopis (DOCX)
               </Button>
               <Button variant="outline" onClick={() => frame.current?.contentWindow?.print()}>
                 <Printer data-icon="inline-start" /> Drukuj / PDF
@@ -434,10 +571,17 @@ export function CompileDialog({ target, onClose }: { target: CompileTarget; onCl
                 <Download data-icon="inline-start" /> HTML
               </Button>
             </div>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              EPUB otworzysz w czytniku, DOCX wyślesz redaktorowi lub wydawnictwu, a „Drukuj / PDF” pozwala zapisać plik PDF z okna drukowania.
-              {kind === "work" && " Markdown to tekst dokładnie tak, jak jest zapisany, bez poprawek typograficznych."}
-            </p>
+            <div className="flex flex-col gap-1.5 text-xs leading-relaxed text-muted-foreground">
+              <p>
+                EPUB otworzysz w czytniku, DOCX wyślesz redaktorowi lub wydawnictwu, a „Drukuj / PDF” pozwala zapisać plik PDF z okna drukowania.
+                {kind === "work" && " Markdown to tekst dokładnie tak, jak jest zapisany, bez poprawek typograficznych."}
+              </p>
+              <p>
+                Maszynopis to plik Worda w układzie, o który proszą wydawnictwa i konkursy: pismo maszynowe, podwójny odstęp, szerokie marginesy{copy.fresh}, a u góry strony {source.author ? "autor, tytuł i numer" : "tytuł i numer"}. Objętość: {volumeOf(chars)}.
+              </p>
+              <p>{PRINT_NOTE}</p>
+              {kind === "book" && <CoverNote file={coverFile} />}
+            </div>
           </div>
         )}
       </div>

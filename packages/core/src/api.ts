@@ -52,14 +52,14 @@ export type AttachmentKind = "photo" | "recording" | "other";
 
 /**
  * Co dziś wskazuje na plik załącznika: zapisek czekający w Zebranych, zapisek odłożony do tekstu (plik jest
- * wtedy oryginałem tekstu), zapisek odrzucony, sama treść tekstu albo zapisku (obraz wstawiony przez import)
- * albo nic. Plik, na który wskazuje kilka rzeczy naraz (kartki serii zdjęć należą do kilku zapisków), liczy
- * się raz, pod pierwszym z tych stanów w podanej tu kolejności.
+ * wtedy oryginałem tekstu), zapisek odrzucony, sama treść tekstu albo zapisku (obraz wstawiony przez import),
+ * okładka książki (`Shelf.cover`) albo nic. Plik, na który wskazuje kilka rzeczy naraz (kartki serii zdjęć
+ * należą do kilku zapisków), liczy się raz, pod pierwszym z tych stanów w podanej tu kolejności.
  */
-export type AttachmentState = "waiting" | "filed" | "discarded" | "text" | "loose";
+export type AttachmentState = "waiting" | "filed" | "discarded" | "text" | "cover" | "loose";
 
 export const ATTACHMENT_KINDS: readonly AttachmentKind[] = ["photo", "recording", "other"];
-export const ATTACHMENT_STATES: readonly AttachmentState[] = ["waiting", "filed", "discarded", "text", "loose"];
+export const ATTACHMENT_STATES: readonly AttachmentState[] = ["waiting", "filed", "discarded", "text", "cover", "loose"];
 
 /** Liczba plików i ich łączny rozmiar w bajtach. */
 export interface StorageShare {

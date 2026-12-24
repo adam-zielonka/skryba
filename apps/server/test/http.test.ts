@@ -146,6 +146,45 @@ test("zdarzenie z nazwą odziedziczoną po Object dostaje odmowę przez HTTP, a 
   close();
 });
 
+test("okładka książki: obraz trafia do magazynu, zdarzenie z jego wskazaniem jest przyjmowane i przeżywa ponowne uruchomienie", async () => {
+  const { app, engine, store, close } = setup();
+  type Answer = { accepted: string[]; rejected: { id: string; reason: string }[] };
+  const send = async (...events: unknown[]) => (await (await app.request("/api/events", json({ events }))).json()) as Answer;
+  const jpeg = Buffer.from("ffd8ffe000104a46494600010203040506070809ffd9", "hex");
+  const uploaded = await app.request("/api/blobs", { method: "POST", headers: { "Content-Type": "image/jpeg", "X-Filename": encodeURIComponent("okładka książki.jpg") }, body: jpeg });
+  assert.equal(uploaded.status, 200);
+  const ref = (await uploaded.json()) as { sha: string; mime: string; size: number; name: string };
+  assert.deepEqual({ mime: ref.mime, size: ref.size, name: ref.name }, { mime: "image/jpeg", size: jpeg.length, name: "okładka książki.jpg" });
+
+  const cover = { ...ref, width: 1707, height: 2560 };
+  assert.deepEqual(await send(event("o1", "shelf.set", { shelf: "Latarnia", kind: "book", cover })), { accepted: ["o1"], rejected: [], seq: 1 });
+  assert.deepEqual(engine.state.shelves.Latarnia?.cover, cover);
+  // Tym samym adresem aplikacja pobiera obraz, gdy wkłada okładkę do pliku EPUB.
+  const fetched = await app.request(`/api/blobs/${ref.sha}`);
+  assert.equal(fetched.status, 200);
+  assert.equal(fetched.headers.get("content-type"), "image/jpeg");
+  assert.deepEqual(Buffer.from(await fetched.arrayBuffer()), jpeg);
+
+  // Nagranie z magazynu i wskazanie bez wymiarów nie są okładką: odmowa mówi dlaczego, a okładka zostaje.
+  const audio = (await (await app.request("/api/blobs", { method: "POST", headers: { "Content-Type": "audio/mp4" }, body: Buffer.from("nagranie") })).json()) as object;
+  const refused = await send(event("o2", "shelf.set", { shelf: "Latarnia", cover: { ...audio, width: 10, height: 10 } }), event("o3", "shelf.set", { shelf: "Latarnia", cover: ref }));
+  assert.deepEqual(refused.accepted, []);
+  assert.deepEqual(refused.rejected.map((r) => [r.id, r.reason]), [["o2", "Okładka książki musi być obrazem JPEG albo PNG."], ["o3", "Okładka książki musi być obrazem JPEG albo PNG."]]);
+  assert.deepEqual(engine.state.shelves.Latarnia?.cover, cover);
+
+  // Zmiana nazwy książki i ponowne odtworzenie dziennika (restart serwera) okładki nie gubią; dostaje ją też nowe urządzenie.
+  assert.deepEqual((await send(event("o4", "shelf.renamed", { from: "Latarnia", to: "Latarnia morska" }))).rejected, []);
+  assert.deepEqual(new Engine(store).state.shelves["Latarnia morska"]?.cover, cover);
+  const snapshot = (await (await app.request("/api/snapshot")).json()) as { library: { shelves: Record<string, { cover?: unknown }> } };
+  assert.deepEqual(snapshot.library.shelves["Latarnia morska"]?.cover, cover);
+
+  // Zdjęcie okładki zostawia plik w magazynie: serwer niczego z niego nie usuwa.
+  assert.deepEqual((await send(event("o5", "shelf.set", { shelf: "Latarnia morska", cover: null }))).rejected, []);
+  assert.equal("cover" in (engine.state.shelves["Latarnia morska"] ?? {}), false);
+  assert.equal((await app.request(`/api/blobs/${ref.sha}`)).status, 200);
+  close();
+});
+
 test("żądanie zmieniające dane musi pochodzić z samej aplikacji", async (t) => {
   const warned = t.mock.method(console, "warn", () => {});
   const { app, engine, close } = setup();

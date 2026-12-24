@@ -1,4 +1,4 @@
-import type { ShelfKind, ShelfView, Work, WorkRole, WorkStatus } from "@skryba/core";
+import { PAGE_CHARS, type ShelfKind, type ShelfView, type Work, type WorkRole, type WorkStatus } from "@skryba/core";
 
 export const STATUS_META: Record<WorkStatus, { label: string; tint: string }> = {
   idea: { label: "Pomysł", tint: "var(--tint-slate)" },
@@ -86,6 +86,17 @@ const number = new Intl.NumberFormat("pl-PL");
 
 export function formatNumber(n: number): string {
   return number.format(n);
+}
+
+/**
+ * Objętość w stronach znormalizowanych (po 1800 znaków ze spacjami): do dziesięciu stron z dokładnością do
+ * dziesiątej części, dalej w całych stronach; `null`, gdy tekst nie ma jeszcze dziesiątej części strony.
+ * Ta sama miara co w stopce edytora (`pagesOf` w `components/WorkView.tsx`).
+ */
+export function standardPages(chars: number): number | null {
+  const pages = chars / PAGE_CHARS;
+  const shown = pages < 10 ? Math.round(pages * 10) / 10 : Math.round(pages);
+  return shown === 0 ? null : shown;
 }
 
 /** Tytuł do pokazania na liście: wpis dziennika bez tytułu przedstawia się datą. */

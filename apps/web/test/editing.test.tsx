@@ -595,14 +595,14 @@ test("materiał do złożenia: dziennik z okresu i z podziałem, teczka w wybran
   expect(compileHtml(detailed, plain)).toContain('<p class="note">06:40 · Gdynia *molo*</p>');
 
   // Tekst bez tytułu nie udaje, że nazywa się „Bez tytułu”: stoi na końcu i przedstawia się swoim początkiem.
-  expect(outline(collectionSource(folder, "title", false))).toEqual(["Bocian", "Żuraw", ""]);
-  expect(outline(collectionSource(folder, "created", false))).toEqual(["Żuraw", "Bocian", ""]);
-  expect(outline(collectionSource(folder, "title", true))).toEqual(["Żuraw"]);
-  expect(collectionSource(folder, "title", false).chapters[2]).toEqual({ title: "", text: "Bez tytułu i bez daty.", incipit: "Bez tytułu i bez daty…" });
-  const folded = compileMarkdown(collectionSource(folder, "title", false), plain);
+  expect(outline(collectionSource(folder, "title"))).toEqual(["Bocian", "Żuraw", ""]);
+  expect(outline(collectionSource(folder, "created"))).toEqual(["Żuraw", "Bocian", ""]);
+  expect(outline(collectionSource(folder, "title", new Set(["s2", "s3"])))).toEqual(["Żuraw"]);
+  expect(collectionSource(folder, "title").chapters[2]).toEqual({ title: "", text: "Bez tytułu i bez daty.", incipit: "Bez tytułu i bez daty…" });
+  const folded = compileMarkdown(collectionSource(folder, "title"), plain);
   expect(folded).toContain("## Żuraw\n\nStał na jednej nodze.\n\n## * * *\n\nBez tytułu i bez daty.\n");
   expect(folded).not.toContain("## Bez tytułu");
-  expect(compileHtml(collectionSource(folder, "title", false), { ...plain, toc: true })).toContain(">[Bez tytułu i bez daty…]</a>");
+  expect(compileHtml(collectionSource(folder, "title"), { ...plain, toc: true })).toContain(">[Bez tytułu i bez daty…]</a>");
 
   const untitled = lib.works.s3;
   const titled = lib.works.s1;
@@ -627,7 +627,7 @@ test("teczka według tytułu liczy liczby po kolei, a początek tekstu do spisu 
   ]);
   const folder = shelfViews(lib).find((shelf) => shelf.name === "Szkice");
   if (!folder) throw new Error("Brak teczki");
-  expect(collectionSource(folder, "title", false).chapters.map((chapter) => chapter.title || chapter.incipit)).toEqual(["Rozdział 1", "Rozdział 2", "Rozdział 10", "Pierwszy bez tytułu…", "Drugi bez tytułu…"]);
+  expect(collectionSource(folder, "title").chapters.map((chapter) => chapter.title || chapter.incipit)).toEqual(["Rozdział 1", "Rozdział 2", "Rozdział 10", "Pierwszy bez tytułu…", "Drugi bez tytułu…"]);
 
   expect(incipitOf("Rano była mgła.")).toBe("Rano była mgła…");
   expect(incipitOf("\n\n***\n\n## *Szedł* brzegiem **morza**\n\nDalej.")).toBe("Szedł brzegiem morza…");

@@ -1,6 +1,7 @@
 import { BookOpenText, CalendarDays, Check, FolderInput, FolderOpen, MoreHorizontal, Settings2, Trash2, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useMemo, useRef, useState } from "react";
-import { type ShelfKind, type ShelfView, entryOf, isBlankWork, replaceWord, shelfViews } from "@skryba/core";
+import { type BookCover, type BookPages, type ShelfKind, type ShelfView, bookPages, entryOf, isBlankWork, replaceWord, shelfViews } from "@skryba/core";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -14,6 +15,8 @@ import { KIND_META, TINTS, tintOf } from "../lib/meta.ts";
 import { go } from "../lib/router.ts";
 import type { ListFilter } from "../lib/search.ts";
 import { sync, useSync } from "../sync.ts";
+import { BookCoverField, coverChanged } from "./BookCoverField.tsx";
+import { BookPagesFields, changedPages, pageNames } from "./BookPagesFields.tsx";
 import { Modal } from "./ui.tsx";
 
 /**
@@ -335,6 +338,16 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
   const [goalWords, setGoalWords] = useState(meta?.goal ? String(meta.goal.words) : "");
   const [deadline, setDeadline] = useState(meta?.goal?.deadline ?? "");
   const deadlineField = useRef<HTMLInputElement>(null);
+  const [pages, setPages] = useState<BookPages>(() => bookPages(meta));
+  const [cover, setCover] = useState<BookCover | null>(meta?.cover ?? null);
+  const [asking, setAsking] = useState(false);
+  const lastFocus = useRef<HTMLElement | null>(null);
+  // Strony dodatkowe to tekst autora: do zapisania idą tylko te, które zmienił, a okno nie zamyka się z nimi bez pytania.
+  const unsaved = kind === "book" ? changedPages(pages, meta) : {};
+  // Wybrany obraz jest już na serwerze, ale przy książce zostaje dopiero po zapisaniu: okno pyta też o niego.
+  const newCover = kind === "book" && coverChanged(cover, meta?.cover);
+  const unsavedNames = [pageNames(unsaved), newCover ? "okładka" : ""].filter(Boolean).join(", ");
+  const dirty = unsavedNames !== "";
 
   const target = name.trim();
   const taken = target !== shelf.name && shelfViews(library).some((s) => s.name === target);
@@ -354,7 +367,7 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
       kind,
       description: description.trim(),
       ...(kind === "journal" ? { color } : {}),
-      ...(kind === "book" ? { author: author.trim(), subtitle: subtitle.trim(), goal: Number.isFinite(words) && words > 0 ? { words, deadline: deadline || null } : null } : {}),
+      ...(kind === "book" ? { author: author.trim(), subtitle: subtitle.trim(), goal: Number.isFinite(words) && words > 0 ? { words, deadline: deadline || null } : null, ...unsaved, ...(newCover ? { cover } : {}) } : {}),
     });
     if (!ok) return;
     if (target !== shelf.name) {
@@ -371,9 +384,21 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
     }
   };
 
+  // Escape, dotknięcie obok okna, „Anuluj” i przycisk zamknięcia przechodzą tędy: przy niezapisanej stronie najpierw pytanie.
+  const requestClose = () => {
+    if (dirty) setAsking(true);
+    else onClose();
+  };
+
   return (
-    <Modal title="Ustawienia zbioru" onClose={onClose}>
-      <form onSubmit={save} className="flex flex-col gap-4">
+    <Modal title="Ustawienia zbioru" onClose={requestClose}>
+      <form
+        onSubmit={save}
+        className="flex flex-col gap-4"
+        onFocus={(event) => {
+          lastFocus.current = event.target;
+        }}
+      >
         <Field label="Nazwa" htmlFor="shelf-name">
           <Input id="shelf-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} />
           {taken && <p className="text-xs text-destructive">Zbiór o tej nazwie już istnieje.</p>}
@@ -408,6 +433,8 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
                 <Input id="shelf-deadline" ref={deadlineField} type="date" min="1000-01-01" max="9999-12-31" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
               </Field>
             </div>
+            <BookCoverField value={cover} saved={meta?.cover} title={target || shelf.name} onChange={setCover} />
+            <BookPagesFields value={pages} onChange={setPages} />
           </>
         )}
         <div className="flex flex-wrap items-center gap-2 border-t pt-4">
@@ -416,7 +443,7 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
           </Button>
           {shelf.works.length > 0 && <span className="text-xs text-muted-foreground">Usunąć można tylko pusty zbiór.</span>}
           <span className="flex-1" />
-          <Button type="button" variant="ghost" onClick={onClose}>
+          <Button type="button" variant="ghost" onClick={requestClose}>
             Anuluj
           </Button>
           <Button type="submit" disabled={!target || taken}>
@@ -424,6 +451,28 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
           </Button>
         </div>
       </form>
+      <AlertDialog open={asking && dirty} onOpenChange={setAsking}>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            // Pytania nie otworzył żaden przycisk, więc samo nie wie, dokąd oddać fokus: wraca tam, gdzie autor pisał.
+            event.preventDefault();
+            lastFocus.current?.focus();
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>Porzucić niezapisane zmiany?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Niezapisane w tym oknie: {unsavedNames}. {Object.keys(unsaved).length > 0 ? "Po porzuceniu nie da się tego odzyskać." : "Po porzuceniu okładka zostanie taka, jaka była."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Wróć do ustawień</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={onClose}>
+              Porzuć
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Modal>
   );
 }

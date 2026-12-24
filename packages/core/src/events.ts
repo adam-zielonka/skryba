@@ -56,6 +56,15 @@ export interface BlobRef {
   name: string;
 }
 
+/** Okładka książki: obraz w magazynie załączników serwera i jego wymiary w pikselach. */
+export interface BookCover extends BlobRef {
+  width: number;
+  height: number;
+}
+
+/** Rodzaje obrazu okładki: te, które pokaże każdy czytnik EPUB. Urządzenie zapisuje okładkę jako JPEG. */
+export const COVER_MIMES: readonly string[] = ["image/jpeg", "image/png"];
+
 export interface EventPayloads {
   "work.created": {
     workId: string;
@@ -135,6 +144,17 @@ export interface EventPayloads {
     /** Autor i podtytuł na stronie tytułowej składanej książki. */
     author?: string;
     subtitle?: string;
+    /**
+     * Strony dodatkowe książki, w Markdownie: dedykacja i motto (ze źródłem) przed tekstem, posłowie i nota
+     * o autorze po nim. Pusty napis usuwa stronę; granice długości są w `BOOK_PAGE_LIMIT`.
+     */
+    dedication?: string;
+    motto?: string;
+    mottoSource?: string;
+    afterword?: string;
+    aboutAuthor?: string;
+    /** Okładka książki do pliku EPUB; `null` ją zdejmuje. Sam obraz leży w magazynie załączników. */
+    cover?: BookCover | null;
   };
   "shelf.renamed": { from: string; to: string };
   /** Usuwa pusty zbiór. */

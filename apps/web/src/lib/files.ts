@@ -15,6 +15,7 @@ import {
   type OutlineItem,
   type PortableManifest,
   type ShelfKind,
+  bookPages,
   entryOf,
   libraryFiles,
   newId,
@@ -28,10 +29,15 @@ import { sync } from "../sync.ts";
 import { saveOpenWork } from "./actions.ts";
 import { localStamp } from "./media.ts";
 
-/** Archiwum zip z plików tekstowych; `mimetype` (EPUB) trafia pierwszy i bez kompresji. */
-export function zip(files: Record<string, string>): Uint8Array<ArrayBuffer> {
+/**
+ * Archiwum zip z plików tekstowych i gotowych bajtów (obraz okładki); `mimetype` (EPUB) trafia pierwszy
+ * i bez kompresji. Bajty idą bez kompresji: obrazy są już ściśnięte.
+ */
+export function zip(files: Record<string, string | Uint8Array>): Uint8Array<ArrayBuffer> {
   const entries: Record<string, [Uint8Array, { level: 0 | 6 }]> = {};
-  for (const [path, content] of Object.entries(files)) entries[path] = [strToU8(content), { level: path === "mimetype" ? 0 : 6 }];
+  for (const [path, content] of Object.entries(files)) {
+    entries[path] = typeof content === "string" ? [strToU8(content), { level: path === "mimetype" ? 0 : 6 }] : [content, { level: 0 }];
+  }
   return new Uint8Array(zipSync(entries));
 }
 
@@ -824,6 +830,7 @@ export class ImportRun {
         ...(listed?.color ? { color: listed.color } : {}),
         ...(listed?.author ? { author: listed.author } : {}),
         ...(listed?.subtitle ? { subtitle: listed.subtitle } : {}),
+        ...bookPages(listed),
         ...(listed?.goal ? { goal: listed.goal } : {}),
       });
       if (made) this.fresh.add(name);

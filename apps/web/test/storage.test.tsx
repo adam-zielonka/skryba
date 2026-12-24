@@ -125,6 +125,15 @@ test("zestawienie: te same pliki raz według rodzaju, raz według zapisku, a cze
     ["W treści tekstu", 3, 300],
     ["Bez zapisku", 5, 4010],
   ]);
+  // Okładka książki trzyma swój plik: stoi w zestawieniu pod własną nazwą, a nie między plikami bez zapisku.
+  const covered = summarizeStorage({ ...empty, attachments: [{ kind: "photo", state: "cover", files: 2, bytes: 700 }, { kind: "photo", state: "loose", files: 1, bytes: 50 }] });
+  expect(covered.states.map((line) => [line.label, line.files, line.bytes])).toEqual([
+    ["Czeka w Zebranych", 0, 0],
+    ["Odłożony do tekstu", 0, 0],
+    ["Odrzucony", 0, 0],
+    ["Okładka książki", 2, 700],
+    ["Bez zapisku", 1, 50],
+  ]);
   // Odpowiedź bez listy załączników (zepsuta albo z bardzo starego serwera) to puste zestawienie, nie wyjątek.
   expect(summarizeStorage({ ...empty, attachments: undefined as never }).total.files).toBe(0);
 });
@@ -222,7 +231,7 @@ test("tysiące plików i terabajty mieszczą się w tych samych wierszach, a pli
     "Bez zapisku | 14 plików | 5,1 MB",
   ]);
   expect(group()).toContain("„W treści tekstu” to zdjęcia wstawione do wpisów przy imporcie: nie mają zapisku, ale tekst je pokazuje.");
-  expect(group()).toContain("„Bez zapisku” znaczy, że na plik nie wskazuje dziś żaden zapisek ani bieżąca treść tekstu. Starszych wersji tekstów to zestawienie nie sprawdza.");
+  expect(group()).toContain("„Bez zapisku” znaczy, że na plik nie wskazuje dziś żaden zapisek, bieżąca treść tekstu ani okładka książki. Starszych wersji tekstów to zestawienie nie sprawdza.");
   expect(group()).toContain("Na dysku serwera brakuje 2 pliki, o których wie dziennik");
   expect(group()).toContain("w katalogu załączników leżą 3 pliki (531 B), o których dziennik nie wie.");
   expect(group()).toContain("0 B z 4,0 TB");

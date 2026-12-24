@@ -1,6 +1,7 @@
 export * from "./events.ts";
 export * from "./state.ts";
 export * from "./shelves.ts";
+export * from "./pages.ts";
 export * from "./text.ts";
 export * from "./moves.ts";
 export * from "./speech.ts";

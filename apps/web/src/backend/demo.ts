@@ -210,6 +210,54 @@ function sheetImage(): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1200" width="900" height="1200"><rect width="900" height="1200" fill="#f6efdc"/>${ruled}<line x1="64" y1="0" x2="64" y2="1200" stroke="#d9a3a0" stroke-width="2"/><g font-family="'Segoe Script','Bradley Hand','Snell Roundhand','Comic Sans MS',cursive" font-size="40" fill="#2b3a67" transform="rotate(-1.1 450 600)">${written}</g><ellipse cx="452" cy="640" rx="58" ry="20" fill="#2b3a67" opacity="0.55" transform="rotate(-6 452 640)"/></svg>`;
 }
 
+/** Zmyślona okładka przykładowej książki; jej rysunek powstaje w przeglądarce dopiero, gdy ktoś chce go zobaczyć. */
+const COVER = { sha: "c0ffee".padEnd(64, "0"), mime: "image/jpeg", size: 72_000, name: "kantor-pamieci.jpg", width: 1200, height: 1800 };
+
+/**
+ * Rysunek okładki: ściana skrytek kantoru, jedna otwarta, nad nią tytuł, pod nią autor. Oddaje adres
+ * z danymi obrazu JPEG, żeby plik EPUB z wersji pokazowej miał prawdziwą okładkę; bez płótna (testy) nie ma obrazu.
+ */
+function coverImage(): string {
+  if (typeof document === "undefined" || typeof CanvasRenderingContext2D === "undefined") return "";
+  const canvas = document.createElement("canvas");
+  canvas.width = COVER.width;
+  canvas.height = COVER.height;
+  const pen = canvas.getContext("2d");
+  if (!pen) return "";
+  pen.fillStyle = "#22313a";
+  pen.fillRect(0, 0, COVER.width, COVER.height);
+  const [columns, rows, width, height, gap] = [6, 7, 132, 94, 22];
+  const left = (COVER.width - columns * width - (columns - 1) * gap) / 2;
+  const top = 640;
+  pen.lineWidth = 3;
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      const x = left + column * (width + gap);
+      const y = top + row * (height + gap);
+      const open = row === 2 && column === 4;
+      pen.fillStyle = open ? "#e2a44f" : "#2b3d47";
+      pen.fillRect(x, y, width, height);
+      pen.strokeStyle = open ? "#f3d9a4" : "#5f7a85";
+      pen.strokeRect(x, y, width, height);
+      pen.fillStyle = open ? "#22313a" : "#8fa5ad";
+      pen.beginPath();
+      pen.arc(x + width / 2, y + height / 2, 7, 0, Math.PI * 2);
+      pen.fill();
+    }
+  }
+  pen.textAlign = "center";
+  pen.fillStyle = "#f3ead6";
+  pen.font = "600 132px Georgia, 'Times New Roman', serif";
+  pen.fillText("Kantor", COVER.width / 2, 300);
+  pen.fillText("pamięci", COVER.width / 2, 450);
+  pen.fillStyle = "#b9c7cc";
+  pen.fillRect(COVER.width / 2 - 60, 520, 120, 3);
+  pen.fillStyle = "#f3ead6";
+  pen.font = "46px Georgia, 'Times New Roman', serif";
+  pen.fillText("Autor Pokazowy", COVER.width / 2, 1650);
+  return canvas.toDataURL("image/jpeg", 0.86);
+}
+
 const ZAPISEK = `Zdanie na początek rozdziału: „Najtrudniej jest zgasić światło, które samemu się zapaliło.”`;
 
 const ZAPISEK_DRUGI = "Sprawdzić, o której zapalano latarnię w grudniu. Latarnik mówił, że zimą dzień kończy się przed obiadem.";
@@ -370,6 +418,18 @@ function seed(): AnyDraftEvent[] {
         { work: "kp6" },
         { work: "kp7" },
       ],
+    }),
+    // Strony dodatkowe książki: w złożonym pliku stają przed tekstem (dedykacja, motto) i po nim.
+    event(ago(DAY * 16), "Mac", "shelf.set", {
+      shelf: BOOK,
+      dedication: "Tym, którzy pamiętają za nas",
+      motto: "Kto sprzedaje wspomnienie, kupuje sobie trochę miejsca.\nNie wiadomo tylko, na co.",
+      mottoSource: "napis nad drzwiami kantoru",
+      afterword:
+        "Pierwsze zdanie tej opowieści zapisałem na odwrocie biletu tramwajowego i przez pół roku nie wiedziałem, co z nim zrobić.\n\nDziękuję wszystkim, którzy czytali kolejne wersje i mówili, czego w nich brakuje.",
+      aboutAuthor: "Autor Pokazowy jest postacią przykładową: istnieje po to, żeby było widać, gdzie w złożonej książce staje nota o autorze.",
+      // Okładka do pliku EPUB: w wersji pokazowej narysowana na miejscu (`coverImage`).
+      cover: COVER,
     }),
   );
 
@@ -683,6 +743,10 @@ export function createDemoBackend(): Backend {
       if (sha === SHEET.sha && !blobs.has(sha)) {
         const image = sheetImage();
         blobs.set(sha, typeof URL.createObjectURL === "function" ? URL.createObjectURL(new Blob([image], { type: SHEET.mime })) : `data:${SHEET.mime},${encodeURIComponent(image)}`);
+      }
+      if (sha === COVER.sha && !blobs.has(sha)) {
+        const image = coverImage();
+        if (image) blobs.set(sha, image);
       }
       return blobs.get(sha) ?? "";
     },

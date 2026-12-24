@@ -14,12 +14,13 @@ export interface StorageSummary {
 
 const KIND_LABEL: Record<AttachmentKind, string> = { photo: "Zdjęcia", recording: "Nagrania", other: "Inne pliki" };
 
-/** Stan mówi o zapisku, do którego plik należy; dwa ostatnie to pliki, których żaden zapisek nie trzyma. */
+/** Stan mówi o zapisku, do którego plik należy; trzy ostatnie to pliki, których żaden zapisek nie trzyma. */
 const STATE_LABEL: Record<AttachmentState, string> = {
   waiting: "Czeka w Zebranych",
   filed: "Odłożony do tekstu",
   discarded: "Odrzucony",
   text: "W treści tekstu",
+  cover: "Okładka książki",
   loose: "Bez zapisku",
 };
 

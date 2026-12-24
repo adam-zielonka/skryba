@@ -14,6 +14,73 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.24.0 — 2026-12-24
+
+Składanie do pliku: wybór rozdziałów, strony dodatkowe książki, numery stron, maszynopis
+znormalizowany i okładka w pliku EPUB.
+
+### Nowe
+
+Składanie do pliku:
+
+- **Wybór rozdziałów.** Okno składania ma listę „Rozdziały w pliku” (w dzienniku wpisy, w teczce
+  teksty) w kolejności, w jakiej trafią do pliku. Odznaczasz to, co ma zostać poza plikiem:
+  pojedynczo, całą częścią książki albo przyciskami „Wszystkie” i „Żadne”. Gdy teksty mają etapy
+  pracy, jest też wybór po etapie, na przykład same rozdziały „Gotowe”; zastępuje on dawny
+  przełącznik „Tylko rozdziały oznaczone »Gotowe«”. Nagłówek części, z której nie został żaden
+  rozdział, znika z pliku, a numery rozdziałów idą po tym, co w pliku jest. Podgląd, liczba słów
+  i wszystkie pliki korzystają z tego samego wyboru. Urządzenie pamięta go osobno dla każdego
+  zbioru; rozdział dopisany później trafia do pliku sam, dopóki go nie odznaczysz.
+- **Strony dodatkowe książki.** Ustawienia książki mają grupę „Strony dodatkowe”: dedykację,
+  motto ze źródłem, posłowie i notę o autorze. W złożonym pliku dedykacja i motto stoją na
+  własnych stronach przed tekstem i nie ma ich w spisie treści; posłowie i „O autorze” idą po
+  tekście i są w spisie. Pusta strona do pliku nie trafia. Strony przechodzą przez polską
+  typografię tak jak rozdziały, zostają przy książce po zmianie jej nazwy i są w kopii
+  biblioteki. Zamknięcie ustawień z niezapisaną stroną najpierw pyta, czy ją porzucić.
+- **Numery stron.** Plik Worda ma numer strony w stopce, a wydruk i PDF z „Drukuj / PDF” na dole
+  strony; strona tytułowa, dedykacja i motto numeru nie mają. Przełącznik „Numery stron” w oknie
+  składania je wyłącza. W wydruku numery stawiają Chrome i Edge; w innych przeglądarkach
+  o nagłówku i stopce decyduje okno drukowania, na co aplikacja nie ma wpływu, i okno składania
+  mówi o tym jednym zdaniem.
+- **Maszynopis znormalizowany.** „Maszynopis (DOCX)” robi drugi plik Worda, w układzie, o który
+  proszą wydawnictwa i konkursy: pismo maszynowe Courier New 12 pt, około 1800 znaków na stronie
+  (30 wierszy po 60 znaków), podwójny odstęp, szeroki lewy margines na uwagi, tekst do lewej
+  z wcięciami akapitów, każdy rozdział od nowej strony, a u góry strony autor, tytuł i numer.
+  Okno mówi, ile znaków ze spacjami i ile stron znormalizowanych ma plik; to ta sama miara co
+  w stopce edytora.
+- **Okładka w pliku EPUB.** W ustawieniach książki wybierasz obraz okładki. Duży obraz jest przed
+  wysłaniem zmniejszany na urządzeniu (dłuższy bok do 2560 pikseli) i zapisywany jako JPEG; pole
+  pokazuje okładkę i jej wymiary, a przy małym obrazie uprzedza, że na dużym ekranie będzie
+  nieostry. Plik EPUB dostaje ją jako okładkę w bibliotece czytnika i jako pierwszą stronę; podgląd
+  i pozostałe pliki jej nie mają, o czym mówi okno składania. Okładkę wybiera się przy połączeniu
+  z serwerem: bez niego aplikacja mówi, że obraz nie wyszedł, i zostawia dotychczasową. Gdy przy
+  składaniu okładki nie da się wczytać, EPUB powstaje bez niej, a okno mówi o tym i pozwala
+  spróbować ponownie.
+
+Wersja pokazowa:
+
+- Przykładowa książka ma dedykację, motto, posłowie, notę o autorze i okładkę, żeby było co złożyć.
+
+### Poprawione
+
+- Wydruk złożonego pliku z Chrome i Edge nie dostaje już nagłówka i stopki przeglądarki (daty,
+  tytułu i adresu strony), także przy wyłączonych numerach stron.
+
+### Dla prowadzących serwer
+
+- Nowe pola opcjonalne zdarzenia `shelf.set`: `dedication`, `motto`, `mottoSource`, `afterword`
+  i `aboutAuthor` (strony dodatkowe) oraz `cover` (okładka). Cofnięcie do wcześniejszego wydania nie psuje danych:
+  starszy serwer przyjmuje takie zdarzenia i pomija te pola, więc strony dodatkowe i okładki
+  znikają z aplikacji i z plików do powrotu nowszej wersji, która odtworzy je z dziennika.
+- Obraz okładki leży w magazynie załączników serwera, razem ze zdjęciami i nagraniami zapisków;
+  serwer nie dostał nowych adresów ani ustawień. Z magazynu nic nie jest usuwane: po zmianie albo
+  zdjęciu okładki stary plik zostaje na dysku. „Miejsce na dysku” w ustawieniach liczy okładki
+  w użyciu pod własną nazwą („Okładka książki”), a zdjęte i zastąpione między plikami „Bez zapisku”. Kopia biblioteki pobierana w aplikacji okładek nie
+  zawiera, tak jak zdjęć i nagrań; mają je kopie katalogu danych.
+- Po aktualizacji każde urządzenie raz pobiera bibliotekę z serwera od nowa, żeby zobaczyć strony
+  dodatkowe i okładki zapisane wcześniej z innego urządzenia. Niewysłane zmiany zostają w kolejce
+  urządzenia i wychodzą jak zwykle.
+
 ## 0.23.0 — 2026-12-24
 
 Historia wersji działa bez sieci, ustawienia mówią, ile miejsca zajmuje biblioteka, a serwer

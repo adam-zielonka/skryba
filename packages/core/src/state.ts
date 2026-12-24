@@ -1,6 +1,7 @@
-import type { AnyDraftEvent, BlobRef, CaptureKind, EventType, Origin, OutlineItem, ShelfGoal, ShelfKind, WorkLimit, WorkRole, WorkStatus } from "./events.ts";
+import type { AnyDraftEvent, BlobRef, BookCover, CaptureKind, EventType, Origin, OutlineItem, ShelfGoal, ShelfKind, WorkLimit, WorkRole, WorkStatus } from "./events.ts";
 import { type AiPrefs, aiPrefsError, cleanAiPrefs } from "./assistant.ts";
-import { CLIENT_EVENT_TYPES } from "./events.ts";
+import { CLIENT_EVENT_TYPES, COVER_MIMES } from "./events.ts";
+import { BOOK_PAGES, BOOK_PAGE_LIMIT, BOOK_PAGE_NAME, type BookPages } from "./pages.ts";
 import { countWords, isBlankWork, isClockTime, isIsoDate, isIsoInstant, limitError, rememberWords, wordsOf } from "./text.ts";
 
 export interface Work {
@@ -71,8 +72,11 @@ export interface UsageMonth {
   calls: number;
 }
 
-/** Ustawienia zbioru. Zbiór bez ustawień też istnieje, dopóki ma choć jeden utwór. */
-export interface Shelf {
+/**
+ * Ustawienia zbioru. Zbiór bez ustawień też istnieje, dopóki ma choć jeden tekst.
+ * Strony dodatkowe książki (`BookPages`) są tu tylko wtedy, gdy mają treść.
+ */
+export interface Shelf extends BookPages {
   name: string;
   kind?: ShelfKind;
   description?: string;
@@ -81,6 +85,8 @@ export interface Shelf {
   goal?: ShelfGoal;
   author?: string;
   subtitle?: string;
+  /** Okładka książki do pliku EPUB. */
+  cover?: BookCover;
   createdAt: string;
 }
 
@@ -246,6 +252,16 @@ function isBlobRef(value: unknown): boolean {
   );
 }
 
+/** Bok obrazu w pikselach: liczba całkowita w granicach, w których obraz da się jeszcze pokazać. */
+const isSide = (value: unknown): boolean => typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 30_000;
+
+/** Okładka książki: obraz z magazynu załączników w rodzaju, który pokaże każdy czytnik, z wymiarami. */
+function isBookCover(value: unknown): boolean {
+  if (!isBlobRef(value)) return false;
+  const c = value as Record<string, unknown>;
+  return COVER_MIMES.includes(c.mime as string) && isSide(c.width) && isSide(c.height);
+}
+
 /**
  * Sprawdza, czy zdarzenie ma sens w danym stanie biblioteki.
  * Zwraca opis błędu po polsku albo null, gdy zdarzenie można dopisać.
@@ -324,7 +340,12 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       for (const field of [p.description, p.author, p.subtitle]) {
         if (field !== undefined && (typeof field !== "string" || field.length > MAX_NOTE)) return "Za długi opis zbioru.";
       }
+      for (const page of BOOK_PAGES) {
+        const text = p[page];
+        if (text !== undefined && (typeof text !== "string" || text.length > BOOK_PAGE_LIMIT[page])) return `Strona książki „${BOOK_PAGE_NAME[page]}” jest za długa albo ma zły format.`;
+      }
       if (p.color !== undefined && p.color !== null && !isString(p.color, MAX_TITLE)) return "Zły kolor zbioru.";
+      if (p.cover !== undefined && p.cover !== null && !isBookCover(p.cover)) return "Okładka książki musi być obrazem JPEG albo PNG.";
       if (p.outline !== undefined) {
         if (!Array.isArray(p.outline) || p.outline.length > 5000) return "Zły konspekt.";
         for (const item of p.outline) {
@@ -525,6 +546,13 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
       if (patch.description !== undefined) next.description = patch.description;
       if (patch.author !== undefined) next.author = patch.author;
       if (patch.subtitle !== undefined) next.subtitle = patch.subtitle;
+      for (const page of BOOK_PAGES) {
+        const text = patch[page];
+        if (text === undefined) continue;
+        // Sama biel to brak strony: książka nie dostaje pustej kartki z dedykacją.
+        if (text.trim()) next[page] = text;
+        else delete next[page];
+      }
       if (patch.outline !== undefined) next.outline = patch.outline;
       if (patch.color !== undefined) {
         if (patch.color === null) delete next.color;
@@ -533,6 +561,10 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
       if (patch.goal !== undefined) {
         if (patch.goal === null) delete next.goal;
         else next.goal = patch.goal;
+      }
+      if (patch.cover !== undefined) {
+        if (patch.cover === null) delete next.cover;
+        else next.cover = patch.cover;
       }
       return { ...lib, shelves: { ...lib.shelves, [name]: next } };
     }

@@ -737,7 +737,7 @@ function LibrarySection({ library, shelves }: { library: Library; shelves: Shelf
       <Group title="Kopia i pliki">
         <Row
           title="Pobierz bibliotekę"
-          hint="Wszystkie teksty jako pliki Markdown w jednym archiwum zip: katalog na każdy zbiór, zapiski z Zebranych i spis zbiorów. W kopii nie ma tekstów z kosza; historia wersji, zdjęcia i nagrania zostają na serwerze."
+          hint="Wszystkie teksty jako pliki Markdown w jednym archiwum zip: katalog na każdy zbiór, zapiski z Zebranych i spis zbiorów. W kopii nie ma tekstów z kosza; historia wersji, zdjęcia, nagrania i okładki książek zostają na serwerze."
         >
           <Button variant="outline" size="sm" onClick={download}>
             <Download /> Pobierz
@@ -870,7 +870,7 @@ function StorageGroup() {
               <div className="mt-2 flex flex-col gap-1 text-[0.8125rem] leading-relaxed text-muted-foreground">
                 {state("text") > 0 && <p>„W treści tekstu” to zdjęcia wstawione do wpisów przy imporcie: nie mają zapisku, ale tekst je pokazuje.</p>}
                 {state("loose") > 0 && (
-                  <p>„Bez zapisku” znaczy, że na plik nie wskazuje dziś żaden zapisek ani bieżąca treść tekstu. Starszych wersji tekstów to zestawienie nie sprawdza.</p>
+                  <p>„Bez zapisku” znaczy, że na plik nie wskazuje dziś żaden zapisek, bieżąca treść tekstu ani okładka książki. Starszych wersji tekstów to zestawienie nie sprawdza.</p>
                 )}
                 {report.files.missing > 0 && (
                   <p className="text-warn">

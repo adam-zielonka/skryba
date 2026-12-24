@@ -5,6 +5,7 @@
  */
 import type { OutlineItem, ShelfGoal, ShelfKind, WorkRole, WorkStatus } from "./events.ts";
 import { SCENE_BREAK } from "./manuscript.ts";
+import { BOOK_PAGES, BOOK_PAGE_LIMIT, type BookPages, bookPages } from "./pages.ts";
 import { manuscript, outlineOf as bookOutline, resolveKind } from "./shelves.ts";
 import { type Capture, entryOf, type Library, type Work } from "./state.ts";
 import { excerpt, isBlankWork, isClockTime, isIsoDate } from "./text.ts";
@@ -68,8 +69,11 @@ export interface PortableFile {
   content: string;
 }
 
-/** Opis zbioru w spisie archiwum: to, czego nie da się odczytać z samych plików tekstów. */
-export interface PortableShelf {
+/**
+ * Opis zbioru w spisie archiwum: to, czego nie da się odczytać z samych plików tekstów.
+ * Strony dodatkowe książki (dedykacja, motto, posłowie, nota o autorze) jadą razem z nim.
+ */
+export interface PortableShelf extends BookPages {
   name: string;
   /** Katalog z tekstami tego zbioru. */
   folder: string;
@@ -154,6 +158,7 @@ export function libraryFiles(lib: Library, info: { exportedAt: string; version?:
         ...(meta?.color ? { color: meta.color } : {}),
         ...(meta?.author ? { author: meta.author } : {}),
         ...(meta?.subtitle ? { subtitle: meta.subtitle } : {}),
+        ...bookPages(meta),
         ...(meta?.goal ? { goal: meta.goal } : {}),
         ...(outline.length > 0 ? { outline } : {}),
       };
@@ -229,6 +234,12 @@ export function parseManifest(content: string): PortableManifest | null {
     const subtitle = filled(shelf.subtitle, MAX_DETAIL);
     const goal = goalOf(shelf.goal);
     const outline = outlineOf(shelf.outline);
+    // Strona dłuższa niż przyjmuje serwer wchodzi przycięta do granicy: inaczej odmowa zabrałaby całe ustawienia zbioru.
+    const pages: BookPages = {};
+    for (const page of BOOK_PAGES) {
+      const text = shelf[page];
+      if (typeof text === "string" && text.trim()) pages[page] = text.slice(0, BOOK_PAGE_LIMIT[page]);
+    }
     shelves.push({
       name,
       folder: filled(shelf.folder, MAX_NAME) ?? safeName(name),
@@ -238,6 +249,7 @@ export function parseManifest(content: string): PortableManifest | null {
       ...(color ? { color } : {}),
       ...(author ? { author } : {}),
       ...(subtitle ? { subtitle } : {}),
+      ...pages,
       ...(goal ? { goal } : {}),
       ...(outline.length > 0 ? { outline } : {}),
     });

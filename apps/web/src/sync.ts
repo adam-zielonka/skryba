@@ -8,7 +8,7 @@ import {
   type Library,
   type ServerInfo,
   type ServerMessage,
-  type Shelf,
+  type ShelfWriting,
   type StoredEvent,
   type Work,
   MAX_WRITING_SECONDS,
@@ -17,6 +17,7 @@ import {
   entryOf,
   isBlankWork,
   newId,
+  shelfWritings,
   validate,
 } from "@skryba/core";
 import { type Backend, BackendError, type LinkStatus } from "./backend/types.ts";
@@ -72,13 +73,15 @@ interface Persisted {
 
 /**
  * Teksty z kopii na urządzeniu, których serwer po wymianie biblioteki nie ma: czekają, aż autor zapisze je w pliku.
- * Liczby mówią, co jest w paczce: teksty, zapiski i opisy zbiorów.
+ * Liczby mówią, co jest w paczce: teksty, zapiski, opisy zbiorów i strony dodatkowe książek.
  */
 interface Orphans {
   at: string;
   works: number;
   captures: number;
   shelves: number;
+  /** Paczka zapisana przez starszą aplikację tego pola nie ma. */
+  pages?: number;
   markdown: string;
 }
 
@@ -105,10 +108,10 @@ const blobKey = (sha: string) => `${BLOB_PREFIX}${sha}`;
 const tabLock = (tab: string) => `skryba.tab.${tab || "dawna"}`;
 
 /**
- * Wersja układu kopii na urządzeniu. Rośnie, gdy przybywa rodzaj zdarzenia albo pole liczone
- * z historii: starsza aplikacja takie zdarzenia pomijała, więc jej kopia czeka na świeżą migawkę.
+ * Wersja układu kopii na urządzeniu. Rośnie, gdy przybywa rodzaj zdarzenia, pole zdarzenia zapisywane
+ * w bibliotece albo pole liczone z historii: starsza aplikacja je pomijała, więc jej kopia czeka na świeżą migawkę.
  */
-const SNAPSHOT_SCHEMA = 6;
+const SNAPSHOT_SCHEMA = 7;
 
 /** Jak długo kolejne autozapisy tego samego tekstu sklejają się w kolejce w jedną wersję, licząc od pierwszego. */
 const COALESCE_MS = 5 * 60 * 1000;
@@ -939,9 +942,11 @@ export class Sync {
       const synopsis = event.payload.synopsis?.trim() ?? "";
       return synopsis && work?.synopsis !== event.payload.synopsis ? `Streszczenie tekstu „${work?.title.trim() || "Bez tytułu"}”:\n\n${synopsis}` : "";
     }
+    // Tak samo strony dodatkowe książki: dedykacja, motto, posłowie, nota o autorze.
     if (event.type === "shelf.set") {
-      const description = event.payload.description?.trim() ?? "";
-      return description && entryOf(this.base.shelves, event.payload.shelf)?.description !== event.payload.description ? `Opis zbioru „${event.payload.shelf}”:\n\n${description}` : "";
+      return shelfWritings(event.payload.shelf, event.payload, entryOf(this.base.shelves, event.payload.shelf))
+        .map((writing) => `${writing.title}:\n\n${writing.text}`)
+        .join("\n\n");
     }
     return "";
   }
@@ -987,7 +992,7 @@ export class Sync {
   /**
    * Zanim kopia z urządzenia ustąpi migawce innego dziennika, wszystko, czego tamten nie ma w tej postaci,
    * trafia do pliku: teksty i zapiski o innej treści niż na serwerze albo wcale mu nieznane, a z nimi teksty
-   * o innym tytule lub streszczeniu i opisy zbiorów. Po odtworzeniu
+   * o innym tytule lub streszczeniu, opisy zbiorów i strony dodatkowe książek. Po odtworzeniu
    * serwera ze starszej kopii zapasowej to urządzenie bywa jedynym miejscem, w którym jest ostatnia wersja
    * tekstu, także gdy ktoś zdążył już poprawić ten tekst na odtworzonym serwerze. Daty zmian niczego tu nie
    * rozstrzygają: lepiej oddać autorowi wersję, którą serwer ma w historii, niż pominąć jedyną kopię.
@@ -1003,10 +1008,11 @@ export class Sync {
       if (capture.status === "filed" || capture.status === "discarded" || !capture.text.trim()) return false;
       return entryOf(theirs.captures, capture.id)?.text !== capture.text;
     });
-    // Opis zbioru też pisze autor: po odtworzeniu serwera wróciłby do dawnego bez śladu.
-    const shelves = Object.values(this.base.shelves).filter((shelf) => shelf.description?.trim() && entryOf(theirs.shelves, shelf.name)?.description !== shelf.description);
-    if (works.length + captures.length + shelves.length === 0) return;
-    const batch: Orphans = { at: new Date().toISOString(), works: works.length, captures: captures.length, shelves: shelves.length, markdown: orphansFile(works, captures, shelves) };
+    // Opis zbioru i strony dodatkowe książki też pisze autor: po odtworzeniu serwera wróciłyby do dawnych bez śladu.
+    const writings = Object.values(this.base.shelves).flatMap((shelf) => shelfWritings(shelf.name, shelf, entryOf(theirs.shelves, shelf.name)));
+    if (works.length + captures.length + writings.length === 0) return;
+    const described = writings.filter((writing) => writing.field === "description").length;
+    const batch: Orphans = { at: new Date().toISOString(), works: works.length, captures: captures.length, shelves: described, pages: writings.length - described, markdown: orphansFile(works, captures, writings) };
     // Każda paczka ma własny klucz: nie trzeba najpierw czytać poprzedniej, więc nic jej nie nadpisze.
     const key = `${ORPHANS_KEY}.${newId()}`;
     this.orphans.set(key, batch);
@@ -1042,6 +1048,7 @@ export class Sync {
       ...part(sum((batch) => batch.works), "tekst", "teksty", "tekstów"),
       ...part(sum((batch) => batch.captures), "zapisek", "zapiski", "zapisków"),
       ...part(sum((batch) => batch.shelves), "opis zbioru", "opisy zbiorów", "opisów zbiorów"),
+      ...part(sum((batch) => batch.pages ?? 0), "strona dodatkowa książki", "strony dodatkowe książek", "stron dodatkowych książek"),
     ];
     const what = listed.length > 1 ? `${listed.slice(0, -1).join(", ")} i ${listed[listed.length - 1]}` : (listed[0] ?? "część tekstów");
     const name = `skryba-z-urzadzenia-${(batches[batches.length - 1]?.[1].at ?? new Date().toISOString()).slice(0, 10)}.md`;
@@ -1276,7 +1283,7 @@ function readRescue(key: string): Rescue | undefined {
 }
 
 /** Plik Markdown z tekstami, których serwer nie ma w tej postaci: tytuł, skąd tekst pochodzi i sama treść. */
-function orphansFile(works: Work[], captures: Capture[], shelves: Shelf[]): string {
+function orphansFile(works: Work[], captures: Capture[], writings: ShelfWriting[]): string {
   const stamp = (at: string) => at.slice(0, 16).replace("T", " ");
   const parts = [
     `# Teksty z urządzenia „${deviceName()}”, których serwer nie miał w tej postaci`,
@@ -1290,7 +1297,7 @@ function orphansFile(works: Work[], captures: Capture[], shelves: Shelf[]): stri
         .filter(Boolean)
         .join("\n\n"),
     ),
-    ...shelves.map((shelf) => [`## Opis zbioru „${shelf.name}”`, (shelf.description ?? "").trim()].join("\n\n")),
+    ...writings.map((writing) => [`## ${writing.title}`, writing.text].join("\n\n")),
     ...captures.map((capture) => [`## Zapisek z ${stamp(capture.at)} (czas uniwersalny)`, capture.text.trim()].join("\n\n")),
   ];
   return parts.join("\n\n---\n\n");

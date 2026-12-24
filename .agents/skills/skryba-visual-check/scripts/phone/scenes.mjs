@@ -921,6 +921,23 @@ await scene("tekst-zrodlo", "#/w/pod1", async (s) => {
   await s.tap("button", "Następne miejsce do sprawdzenia");
   await s.check("po skoku do miejsca do sprawdzenia");
 });
+await scene("zloz-ksiazke", book, async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.check("menu książki", { end: true });
+  await s.tap("menuitem", /Złóż książkę/);
+  await s.check("okno składania książki", { end: true });
+  await s.tap("button", /^Rozdziały w pliku/);
+  await s.check("lista rozdziałów", { end: true });
+  await s.tap("checkbox", "Szuflada");
+  await s.tap("checkbox", "Część druga: Za torami");
+  await s.check("rozdział i cała część poza plikiem", { end: true });
+  await s.tap("button", "Żadne");
+  await s.check("nic nie zaznaczone: komunikat zamiast pobierania", { end: true });
+  await s.tap("checkbox", /^Gotowe/);
+  await s.check("tylko rozdziały gotowe", { end: true });
+  await s.tap("switch", "Numery stron");
+  await s.check("bez numerów stron", { end: true });
+});
 await scene("zloz-dziennik", `#/z/${encodeURIComponent("Podróże")}`, async (s) => {
   await s.tap("button", "Więcej działań");
   await s.check("menu dziennika", { end: true });
@@ -930,6 +947,10 @@ await scene("zloz-dziennik", `#/z/${encodeURIComponent("Podróże")}`, async (s)
   await s.check("lista podziału");
   await s.tap("option", "Miesiące jako części");
   await s.check("miesiące jako części", { end: true });
+  await s.tap("button", /^Wpisy w pliku/);
+  await s.check("lista wpisów z miesiącami", { end: true });
+  await s.tap("checkbox", /./, 1);
+  await s.check("wpis poza plikiem", { end: true });
 });
 await scene("zloz-teczke", folder, async (s) => {
   await s.tap("button", "Więcej działań");
@@ -941,6 +962,9 @@ await scene("zloz-teczke", folder, async (s) => {
   await s.page.keyboard.press("Escape");
   await s.tap("combobox", "Nagłówki tekstów");
   await s.check("lista nagłówków");
+  await s.page.keyboard.press("Escape");
+  await s.tap("button", /^Teksty w pliku/);
+  await s.check("lista tekstów", { end: true });
 });
 await scene("wgraj-pliki", "#/ustawienia/biblioteka", async (s) => {
   await s.check("kopia i wgrywanie w ustawieniach", { end: true });
@@ -1059,6 +1083,59 @@ await scene("zbior-ustawienia-dziennik", journal, async (s) => {
   await s.check("dziennik", { end: true });
   await s.page.locator("#shelf-description").fill("");
   await s.check("pusty opis: podpowiedź");
+});
+await scene("zbior-ustawienia-ksiazka", book, async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Ustawienia zbioru");
+  await s.check("książka", { end: true });
+  await s.tap("button", /^Strony dodatkowe/);
+  await s.check("strony dodatkowe", { end: true });
+  await s.fill("textbox", "Dedykacja", "Wszystkim, którzy przechowali cudze wspomnienia dłużej niż własne.\n\n".repeat(60).slice(0, 4000));
+  await s.fill("textbox", "Źródło motta", LONG_TITLE.repeat(3).slice(0, 290));
+  await s.check("pełna dedykacja i licznik znaków", { end: true });
+  await s.tap("button", "Anuluj");
+  await s.check("pytanie o porzucenie stron");
+  await s.tap("button", "Wróć do ustawień");
+  await s.check("po powrocie do ustawień");
+});
+await scene("ksiazka-dlugi-tytul", book, async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Ustawienia zbioru");
+  await s.page.locator("#shelf-name").fill(LONG_TITLE);
+  await s.check("długa nazwa w ustawieniach");
+  await s.tap("button", "Zapisz");
+  await settle(s.page, 800);
+  await s.check("książka z długą nazwą", { end: true });
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", /Złóż książkę/);
+  await s.check("okno składania przy długiej nazwie", { end: true });
+});
+await scene("ksiazka-okladka", book, async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Ustawienia zbioru");
+  const file = s.page.locator('[data-testid="cover-file"]');
+  await s.check("okładka w ustawieniach książki", { end: true });
+  // Plik, który nie jest obrazem, o długiej nazwie: wyjaśnienie staje pod przyciskami, okładka zostaje.
+  await file.setInputFiles({ name: `${LONG_WORD}.pdf`, mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.7 to nie obraz") });
+  await s.page.getByRole("dialog").getByRole("alert").waitFor({ timeout: 5000 });
+  await s.check("plik, który nie jest obrazem", { end: true });
+  // Nowy obraz: zmniejszony i wysłany, czeka na zapis ustawień.
+  await file.setInputFiles({ name: `${LONG_WORD}.png`, mimeType: "image/png", buffer: await sheetPhoto("Okładka na próbę", 900, 1350) });
+  await s.page.getByText("Nowa okładka zostanie przy książce").waitFor({ timeout: 8000 });
+  await s.check("nowa okładka przed zapisem", { end: true });
+  // Obrazu, który leży na serwerze, nie udało się wczytać: tu błąd jest wywołany sztucznie.
+  await s.page.evaluate(() => document.querySelector('[data-testid="cover-frame"] img')?.dispatchEvent(new Event("error")));
+  await s.check("okładka, której nie udało się wczytać", { end: true });
+  await s.tap("button", "Usuń okładkę");
+  await s.check("okładka usunięta przed zapisem", { end: true });
+  await s.tap("button", "Anuluj");
+  await s.check("pytanie o porzucenie okładki");
+  await s.tap("button", "Porzuć");
+  await settle(s.page, 500);
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", /Złóż książkę/);
+  await s.page.getByText("dostaje tylko plik EPUB").waitFor({ timeout: 8000 });
+  await s.check("okno składania książki z okładką", { end: true });
 });
 await scene("nowy-zbior", "#/pisanie", async (s) => {
   await s.tap("button", "Nowa książka");

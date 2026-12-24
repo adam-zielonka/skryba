@@ -143,6 +143,25 @@ test("zdjęcie wstawione do treści tekstu przez import nie wygląda na niczyje,
   store.close();
 });
 
+test("okładka książki trzyma swój plik; zastąpiona albo zdjęta zostaje na dysku jako plik bez wskazania", () => {
+  const { report, store, send, blob } = setup();
+  const first = blob("okladka.jpg", "image/jpeg", 40_000);
+  const second = blob("okladka-druga.png", "image/png", 60_000);
+  send([ev("shelf.set", { shelf: "Powieść", kind: "book", cover: { ...first, width: 1600, height: 2400 } })]);
+  assert.deepEqual(shares(report()), { "photo cover": [1, 40_000], "photo loose": [1, 60_000] });
+
+  send([ev("shelf.set", { shelf: "Powieść", cover: { ...second, width: 1600, height: 2400 } })]);
+  assert.deepEqual(shares(report()), { "photo cover": [1, 60_000], "photo loose": [1, 40_000] });
+
+  // Ten sam obraz jako kartka zapisku: plik liczy się raz, pod zapiskiem, który na niego czeka.
+  send([ev("capture.added", { captureId: "k1", kind: "photo", text: "", blobs: [second] })]);
+  assert.deepEqual(shares(report()), { "photo waiting": [1, 60_000], "photo loose": [1, 40_000] });
+
+  send([ev("capture.discarded", { captureId: "k1" }), ev("shelf.set", { shelf: "Powieść", cover: null })]);
+  assert.deepEqual(shares(report()), { "photo discarded": [1, 60_000], "photo loose": [1, 40_000] });
+  store.close();
+});
+
 test("odnośniki w treści: tylko pełny identyfikator pliku, także w bardzo długim tekście", () => {
   const sha = "ab".repeat(32);
   assert.deepEqual(linkedBlobs("bez odnośników"), []);
@@ -220,7 +239,7 @@ test("tysiące załączników i tekstów: odpowiedź nie czyta treści dziennika
     const status = i % 3 === 0 ? "ready" : i % 3 === 1 ? "filed" : "discarded";
     captures[`k${i}`] = { id: `k${i}`, kind: i % 4 === 0 ? "audio" : "photo", text: "", blobs: [refs[i] as BlobRef], status, ...(status === "filed" ? { workId: `t${i % WORKS}` } : {}) } as Capture;
   }
-  const report = storageReporter({ state: { works, captures } } as unknown as Engine, store);
+  const report = storageReporter({ state: { works, captures, shelves: {} } } as unknown as Engine, store);
 
   // Co serwer pyta bazę przy sprawozdaniu: treść zdarzeń (`payload`) nie może się w tym znaleźć.
   const asked: string[] = [];

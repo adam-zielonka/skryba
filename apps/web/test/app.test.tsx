@@ -294,10 +294,11 @@ test("książka składa się w jeden plik, a EPUB ma poprawny początek archiwum
 
   const shelf = shelfView(library(), BOOK);
   if (!shelf) throw new Error("Brak książki pokazowej");
-  const source = bookSource(shelf, manuscript(library(), BOOK), false);
+  const source = bookSource(shelf, manuscript(library(), BOOK));
   expect(source.chapters.map((c) => c.part ?? c.title)).toEqual(["Część pierwsza: Kantor", "Kurs dnia", "Człowiek bez wtorków", "Szuflada", "Część druga: Za torami", "Biedni budzą się od nowa", "Księga główna"]);
-  // część bez gotowych rozdziałów nie trafia do książki
-  expect(bookSource(shelf, manuscript(library(), BOOK), true).chapters.map((c) => c.part ?? c.title)).toEqual(["Część pierwsza: Kantor", "Kurs dnia", "Człowiek bez wtorków"]);
+  // część, z której autor nie zostawił żadnego rozdziału, nie trafia do książki
+  const unfinished = new Set(manuscript(library(), BOOK).chapters.filter((w) => w.status !== "done").map((w) => w.id));
+  expect(bookSource(shelf, manuscript(library(), BOOK), unfinished).chapters.map((c) => c.part ?? c.title)).toEqual(["Część pierwsza: Kantor", "Kurs dnia", "Człowiek bez wtorków"]);
 
   const archive = zip(epubFiles(source, DEFAULT_COMPILE, { id: "00000000-0000-4000-8000-000000000000", modified: "2026-12-20T00:00:00Z" }));
   // pierwszy wpis: „mimetype”, bez kompresji (metoda 0), zaraz po nagłówku lokalnym

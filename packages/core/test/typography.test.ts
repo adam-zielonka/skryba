@@ -203,7 +203,8 @@ test("pojedynczy tekst bez tytułu składa się bez nagłówka, a teksty bez oso
       { title: "14 maja 2024", text: "Trzy." },
     ],
   };
-  const breaks = (doc: string) => doc.split('<w:br w:type="page"/>').length - 1;
+  // Nową stronę zaczyna znak nowej strony albo koniec sekcji stron przed tekstem (gdy plik ma numery stron).
+  const breaks = (doc: string) => doc.split(/<w:br w:type="page"\/>|<\/w:sectPr><\/w:pPr>/).length - 1;
   const flowing = { ...DEFAULT_COMPILE, numbering: "none" as const, pageBreaks: false };
   // Strona tytułowa, potem nowa strona na część i na pierwszy wpis po niej; kolejne wpisy już bez przerwy.
   assert.equal(breaks(docxFiles(journal, flowing)["word/document.xml"] ?? ""), 2);
