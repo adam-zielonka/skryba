@@ -31,6 +31,11 @@ let failed = 0;
 
 const LONG_WORD = "PamiętnikznalezionywszufladziestaregobiurkanastrychuudziadkówwBieszczadach";
 const LONG_TITLE = "Opowieść o tym, jak latarnik z Rozewia przez czterdzieści lat liczył stopnie i ani razu się nie pomylił";
+const LONG_PLACE = "Schronisko pod przełęczą, ostatnia ława przy piecu, tam gdzie zawsze suszą się cudze rękawice";
+/** Nazwa szablonu wpisu na całą długość pola (80 znaków). */
+const LONG_TEMPLATE = "Powrót z długiej podróży, kiedy wszystko trzeba spisać, zanim zniknie z pamięci";
+/** Pytanie dziennika na trzy wiersze karty i listy. */
+const LONG_QUESTION = "Co z tego, co dziś widziałem, słyszałem albo przeczytałem po drodze do pracy i z powrotem, chciałbym umieć opisać tak, żeby ktoś, kto tam nie był, zobaczył to samo?";
 const LONG_NOTICE =
   "Serwer odpowiada, ale nie otwiera połączenia, którym idą zmiany. To nie brak sieci: zmiany z tego urządzenia czekają tutaj, a zmiany z innych urządzeń tu nie docierają. Jeśli to Twój serwer, przyczyny szukaj w jego dzienniku (wiersz „Odmowa”) albo w ustawieniach pośrednika, który stoi przed nim.";
 
@@ -1239,6 +1244,151 @@ await scene("dziennik", "#/dziennik", async (s) => {
   await s.check("filtr z wynikiem");
   await s.page.getByRole("searchbox").first().fill("qqqqqq");
   await s.check("filtr bez wyniku");
+});
+// Miejsca wpisów: podpowiedzi w szczegółach tekstu, lista miejsc dziennika i lista zawężona do jednego z nich.
+await scene("dziennik-miejsca", "#/w/pod4", async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Szczegóły tekstu");
+  await s.check("szczegóły: pole miejsca z menu", { end: true });
+  await s.tap("button", "Miejsca używane w bibliotece");
+  await s.check("szczegóły: menu używanych miejsc");
+  await s.page.keyboard.press("Escape");
+  await s.page.locator("#work-place").fill(LONG_PLACE);
+  await s.check("szczegóły: długa nazwa miejsca", { end: true });
+  await s.tap("button", "Zapisz");
+  // Długa nazwa w menu innego wpisu: pozycja skraca się, zamiast rozpychać menu poza ekran.
+  await s.go("#/w/pod3");
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Szczegóły tekstu");
+  await s.page.locator("#work-place").fill("schronisko");
+  await s.tap("button", "Miejsca używane w bibliotece");
+  await s.check("szczegóły: długa nazwa w menu miejsc");
+  await s.page.keyboard.press("Escape");
+  await s.page.keyboard.press("Escape");
+  await s.go(`#/z/${encodeURIComponent("Podróże")}`);
+  await s.tap("button", "Miejsca");
+  await s.check("lista miejsc z długą nazwą", { end: true });
+  await s.tap("link", /^Hel, stary port/);
+  await s.check("wpisy z jednego miejsca", { end: true });
+  await s.go(`#/dziennik?miejsce=${encodeURIComponent(LONG_PLACE)}`);
+  await s.check("miejsce o długiej nazwie");
+  await s.page.getByRole("searchbox").first().fill("qqqqqq");
+  await s.check("miejsce i filtr bez wyniku");
+  await s.go(`#/dziennik?miejsce=${encodeURIComponent("Reda")}`);
+  await s.check("miejsce bez wpisów");
+});
+// Losowy wpis: przycisk w wierszu narzędzi otwiera wpis z treścią (za każdym razem inny, więc i zrzut bywa inny).
+await scene("dziennik-losowy", journal, async (s) => {
+  await s.tap("button", "Losowy wpis");
+  await s.check("wylosowany wpis");
+});
+// Przegląd miesiąca i roku: liczby, wykresy, wpisy dzień po dniu, przejście do składania i okres bez wpisów.
+await scene("dziennik-przeglad", "#/dziennik", async (s) => {
+  await s.tap("link", /^Przegląd miesiąca: /);
+  await s.check("miesiąc", { end: true });
+  await s.tap("radio", "Rok");
+  await s.check("rok", { end: true });
+  await s.page.getByRole("table").scrollIntoViewIfNeeded();
+  await s.check("rok: tabela miesięcy");
+  await s.tap("button", "Złóż ten okres do pliku");
+  await s.check("składanie okresu z przeglądu", { end: true });
+  await s.page.keyboard.press("Escape");
+  await s.go(`#/z/${encodeURIComponent("Podróże")}/przeglad/1999-02`);
+  await s.check("okres bez wpisów");
+  await s.go(`#/z/${encodeURIComponent("Podróże")}`);
+  await s.tap("radio", "Kalendarz");
+  await s.check("kalendarz: wejścia do przeglądu", { end: true });
+});
+// Szablony wpisu: strzałka przy „Nowy wpis”, okno szablonów, formularz z długą nazwą, pytanie przed porzuceniem
+// zmian, wpis zaczęty z szablonu i komunikat o wpisie zostawionym bez zmian.
+await scene("dziennik-szablony", `#/z/${encodeURIComponent("Poranne strony")}`, async (s) => {
+  await s.check("nagłówek ze strzałką szablonów");
+  await s.tap("button", "Wpis z szablonu: Poranne strony");
+  await s.check("menu szablonów");
+  await s.tap("menuitem", "Szablony wpisu");
+  await s.check("okno szablonów", { end: true });
+  await s.tap("button", "Nowy szablon");
+  await s.page.locator("#template-name").fill(LONG_TEMPLATE);
+  await s.page.locator("#template-text").fill("## Skąd wracam\n\n\n## Co widziałem po drodze\n\n");
+  await s.check("nowy szablon: długa nazwa", { end: true });
+  await s.tap("button", "Zapisz szablon");
+  await s.check("lista z długą nazwą", { end: true });
+  await s.tap("button", "Zmień szablon: Trzy strony");
+  await s.page.locator("#template-text").fill("## Zmienione\n\n");
+  await s.tap("button", "Anuluj");
+  await s.check("pytanie przed porzuceniem zmian", { end: true });
+  await s.tap("button", "Porzuć zmiany");
+  await s.tap("button", "Gotowe");
+  await s.tap("button", "Wpis z szablonu: Poranne strony");
+  await s.check("menu z długą nazwą szablonu");
+  await s.tap("menuitem", "Trzy strony");
+  await s.check("wpis zaczęty z szablonu");
+  await s.go("#/dziennik");
+  await s.check("komunikat o wpisie bez zmian");
+  await s.tap("button", "Nowy wpis");
+  await s.check("wszystkie dzienniki: szablony w menu");
+  await s.page.keyboard.press("Escape");
+  await s.go("#/");
+  await s.page.getByRole("button", { name: "Wpis z szablonu: Poranne strony" }).scrollIntoViewIfNeeded();
+  await s.check("Dziś: strzałki szablonów");
+});
+await scene("dziennik-pytanie", "#/z/Codziennik", async (s) => {
+  await s.check("karta pytania na dziś");
+  await s.tap("button", "Inne pytanie");
+  await s.check("inne pytanie");
+  await s.tap("button", "Pytania dziennika: Codziennik");
+  await s.check("okno pytań", { end: true });
+  await s.page.locator("#question-new").fill(LONG_QUESTION);
+  await s.check("długie pytanie w polu");
+  await s.tap("button", "Dodaj pytanie");
+  await s.check("długie pytanie na liście", { end: true });
+  await s.tap("button", /^Zmień pytanie: Która scena/);
+  await s.page.getByLabel("Treść pytania").fill("Która scena nie daje mi dziś spokoju?");
+  await s.check("poprawka pytania", { end: true });
+  await s.page.keyboard.press("Escape");
+  await s.check("pytanie przed porzuceniem poprawki", { end: true });
+  await s.tap("button", "Porzuć zmiany");
+  // Długie pytanie na karcie: wybrane po kolei przyciskiem, aż stanie to z końca listy.
+  for (let step = 0; step < 6 && !(await s.page.getByText(LONG_QUESTION, { exact: true }).count()); step++) await s.tap("button", "Inne pytanie");
+  await s.check("długie pytanie na karcie");
+  await s.tap("button", "Odpowiedz");
+  await s.type("Zdanie z tramwaju.");
+  await s.check("wpis zaczęty od pytania");
+  await s.go("#/z/Codziennik");
+  await s.check("dzień z odpowiedzią");
+  await s.go("#/dziennik");
+  await s.check("wszystkie dzienniki: karta z nazwą dziennika");
+  await s.go("#/");
+  await s.check("Dziś: pytanie z odpowiedzią");
+});
+await scene("dziennik-pytania-puste", journal, async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Ustawienia zbioru");
+  await s.tap("button", /^Pytania na dziś/);
+  await s.check("dziennik bez pytań: przykładowe do dodania", { end: true });
+  await s.tap("button", "Dodaj przykładowe pytania");
+  await s.check("przykładowe pytania dodane", { end: true });
+  await s.tap("button", "Gotowe");
+  await s.check("ustawienia zbioru z liczbą pytań", { end: true });
+});
+await scene("dziennik-usuwanie", "#/dziennik", async (s) => {
+  // Dziennik bez wpisów, ale z pytaniami: usunięcie zabrałoby je bez drogi powrotnej, więc program pyta.
+  await s.tap("button", "Nowy dziennik");
+  await s.page.locator("#new-shelf-name").fill(LONG_TITLE);
+  await s.tap("button", "Utwórz");
+  await settle(s.page, 800);
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Ustawienia zbioru");
+  await s.tap("button", /^Pytania na dziś/);
+  await s.tap("button", "Dodaj przykładowe pytania");
+  await s.tap("button", "Gotowe");
+  await s.tap("button", "Usuń zbiór");
+  await s.check("pytanie przed usunięciem dziennika z pytaniami", { end: true });
+  await s.tap("button", "Zostaw zbiór");
+  await s.check("ustawienia po „Zostaw zbiór”");
+  await s.tap("button", "Usuń zbiór");
+  await s.tap("button", "Usuń zbiór");
+  await s.check("po usunięciu dziennika", { end: true });
 });
 await scene("teczka", folder, async (s) => {
   await s.check("lista", { end: true });

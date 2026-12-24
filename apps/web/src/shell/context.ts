@@ -1,6 +1,9 @@
 import type { ShelfKind } from "@skryba/core";
 import { createContext, useContext } from "react";
 
+/** Co autor ustawia w dzienniku w osobnym oknie. */
+export type JournalSetupKind = "templates" | "questions";
+
 /** Okna i tryby wspólne dla całej aplikacji, dostępne z dowolnego widoku. */
 export interface Shell {
   capture(): void;
@@ -15,12 +18,18 @@ export interface Shell {
    * rodzaj, a z nim widok), a przebieg nie może zostać bez okna, które o nim mówi.
    */
   importFiles(shelf?: string): void;
+  /**
+   * Okno szablonów wpisu albo pytań dziennika. Też należy do całej aplikacji: dziennik, któremu na innym
+   * urządzeniu zmieniono nazwę, znika spod swojego adresu razem z widokiem, a szablon albo pytanie pisane
+   * w oknie ma to przetrwać.
+   */
+  journalSetup(shelf: string, what: JournalSetupKind): void;
   /** Tryb skupienia: znika wszystko poza tekstem. */
   focus: boolean;
   setFocus(on: boolean): void;
 }
 
-export const ShellContext = createContext<Shell>({ capture() {}, search() {}, jump() {}, newShelf() {}, importFiles() {}, focus: false, setFocus() {} });
+export const ShellContext = createContext<Shell>({ capture() {}, search() {}, jump() {}, newShelf() {}, importFiles() {}, journalSetup() {}, focus: false, setFocus() {} });
 
 export function useShell(): Shell {
   return useContext(ShellContext);

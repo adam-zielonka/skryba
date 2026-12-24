@@ -386,6 +386,39 @@ test("serwer odtworzony z kopii zapasowej: tytuł zmieniony po kopii i opis zbio
   expect(text).not.toContain("Latarnia");
 });
 
+test("serwer odtworzony z kopii zapasowej: szablony wpisu i pytania dziennika dodane po kopii trafiają do pliku, a te sprzed kopii nie", async () => {
+  const { server, link, sync } = await online();
+  const morning = { id: "t1", name: "Rano", text: "## Co mi się śniło\n\n" };
+  const asked = { id: "q1", text: "Co mnie dziś zaskoczyło?" };
+  sync.dispatch("shelf.set", { shelf: "Sennik", kind: "journal", templates: [morning], questions: [asked] });
+  await drained(sync, link);
+  const backup = server.backup();
+
+  // po kopii zapasowej autor dopisuje szablon i dwa pytania, a w drugim dzienniku zakłada pierwszy szablon
+  sync.dispatch("shelf.set", { shelf: "Sennik", templates: [morning, { id: "t2", name: "Noc", text: "Godzina i pierwsza myśl:\n\n" }] });
+  sync.dispatch("shelf.set", { shelf: "Sennik", questions: [asked, { id: "q2", text: "Czego nauczył mnie ten dzień?" }, { id: "q3", text: "Co odkładam na później?" }] });
+  sync.dispatch("shelf.set", { shelf: "Podróże", kind: "journal", templates: [{ id: "t3", name: "Dzień w drodze", text: "Skąd i dokąd:\n\nCo widziałem:\n\n" }] });
+  await drained(sync, link);
+
+  server.restore(backup);
+  link.reset();
+  await until(() => sync.getState().library.shelves.Sennik?.templates?.length === 1, "biblioteka z odtworzonego serwera");
+  expect(sync.getState().library.shelves.Sennik?.questions).toEqual([asked]);
+  expect(sync.getState().library.shelves.Podróże).toBeUndefined();
+
+  // komunikat liczy pozycje list, nie dzienniki: dwa szablony i dwa pytania
+  const notice = sync.getState().notice;
+  expect(notice?.text).toMatch(/Na serwerze brakuje w tej postaci: 2 szablony wpisu i 2 pytania na dziś z tego urządzenia\. Zapisz to w pliku, żeby nie przepadło\./);
+  notice?.action?.run();
+  const { text } = await savedFile();
+  expect(text).toContain("## Szablon wpisu „Noc” (dziennik „Sennik”)\n\nGodzina i pierwsza myśl:");
+  expect(text).toContain("## Szablon wpisu „Dzień w drodze” (dziennik „Podróże”)\n\nSkąd i dokąd:\n\nCo widziałem:");
+  expect(text).toContain("## Pytania dziennika „Sennik”\n\n- Czego nauczył mnie ten dzień?\n- Co odkładam na później?");
+  // to, co odtworzony serwer ma w tej samej postaci, do pliku nie idzie
+  expect(text).not.toContain("Co mi się śniło");
+  expect(text).not.toContain("Co mnie dziś zaskoczyło?");
+});
+
 test("serwer odtworzony drugi raz, zanim autor zapisał plik: jeden komunikat i jeden plik na wszystko, co czeka", async () => {
   const { server, link, sync } = await online();
   sync.dispatch("work.created", created("w1", "Brzeg", "Wersja sprzed tygodnia."));
@@ -671,6 +704,31 @@ test("zmiana streszczenia albo opisu zbioru, której serwer nie przyjął, też 
     "Opis zbioru „Opowiadania”:\n\nKrótkie formy z lat nad zatoką.",
   ]);
   expect(sync.getState().pendingCount).toBe(0);
+});
+
+test("szablony wpisu i pytania dziennika, których serwer nie przyjął, wracają jako zapiski; te, które serwer już ma, nie", async () => {
+  const { server, link, sync } = await online();
+  const morning = { id: "t1", name: "Rano", text: "## Co mi się śniło\n\n" };
+  const asked = { id: "q1", text: "Co mnie dziś zaskoczyło?" };
+  sync.dispatch("shelf.set", { shelf: "Sennik", kind: "journal", templates: [morning], questions: [asked] });
+  await drained(sync, link);
+
+  server.state.refuse = (event) => (event.type === "shelf.set" ? "Serwer nie przyjmuje tej listy." : null);
+  sync.dispatch("shelf.set", { shelf: "Sennik", templates: [morning, { id: "t2", name: "Noc", text: "Godzina i pierwsza myśl:\n\n" }] });
+  sync.dispatch("shelf.set", { shelf: "Sennik", questions: [asked, { id: "q2", text: "  Czego nauczył\nmnie ten dzień? " }, { id: "q3", text: "Co odkładam na później?" }] });
+  await until(() => {
+    link.deliver();
+    return sync.getState().pendingCount === 0;
+  }, "koniec wymiany z serwerem");
+
+  // Wraca tylko to, czego serwer nie ma: nowy szablon z nazwą i dziennikiem, a pytania razem, jako jedna lista.
+  expect(Object.values(sync.getState().library.captures).map((capture) => capture.text)).toEqual([
+    "Szablon wpisu „Noc” (dziennik „Sennik”):\n\nGodzina i pierwsza myśl:",
+    "Pytania dziennika „Sennik”:\n\n- Czego nauczył mnie ten dzień?\n- Co odkładam na później?",
+  ]);
+  // Dziennik zostaje przy tym, co serwer przyjął.
+  expect(sync.getState().library.shelves.Sennik?.templates).toEqual([morning]);
+  expect(sync.getState().library.shelves.Sennik?.questions).toEqual([asked]);
 });
 
 test("serwer odpowiada błędem na każdą wysyłkę: po trzeciej autor dowiaduje się o tym raz, a zmiana czeka i dochodzi, gdy serwer wraca", async () => {
@@ -989,7 +1047,7 @@ test("kopia zapisana przez starszą wersję aplikacji działa od razu, a po poł
   expect(server.state.snapshots).toBe(1);
   expect(sync.getState().library.captures.c1?.status).toBe("ready");
   await sync.saved();
-  expect(disk.data.get("skryba.snapshot")).toMatchObject({ seq: 3, schema: 8 });
+  expect(disk.data.get("skryba.snapshot")).toMatchObject({ seq: 3, schema: 9 });
 
   // kopia w bieżącym układzie nie prosi o migawkę przy każdym otwarciu
   const again = server.client(false);

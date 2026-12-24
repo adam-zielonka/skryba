@@ -55,6 +55,34 @@ export interface ShelfGoal {
   deadline: string | null;
 }
 
+/**
+ * Szablon wpisu dziennika: nazwa, pod którą autor go wybiera, i treść (Markdown), od której wpis się zaczyna.
+ * Identyfikator pozwala zmienić nazwę albo kolejność bez mylenia szablonów między urządzeniami.
+ */
+export interface EntryTemplate {
+  id: string;
+  name: string;
+  text: string;
+}
+
+/** Granice szablonów jednego dziennika: te same w oknie szablonów i w `validate`. */
+export const MAX_TEMPLATES = 24;
+export const MAX_TEMPLATE_NAME = 80;
+export const MAX_TEMPLATE_TEXT = 20_000;
+
+/**
+ * Pytanie dziennika: jedno zdanie autora, które dziennik pokazuje jako „pytanie na dziś”. Identyfikator pozwala
+ * poprawić brzmienie bez mylenia pytań między urządzeniami.
+ */
+export interface JournalQuestion {
+  id: string;
+  text: string;
+}
+
+/** Granice pytań jednego dziennika: po jednym na każdy dzień roku, każde krótkie. */
+export const MAX_QUESTIONS = 366;
+export const MAX_QUESTION_TEXT = 300;
+
 /** Największy załącznik zapisku (zdjęcie albo nagranie), jaki przyjmuje serwer. */
 export const MAX_BLOB_BYTES = 40 * 1024 * 1024;
 
@@ -97,6 +125,12 @@ export interface EventPayloads {
     card?: CardKind;
     /** Inne nazwy tego, o kim albo o czym jest karta: przezwisko, nazwisko, „pan Kowalski”. */
     aliases?: string[];
+    /**
+     * Treść początkowa nie jest pisaniem autora w tej chwili: to szablon wpisu albo pytanie na dziś, które
+     * sam wybrał. Tekst ma ją od pierwszej wersji, ale ślad pisania jej nie liczy; liczy dopiero to, co autor
+     * dopisze.
+     */
+    prefilled?: boolean;
   };
   "work.revised": {
     workId: string;
@@ -177,6 +211,10 @@ export interface EventPayloads {
     aboutAuthor?: string;
     /** Okładka książki do pliku EPUB; `null` ją zdejmuje. Sam obraz leży w magazynie załączników. */
     cover?: BookCover | null;
+    /** Szablony wpisu (dziennik), w kolejności, w jakiej autor je wybiera. Cała lista naraz; pusta zdejmuje szablony. */
+    templates?: EntryTemplate[];
+    /** Pytania dziennika, z których jedno jest każdego dnia „pytaniem na dziś”. Cała lista naraz; pusta zdejmuje pytania. */
+    questions?: JournalQuestion[];
   };
   "shelf.renamed": { from: string; to: string };
   /** Usuwa pusty zbiór. */

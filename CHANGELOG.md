@@ -14,6 +14,94 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.26.0 — 2026-12-24
+
+Dziennik: lista miejsc, losowy wpis, przegląd miesiąca i roku, szablony wpisu i pytanie na dziś.
+
+### Nowe
+
+Miejsca:
+
+- **Lista miejsc.** Przycisk „Miejsca” w polu filtra dziennika pokazuje miejsca, w których powstały
+  wpisy: przy każdym liczba wpisów i data ostatniego, najczęstsze na górze. Nazwy różniące się tylko
+  wielkością liter albo polskimi znakami („Hel” i „hel”) to jedno miejsce, pokazane w pisowni, której
+  używasz najczęściej. Wybrane miejsce zawęża dziennik do swoich wpisów, razem z filtrem, jeśli jest
+  wpisany; zawężenie stoi w adresie strony, więc „wstecz” i zakładka do niego wracają. Dłuższa lista
+  ma własne pole szukania. Działa w jednym dzienniku i we „Wszystkich wpisach”.
+- **Pole „Miejsce” podpowiada miejsca już używane.** W „Szczegółach tekstu” przycisk przy polu
+  otwiera listę miejsc z biblioteki: najczęstsze na górze, a po wpisaniu kawałka nazwy te, które do
+  niego pasują. Jedno naciśnięcie wpisuje miejsce w pisowni, której używasz najczęściej, więc to samo
+  miejsce nie dostaje trzech pisowni.
+- Mapy nie ma i to celowo: wymagałaby wysyłania nazw miejsc do zewnętrznej usługi.
+
+Dziennik:
+
+- **Losowy wpis.** Przycisk z kostkami w wierszu narzędzi dziennika otwiera przypadkowy wpis spośród
+  tych, które właśnie widać: z jednego dziennika albo ze wszystkich, z uwzględnieniem filtra
+  i wybranego miejsca. Losują się tylko wpisy z treścią i nigdy ten sam dwa razy z rzędu.
+- **Przegląd miesiąca i roku.** Przy każdym miesiącu na osi czasu i przy kalendarzu jest wejście
+  „Przegląd”. Pokazuje okres w liczbach: wpisy, dni z wpisem na tle dni okresu, słowa i najdłuższy
+  wpis; do tego najczęstsze miejsca i etykiety, godziny pisania (z godziny zapisanej przy wpisie)
+  i wpisy dzień po dniu z pierwszym zdaniem. Przegląd roku stawia obok siebie dwanaście miesięcy
+  (wpisy i słowa) i prowadzi do każdego z nich. Strzałki przechodzą do poprzedniego i następnego
+  okresu, w którym są wpisy, a „Złóż do pliku” otwiera składanie z tym okresem już ustawionym.
+  We „Wszystkich wpisach” przegląd obejmuje wszystkie dzienniki i mówi, ile wpisów ma każdy;
+  plik złożony z takiego przeglądu podpisuje każdy wpis nazwą jego dziennika, a wybór wpisów działa
+  w nim do zamknięcia okna (urządzenie pamięta wybór osobno dla każdego dziennika, nie dla wszystkich naraz).
+  Wszystko liczy się z daty wpisu, nie z chwili, w której został zapisany.
+
+Początek wpisu:
+
+- **Szablony wpisu.** Dziennik może mieć nazwane szablony, czyli gotowy początek wpisu: nagłówki,
+  stałe pytania, układ dnia. Zakładasz je w Ustawieniach zbioru → „Szablony wpisu”; tam też
+  zmieniasz ich nazwę i treść, ustawiasz kolejność i usuwasz (usunięcie da się cofnąć). „Nowy wpis”
+  działa jak dotąd i dalej zakłada pusty wpis; gdy dziennik ma szablony, obok przycisku pojawia się
+  strzałka z ich listą — w dzienniku, we „Wszystkich wpisach” i na stronie „Dziś”. Wpis z szablonu
+  zaczyna się od jego treści, z kursorem w pierwszym miejscu do pisania. Słowa szablonu nie liczą się
+  jako napisane. Wpis z szablonu, w którym nic nie zmienisz, nie znika sam, tak jak znika pusty:
+  po wyjściu z niego aplikacja mówi, że został bez zmian, i daje „Wyrzuć do kosza”.
+- **Pytanie na dziś.** Dziennik może mieć listę Twoich własnych pytań (Ustawienia zbioru →
+  „Pytania na dziś”; mieści ich 366, po jednym na każdy dzień roku). Gdy lista nie jest pusta,
+  dziennik i strona „Dziś” pokazują jedno pytanie na dany dzień: po kolei z listy, na każdym
+  urządzeniu to samo. „Inne pytanie” pokazuje następne; ten wybór zostaje na urządzeniu i trwa
+  do końca dnia. „Odpowiedz” zakłada dzisiejszy wpis z pytaniem na górze, zapisanym jako cytat,
+  i kursorem pod nim; w pliku złożonym z dziennika pytanie też jest cytatem nad odpowiedzią.
+  Dzień, który ma już odpowiedź na to pytanie, pokazuje ją zamiast przycisku i prowadzi do wpisu.
+  Kilka pytań naraz można wkleić: każdy wiersz staje się osobnym pytaniem. Dodanie albo usunięcie
+  pytania może zmienić pytanie na dziś, bo kolejka liczy się wtedy od nowa.
+- Żadne pytanie nie pochodzi od Claude, a lista pytań i szablony nie są nigdzie wysyłane poza Twój
+  serwer. Na początek jest siedem przykładowych pytań: dodajesz je jednym naciśnięciem i możesz
+  to od razu cofnąć; same nie włączają się nigdy.
+- Szablony i pytania są wspólne dla urządzeń, zostają przy dzienniku po zmianie jego nazwy i są
+  w kopii biblioteki („Pobierz bibliotekę”), więc wracają razem z nią po wgraniu.
+- Zbiór bez tekstów, ale z szablonami, pytaniami albo stronami dodatkowymi książki (dedykacja,
+  motto, posłowie, nota o autorze), usuwa się dopiero po potwierdzeniu: „Usuń zbiór” mówi najpierw,
+  ile szablonów, pytań i stron zniknie razem z nim. Zbiór, w którym nic nie leży, znika jak dotąd
+  od razu.
+- Szablony i pytania, których serwer nie przyjął, wracają jako zapisek w „Zebranych”, tak jak opis
+  zbioru. Gdy serwer wraca z inną biblioteką (po odtworzeniu z kopii zapasowej), szablony i pytania,
+  których na nim nie ma, trafiają do pliku dla autora razem z tekstami, opisami zbiorów i stronami
+  dodatkowymi książek, a komunikat mówi, ile ich jest.
+
+Wersja pokazowa:
+
+- Dzienniki „Poranne strony” i „Podróże” mają przykładowe szablony, „Codziennik” ma pytania na
+  dziś, a kilka wpisów z podróży ma to samo miejsce zapisane na dwa sposoby.
+
+### Dla prowadzących serwer
+
+- **Nowe pola opcjonalne**, bez nowych typów zdarzeń: `templates` i `questions` w `shelf.set`
+  (szablony i pytania dziennika, każda lista zapisywana w całości) oraz `prefilled` w `work.created`
+  (wpis założony z gotową treścią, której nie liczy się jako napisanej).
+- **Cofnięcie do starszego wydania nie psuje danych** (sprawdzone na serwerze 0.17.0). Starszy serwer
+  przyjmuje i zapisuje te zdarzenia, ale pól nie rozumie: szablony i pytania znikają z aplikacji,
+  a słowa wpisu zaczętego z szablonu albo od pytania liczą się w statystykach jako napisane.
+  Po powrocie do tego wydania wszystko wraca z dziennika zdarzeń, a statystyki przeliczają się od nowa.
+- Po aktualizacji każde urządzenie raz pobiera świeżą kopię biblioteki z serwera; niewysłane zmiany
+  zostają w kolejce urządzenia, jak przy każdym pobraniu.
+- Szablony i pytania nie trafiają do Claude: nie ma ich w tym, co serwer dołącza do prośby
+  o propozycję zbioru dla zapisku.
+
 ## 0.25.0 — 2026-12-24
 
 Książka: karty postaci i miejsc oraz oś czasu fabuły.

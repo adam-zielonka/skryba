@@ -3,14 +3,27 @@
  * data, etykiety…); ten sam zapis czyta potem `parseTextFile`. Bez zależności, więc działa
  * w przeglądarce, w wersji pokazowej i w skryptach serwera.
  */
-import type { OutlineItem, ShelfGoal, ShelfKind, WorkRole, WorkStatus } from "./events.ts";
+import {
+  type EntryTemplate,
+  type JournalQuestion,
+  MAX_QUESTIONS,
+  MAX_QUESTION_TEXT,
+  MAX_TEMPLATES,
+  MAX_TEMPLATE_NAME,
+  MAX_TEMPLATE_TEXT,
+  type OutlineItem,
+  type ShelfGoal,
+  type ShelfKind,
+  type WorkRole,
+  type WorkStatus,
+} from "./events.ts";
 import type { CardKind, TimelineItem } from "./events.ts";
 import { boundedAliases } from "./cards.ts";
 import { SCENE_BREAK } from "./manuscript.ts";
 import { BOOK_PAGES, BOOK_PAGE_LIMIT, type BookPages, bookPages } from "./pages.ts";
 import { manuscript, outlineOf as bookOutline, resolveKind } from "./shelves.ts";
 import { type Capture, entryOf, type Library, type Work } from "./state.ts";
-import { excerpt, isBlankWork, isClockTime, isIsoDate } from "./text.ts";
+import { excerpt, isBlankWork, isClockTime, isIsoDate, questionLine } from "./text.ts";
 import { MAX_TIMELINE, cleanTimeline } from "./timeline.ts";
 
 /** Nazwa pliku albo katalogu z tytułu: bez znaków, których nie przyjmie któryś z systemów plików. */
@@ -93,6 +106,10 @@ export interface PortableShelf extends BookPages {
   outline?: OutlineItem[];
   /** Oś czasu książki: rozdziały w kolejności, w jakiej się dzieją, z „kiedy” autora. */
   timeline?: TimelineItem[];
+  /** Szablony wpisu dziennika: treść autora, której nie ma w żadnym pliku tekstu. */
+  templates?: EntryTemplate[];
+  /** Pytania dziennika: też treść autora spoza plików tekstów. */
+  questions?: JournalQuestion[];
 }
 
 /** Spis archiwum (`skryba.json`). */
@@ -170,6 +187,8 @@ export function libraryFiles(lib: Library, info: { exportedAt: string; version?:
         ...(outline.length > 0 ? { outline } : {}),
         // Oś idzie taka, jaka leży przy zbiorze: razem z pozycjami, których autor akurat nie widzi.
         ...(meta?.timeline?.length ? { timeline: meta.timeline } : {}),
+        ...(meta?.templates?.length ? { templates: meta.templates } : {}),
+        ...(meta?.questions?.length ? { questions: meta.questions } : {}),
       };
     });
   const manifest: PortableManifest = {
@@ -220,6 +239,48 @@ function timelineFrom(value: unknown): TimelineItem[] {
   return cleanTimeline(items);
 }
 
+/**
+ * Szablony wpisu ze spisu. Szablon bez nazwy, bez treści albo dłuższy, niż przyjmuje biblioteka, jest pomijany:
+ * ucięta treść byłaby innym szablonem pod tą samą nazwą.
+ */
+function templatesOf(value: unknown): EntryTemplate[] {
+  if (!Array.isArray(value)) return [];
+  const items: EntryTemplate[] = [];
+  const ids = new Set<string>();
+  for (const entry of value) {
+    if (items.length >= MAX_TEMPLATES) break;
+    if (typeof entry !== "object" || entry === null) continue;
+    const item = entry as { id?: unknown; name?: unknown; text?: unknown };
+    const name = filled(item.name, MAX_TEMPLATE_NAME);
+    // Identyfikator, którego biblioteka nie przyjmie (także nazwa dziedziczona po Object), odrzuciłby cały zbiór.
+    if (typeof item.id !== "string" || !item.id || item.id.length > MAX_ID || item.id in Object.prototype || ids.has(item.id) || !name) continue;
+    if (typeof item.text !== "string" || !item.text.trim() || item.text.length > MAX_TEMPLATE_TEXT) continue;
+    ids.add(item.id);
+    items.push({ id: item.id, name, text: item.text });
+  }
+  return items;
+}
+
+/** Pytania dziennika ze spisu, każde jednym wierszem. Puste i dłuższe, niż przyjmuje biblioteka, są pomijane. */
+function questionsOf(value: unknown): JournalQuestion[] {
+  if (!Array.isArray(value)) return [];
+  const items: JournalQuestion[] = [];
+  const ids = new Set<string>();
+  for (const entry of value) {
+    if (items.length >= MAX_QUESTIONS) break;
+    if (typeof entry !== "object" || entry === null) continue;
+    const item = entry as { id?: unknown; text?: unknown };
+    if (typeof item.id !== "string" || !item.id || item.id.length > MAX_ID || item.id in Object.prototype || ids.has(item.id)) continue;
+    // Długość liczy się przed złożeniem w jeden wiersz: tak samo, jak policzy ją biblioteka.
+    if (typeof item.text !== "string" || item.text.length > MAX_QUESTION_TEXT) continue;
+    const text = questionLine(item.text);
+    if (!text) continue;
+    ids.add(item.id);
+    items.push({ id: item.id, text });
+  }
+  return items;
+}
+
 function goalOf(value: unknown): ShelfGoal | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const goal = value as { words?: unknown; deadline?: unknown };
@@ -263,6 +324,8 @@ export function parseManifest(content: string): PortableManifest | null {
       if (typeof text === "string" && text.trim()) pages[page] = text.slice(0, BOOK_PAGE_LIMIT[page]);
     }
     const timeline = timelineFrom(shelf.timeline);
+    const templates = templatesOf(shelf.templates);
+    const questions = questionsOf(shelf.questions);
     shelves.push({
       name,
       folder: filled(shelf.folder, MAX_NAME) ?? safeName(name),
@@ -276,6 +339,8 @@ export function parseManifest(content: string): PortableManifest | null {
       ...(goal ? { goal } : {}),
       ...(outline.length > 0 ? { outline } : {}),
       ...(timeline.length > 0 ? { timeline } : {}),
+      ...(templates.length > 0 ? { templates } : {}),
+      ...(questions.length > 0 ? { questions } : {}),
     });
   }
   const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0);

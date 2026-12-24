@@ -14,6 +14,7 @@ import {
   FolderInput,
   History,
   Info,
+  MapPin,
   Maximize2,
   MessageCircleQuestion,
   Mic,
@@ -54,6 +55,8 @@ import {
   matchRanges,
   newId,
   pieceAt,
+  placeCounts,
+  placeKey,
   shelfViews,
   sourcesOf,
   tagCounts,
@@ -66,7 +69,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { act, dropIfUntouched, moveWorks, onSaveRequest } from "../lib/actions.ts";
+import { act, dropIfUntouched, moveWorks, onSaveRequest, takeStart } from "../lib/actions.ts";
 import { useHold } from "../lib/busy.ts";
 import { formatDay, formatRelative, plural, pluralForm } from "../lib/history.ts";
 import type { KeepTarget } from "../lib/keep.ts";
@@ -308,6 +311,16 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
     }
     return () => clearTimeout(hitsTimer.current);
   }, [paintHits, at, find, workId]);
+
+  // Wpis założony przed chwilą z szablonu albo od pytania na dziś: kursor staje tam, gdzie autor ma pisać,
+  // i edytor bierze fokus.
+  // Miejsce służy raz, więc po przeładowaniu strony tekst otwiera się już tam, gdzie autor go zostawił.
+  useEffect(() => {
+    const start = takeStart(workId);
+    if (start === null) return;
+    editor.current?.reveal(start, start);
+    editor.current?.focus();
+  }, [workId]);
 
   const stepHit = (delta: 1 | -1) =>
     paintHits((ranges, cursor) => {
@@ -1270,6 +1283,9 @@ const ROLES: WorkRole[] = ["manuscript", "note", "cut"];
 const MIN_DATE = "1000-01-01";
 const MAX_DATE = "9999-12-31";
 
+/** Ile używanych miejsc mieści menu przy polu „Miejsce”; do dalszych prowadzi wpisanie fragmentu nazwy. */
+const OFFERED_PLACES = 8;
+
 /**
  * Wartość pola daty, którą wolno zapisać: `null`, gdy autor pole wyczyścił, a `undefined`, gdy przeglądarka
  * uznaje wpis za błędny albo niedokończony. Przy wpisywaniu roku z klawiatury przeglądarka podaje po drodze
@@ -1384,6 +1400,18 @@ function DetailsDialog({ work, shelf, currentText, onClose }: { work: Work; shel
   const [date, setDate] = useState(initial.date ?? "");
   const [time, setTime] = useState(initial.time);
   const [place, setPlace] = useState(initial.place);
+  // Miejsca już używane w bibliotece: przy pustym polu najczęstsze, w trakcie pisania te, które pasują do
+  // wpisanego fragmentu, a gdy żadne nie pasuje — znów najczęstsze, żeby menu przy polu nie było puste.
+  // Pisownia, która stoi w polu, nie wraca jako podpowiedź; ta sama nazwa zapisana inaczej („krakow” przy
+  // trzech wpisach z „Kraków”) wraca, bo po to jest lista.
+  const knownPlaces = useMemo(() => placeCounts(Object.values(library.works)), [library.works]);
+  const offeredPlaces = useMemo(() => {
+    const typed = placeKey(place);
+    const own = place.replace(/\s+/g, " ").trim();
+    const others = knownPlaces.filter((item) => item.place !== own);
+    const fitting = typed ? others.filter((item) => item.key.includes(typed)) : others;
+    return (fitting.length > 0 ? fitting : others).slice(0, OFFERED_PLACES);
+  }, [knownPlaces, place]);
   const [role, setRole] = useState<WorkRole>(initial.role);
   // Karta postaci albo miejsca: tylko notatka książki, więc blok pokazuje się przy tej roli.
   const [card, setCard] = useState(() => cardDraft(work));
@@ -1455,7 +1483,29 @@ function DetailsDialog({ work, shelf, currentText, onClose }: { work: Work; shel
           </div>
           <div className="flex flex-col gap-1.5 sm:col-span-2">
             <Label htmlFor="work-place">Miejsce</Label>
-            <Input id="work-place" value={place} onChange={(e) => setPlace(e.target.value)} placeholder="np. Kraków, Planty" maxLength={300} />
+            <div className="flex gap-2">
+              <Input id="work-place" value={place} onChange={(e) => setPlace(e.target.value)} placeholder="np. Kraków, Planty" maxLength={300} className="min-w-0 flex-1" />
+              {knownPlaces.length > 0 && (
+                // Jedno naciśnięcie zamiast pisania tej samej nazwy trochę inaczej: lista miejsc liczy pisownie razem,
+                // ale w tekstach i w plikach każda zostaje taka, jaką autor wpisał. Podpowiedzi są w menu przy polu,
+                // nie pod nim: okno jest na telefonie wyższe niż ekran i każdy dodatkowy wiersz to dalsze przewijanie.
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button type="button" variant="outline" size="icon" aria-label="Miejsca używane w bibliotece" disabled={offeredPlaces.length === 0}>
+                      <MapPin />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-auto max-w-[min(20rem,calc(100vw-1.5rem))] min-w-52">
+                    <DropdownMenuLabel>Miejsca używane w bibliotece</DropdownMenuLabel>
+                    {offeredPlaces.map((item) => (
+                      <DropdownMenuItem key={item.key} onSelect={() => setPlace(item.place)} aria-label={`Wpisz miejsce ${item.place}`}>
+                        <MapPin /> <span className="truncate">{item.place}</span>
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
+            </div>
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="work-limit">Limit długości</Label>

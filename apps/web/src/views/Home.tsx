@@ -4,13 +4,16 @@ import { type Library, type ShelfView, type Work, excerpt, goalProgress, manuscr
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Progress } from "@/components/ui/progress";
+import { cn } from "@/lib/utils";
 import { Page, PageHeader, SectionTitle, StatusBadge } from "../components/bits.tsx";
 import { GoalMeter, wordsCount } from "../components/goals.tsx";
-import { createWork, today } from "../lib/actions.ts";
+import { today } from "../lib/actions.ts";
 import { formatRelative, plural, pluralForm } from "../lib/history.ts";
 import { formatLongDate, formatNumber, tintOf, titleOf } from "../lib/meta.ts";
-import { go, href } from "../lib/router.ts";
+import { href } from "../lib/router.ts";
 import { useShell } from "../shell/context.ts";
+import { QuestionCards } from "./JournalQuestion.tsx";
+import { TemplateMenu, startEntry } from "./NewEntry.tsx";
 
 export function BookCard({ shelf, library }: { shelf: ShelfView; library: Library }) {
   const book = manuscript(library, shelf.name);
@@ -123,12 +126,6 @@ export function Home({ library, shelves, inboxCount }: { library: Library; shelv
     date,
   ).slice(0, 4);
 
-  const newEntry = (journal: string) => {
-    // Data z chwili kliknięcia: strona otwarta przed północą nie może datować wpisu na wczoraj.
-    const id = createWork(journal, { date: today() });
-    if (id) go({ name: "work", workId: id });
-  };
-
   const settings = (
     <div className="flex md:hidden">
       <Button asChild variant="ghost" size="icon">
@@ -199,6 +196,8 @@ export function Home({ library, shelves, inboxCount }: { library: Library; shelv
         </a>
       )}
 
+      <QuestionCards journals={journals} showJournal={journals.length > 1} />
+
       {recent.length > 0 && (
         <section className="flex flex-col gap-3">
           <SectionTitle>Wróć do pisania</SectionTitle>
@@ -215,10 +214,13 @@ export function Home({ library, shelves, inboxCount }: { library: Library; shelv
           <SectionTitle>Nowy wpis w dzienniku</SectionTitle>
           <div className="flex flex-wrap gap-2">
             {journals.map((journal) => (
-              <Button key={journal.name} variant="outline" onClick={() => newEntry(journal.name)} aria-label={`Nowy wpis: ${journal.name}`}>
-                <Plus data-icon="inline-start" />
-                <span className="size-2.5 rounded-full" style={{ background: tintOf(journal) }} aria-hidden /> {journal.name}
-              </Button>
+              <span key={journal.name} className="inline-flex max-w-full">
+                <Button variant="outline" className={cn("min-w-0 shrink", (journal.meta?.templates?.length ?? 0) > 0 && "rounded-r-none")} onClick={() => startEntry(journal.name)} aria-label={`Nowy wpis: ${journal.name}`}>
+                  <Plus data-icon="inline-start" />
+                  <span className="size-2.5 shrink-0 rounded-full" style={{ background: tintOf(journal) }} aria-hidden /> <span className="truncate">{journal.name}</span>
+                </Button>
+                <TemplateMenu journal={journal} variant="outline" />
+              </span>
             ))}
           </div>
         </section>

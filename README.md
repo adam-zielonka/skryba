@@ -10,7 +10,8 @@ papierze, głosem i na klawiaturze, w jedno miejsce — i pamięta każdą wersj
   rękopisu, cel słów z terminem i składanie do EPUB, DOCX, PDF lub Markdown.
   Dziennik porządkuje wpisy w czasie — oś miesięcy, kalendarz,
   „tego dnia” — i można prowadzić ich kilka; wpis pamięta też godzinę i miejsce
-  pisania. Teczka zbiera luźne teksty.
+  pisania. Dziennik ma listę miejsc, przegląd miesiąca i roku, losowy wpis, szablony
+  wpisu i Twoje własne pytania na dziś. Teczka zbiera luźne teksty.
 - **Wyszukiwanie.** Słowa w dowolnej odmianie („droga” znajdzie „w drodze”, „sen” — „snu”),
   wyrażenia w cudzysłowie, wykluczenia, początek słowa, zawężanie do zbioru, etykiety, miejsca
   i dat; literówki i brak polskich znaków nie przeszkadzają. Wyniki pokazują fragmenty

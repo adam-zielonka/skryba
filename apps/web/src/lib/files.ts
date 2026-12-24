@@ -833,6 +833,8 @@ export class ImportRun {
         ...(listed?.subtitle ? { subtitle: listed.subtitle } : {}),
         ...bookPages(listed),
         ...(listed?.goal ? { goal: listed.goal } : {}),
+        ...(listed?.templates && kind === "journal" ? { templates: listed.templates } : {}),
+        ...(listed?.questions && kind === "journal" ? { questions: listed.questions } : {}),
       });
       if (made) this.fresh.add(name);
     }

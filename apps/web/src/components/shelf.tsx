@@ -1,5 +1,5 @@
 import { BookOpenText, CalendarDays, Check, FolderInput, FolderOpen, MoreHorizontal, Settings2, Trash2, X } from "lucide-react";
-import { type FormEvent, type ReactNode, useMemo, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type BookCover, type BookPages, type ShelfKind, type ShelfView, bookPages, entryOf, isBlankWork, replaceWord, shelfViews } from "@skryba/core";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -10,11 +10,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { act, createShelf, moveWorks } from "../lib/actions.ts";
+import { returnFocus } from "../lib/focus.ts";
 import { plural } from "../lib/history.ts";
 import { KIND_META, TINTS, tintOf } from "../lib/meta.ts";
 import { go } from "../lib/router.ts";
 import type { ListFilter } from "../lib/search.ts";
 import { sync, useSync } from "../sync.ts";
+import { JournalSetupRows } from "../views/JournalSetup.tsx";
 import { BookCoverField, coverChanged } from "./BookCoverField.tsx";
 import { BookPagesFields, changedPages, pageNames } from "./BookPagesFields.tsx";
 import { Modal } from "./ui.tsx";
@@ -390,6 +392,28 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
     else onClose();
   };
 
+  // Zbiór bez tekstów bywa niepusty: szablony wpisu, pytania na dziś i strony dodatkowe książki to tekst autora,
+  // a usunięcie zbioru zabiera je bez drogi powrotnej. O taki zbiór program najpierw pyta; pusty znika jak dotąd,
+  // od razu. Liczy się to, co leży w bibliotece, nie to, co autor właśnie wpisał w tym oknie.
+  const [removing, setRemoving] = useState(false);
+  const templates = meta?.templates?.length ?? 0;
+  const questions = meta?.questions?.length ?? 0;
+  const savedPages = bookPages(meta);
+  // Źródło motta jest częścią strony z mottem; samo, bez motta, liczy się jako strona.
+  const extraPages = Object.keys(savedPages).filter((page) => page !== "mottoSource" || !("motto" in savedPages)).length;
+  const keptParts = [
+    templates > 0 ? plural(templates, "szablon wpisu", "szablony wpisu", "szablonów wpisu") : "",
+    questions > 0 ? plural(questions, "pytanie na dziś", "pytania na dziś", "pytań na dziś") : "",
+    extraPages > 0 ? plural(extraPages, "stronę dodatkową książki", "strony dodatkowe książki", "stron dodatkowych książki") : "",
+  ].filter(Boolean);
+  const kept = keptParts.length > 1 ? `${keptParts.slice(0, -1).join(", ")} i ${keptParts[keptParts.length - 1]}` : (keptParts[0] ?? "");
+  // Pytanie znika samo, gdy przestaje być o co pytać (listy opróżniło inne urządzenie albo przybył tekst),
+  // i samo nie wraca: usunięcie zbioru zaczyna się zawsze od naciśnięcia przycisku.
+  const askable = kept !== "" && shelf.works.length === 0;
+  useEffect(() => {
+    if (!askable) setRemoving(false);
+  }, [askable]);
+
   return (
     <Modal title="Ustawienia zbioru" onClose={requestClose}>
       <form
@@ -415,6 +439,8 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
             <ColorPicker value={color} onChange={setColor} />
           </div>
         )}
+        {/* Tylko dla zbioru, który już jest dziennikiem: okna wpisów zapisują od razu, a nie z tym formularzem. */}
+        {kind === "journal" && shelf.kind === "journal" && <JournalSetupRows shelf={shelf} />}
         {kind === "book" && (
           <>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -438,7 +464,7 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
           </>
         )}
         <div className="flex flex-wrap items-center gap-2 border-t pt-4">
-          <Button type="button" variant="ghost" className="text-destructive hover:text-destructive" disabled={shelf.works.length > 0} onClick={remove}>
+          <Button type="button" variant="ghost" className="text-destructive hover:text-destructive" disabled={shelf.works.length > 0} onClick={() => (kept ? setRemoving(true) : remove())}>
             <Trash2 data-icon="inline-start" /> Usuń zbiór
           </Button>
           {shelf.works.length > 0 && <span className="text-xs text-muted-foreground">Usunąć można tylko pusty zbiór.</span>}
@@ -469,6 +495,20 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
             <AlertDialogCancel>Wróć do ustawień</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={onClose}>
               Porzuć
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={removing && askable} onOpenChange={setRemoving}>
+        <AlertDialogContent onCloseAutoFocus={returnFocus}>
+          <AlertDialogHeader>
+            <AlertDialogTitle className="[overflow-wrap:anywhere]">Usunąć zbiór „{shelf.name}”?</AlertDialogTitle>
+            <AlertDialogDescription>Razem ze zbiorem usuniesz {kept}. Tego nie da się cofnąć.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Zostaw zbiór</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" onClick={remove}>
+              Usuń zbiór
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

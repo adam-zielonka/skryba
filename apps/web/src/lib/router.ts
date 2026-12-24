@@ -3,13 +3,37 @@ import { useSyncExternalStore } from "react";
 export type Route =
   | { name: "home" }
   | { name: "writing" }
-  | { name: "journal" }
-  | { name: "shelf"; shelf: string }
+  | ({ name: "journal" } & JournalScope)
+  | ({ name: "shelf"; shelf: string } & JournalScope)
   | { name: "work"; workId: string; /** Zapytanie, którego trafienia mają być wyróżnione w tekście. */ find?: string; /** Położenie w treści, od którego zacząć: trafienie albo samo miejsce, bez zapytania. */ at?: number }
   | { name: "inbox" }
   | { name: "settings"; section?: SettingsSection }
   | { name: "stats"; /** Podsumowanie tego roku zamiast zwykłego widoku statystyk. */ year?: number }
   | { name: "search"; query?: string };
+
+/**
+ * Co widok dziennika pokazuje zamiast całej listy. Jest w adresie, a nie w stanie widoku, żeby „wstecz”
+ * z otwartego wpisu wracało do tego samego miejsca albo przeglądu, a nie do wszystkich wpisów.
+ */
+export interface JournalScope {
+  /** Tylko wpisy z tego miejsca pisania, w dowolnej jego pisowni. */
+  place?: string;
+  /** Przegląd okresu zamiast listy: rok (`RRRR`) albo miesiąc (`RRRR-MM`). */
+  review?: string;
+}
+
+const PERIOD = /^\d{4}(-(0[1-9]|1[0-2]))?$/;
+
+function scopeOf(segments: string[], extra: string): JournalScope {
+  if (segments[0] === "przeglad" && PERIOD.test(segments[1] ?? "")) return { review: segments[1] as string };
+  const place = new URLSearchParams(extra).get("miejsce")?.trim();
+  return place ? { place } : {};
+}
+
+function scopeSuffix(scope: JournalScope): string {
+  if (scope.review && PERIOD.test(scope.review)) return `/przeglad/${scope.review}`;
+  return scope.place?.trim() ? `?miejsce=${encodeURIComponent(scope.place.trim())}` : "";
+}
 
 export const SETTINGS_SECTIONS = ["wyglad", "pisanie", "urzadzenie", "biblioteka", "claude", "kosz", "o-projekcie"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
@@ -40,9 +64,9 @@ function parse(hash: string): Route {
     return { name: "work", workId: arg, ...(find ? { find } : {}), ...(Number.isInteger(at) && at >= 0 ? { at } : {}) };
   }
   if (parts[0] === "szukaj") return arg ? { name: "search", query: arg } : { name: "search" };
-  if (parts[0] === "z" && arg) return { name: "shelf", shelf: arg };
+  if (parts[0] === "z" && arg) return { name: "shelf", shelf: arg, ...scopeOf(parts.slice(2), extra) };
   if (parts[0] === "pisanie") return { name: "writing" };
-  if (parts[0] === "dziennik") return { name: "journal" };
+  if (parts[0] === "dziennik") return { name: "journal", ...scopeOf(parts.slice(1), extra) };
   if (parts[0] === "zebrane" || parts[0] === "skrzynka") return { name: "inbox" };
   if (parts[0] === "ustawienia") {
     const section = SETTINGS_SECTIONS.find((id) => id === arg);
@@ -65,11 +89,11 @@ export function href(route: Route): string {
     case "search":
       return route.query ? `#/szukaj/${encodeURIComponent(route.query)}` : "#/szukaj";
     case "shelf":
-      return `#/z/${encodeURIComponent(route.shelf)}`;
+      return `#/z/${encodeURIComponent(route.shelf)}${scopeSuffix(route)}`;
     case "writing":
       return "#/pisanie";
     case "journal":
-      return "#/dziennik";
+      return `#/dziennik${scopeSuffix(route)}`;
     case "inbox":
       return "#/zebrane";
     case "settings":

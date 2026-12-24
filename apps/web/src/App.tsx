@@ -20,13 +20,14 @@ import { takeCaptureRequest } from "./lib/shared.ts";
 import { AppSidebar } from "./shell/AppSidebar.tsx";
 import { CommandPalette } from "./shell/CommandPalette.tsx";
 import { MobileTabs } from "./shell/MobileTabs.tsx";
-import { type Shell, ShellContext } from "./shell/context.ts";
+import { type JournalSetupKind, type Shell, ShellContext } from "./shell/context.ts";
 import { sync, useSync } from "./sync.ts";
 import { BookView } from "./views/Book.tsx";
 import { CollectionView } from "./views/Collection.tsx";
 import { Home } from "./views/Home.tsx";
 import { ImportDialog } from "./views/Import.tsx";
 import { JournalView } from "./views/Journal.tsx";
+import { JournalSetupDialog } from "./views/JournalSetup.tsx";
 import { SearchView } from "./views/Search.tsx";
 import { SettingsView } from "./views/Settings.tsx";
 import { StatsView } from "./views/Stats.tsx";
@@ -80,6 +81,7 @@ export function App() {
   const [searching, setSearching] = useState(false);
   const [newShelf, setNewShelf] = useState<ShelfKind | null>(null);
   const [importing, setImporting] = useState<{ shelf?: string } | null>(null);
+  const [journalSetup, setJournalSetup] = useState<{ shelf: string; what: JournalSetupKind } | null>(null);
   const [focus, setFocus] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem(SIDEBAR_KEY) !== "0");
   const demo = sync().backend.demo;
@@ -170,6 +172,7 @@ export function App() {
       jump: () => setSearching(true),
       newShelf: setNewShelf,
       importFiles: (shelf) => setImporting(shelf === undefined ? {} : { shelf }),
+      journalSetup: (shelf, what) => setJournalSetup({ shelf, what }),
       focus,
       setFocus,
     }),
@@ -248,9 +251,9 @@ export function App() {
               <ErrorBoundary resetKey={href(route)} fallback={(retry) => <ViewFailed retry={retry} home={route.name === "home" ? undefined : () => leaveFailed(route)} />}>
                 {route.name === "home" && <Home library={state.library} shelves={shelves} inboxCount={inboxCount} />}
                 {route.name === "writing" && <Writing library={state.library} shelves={shelves} />}
-                {route.name === "journal" && <JournalView key="wszystkie" shelves={shelves} current={journals.length === 1 ? (journals[0] ?? null) : null} />}
+                {route.name === "journal" && <JournalView key="wszystkie" shelves={shelves} current={journals.length === 1 ? (journals[0] ?? null) : null} route={route} />}
                 {shelf?.kind === "book" && <BookView key={shelf.name} shelf={shelf} library={state.library} />}
-                {shelf?.kind === "journal" && <JournalView key={shelf.name} shelves={shelves} current={shelf} />}
+                {route.name === "shelf" && shelf?.kind === "journal" && <JournalView key={shelf.name} shelves={shelves} current={shelf} route={route} />}
                 {shelf?.kind === "collection" && <CollectionView key={shelf.name} shelf={shelf} />}
                 {route.name === "work" && work && !work.trashed && <WorkView key={work.id} work={work} find={route.find} at={route.at} />}
                 {route.name === "inbox" && <Inbox />}
@@ -287,6 +290,7 @@ export function App() {
         {capturing && <CaptureSheet onClose={() => setCapturing(false)} stay={writing} />}
         {newShelf && <NewShelfDialog initialKind={newShelf} onClose={() => setNewShelf(null)} />}
         {importing && <ImportDialog {...(importing.shelf !== undefined ? { shelf: importing.shelf } : {})} onClose={() => setImporting(null)} />}
+        {journalSetup && <JournalSetupDialog key={`${journalSetup.what}:${journalSetup.shelf}`} journal={journalSetup.shelf} what={journalSetup.what} onClose={() => setJournalSetup(null)} />}
 
         {/* W tekście komunikat stoi nad paskiem stanu, a gdy narzędzie zakrywa ekran i ma u dołu pole — nad tym polem (`Panel`). */}
         {notice && (

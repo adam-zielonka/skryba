@@ -231,6 +231,11 @@ const DZIENNIK: { id: string; shelf: string; title: string; daysAgo?: number; ye
   { id: "pod2", shelf: "Podróże", title: "Pociąg nocny", daysAgo: 7, time: "23:40", place: "pociąg nocny do Gdyni", text: `Przedział na sześć osób i jedna lampka. Pani naprzeciwko obiera jabłko tak, żeby skórka się nie urwała. Udaje jej się aż do Bydgoszczy.` },
   { id: "pod3", shelf: "Podróże", title: "Stary port", daysAgo: 220, place: "Hel, stary port", text: `Liny grubsze od ramienia, a węzły zawiązane tak, jakby ktoś chciał coś powiedzieć na zawsze.` },
   { id: "pod4", shelf: "Podróże", title: "Schronisko pod przełęczą", yearsAgo: 2, text: `Herbata z termosu smakuje tu jak nagroda. Na ścianie wisi mapa, na której ktoś ołówkiem dorysował ścieżkę „tylko dla upartych”.` },
+  // Wpisy z miejscami, które się powtarzają (raz inną pisownią): żeby lista miejsc dziennika miała co liczyć.
+  { id: "pod5", shelf: "Podróże", title: "Port o świcie", daysAgo: 219, time: "05:40", place: "Hel, stary port", text: `Kutry wychodzą, zanim zrobi się jasno. Na nabrzeżu zostaje zapach smoły i kot, który udaje, że na nikogo nie czeka.` },
+  { id: "pod6", shelf: "Podróże", title: "Sieci", daysAgo: 218, time: "11:20", place: "hel, stary port", text: `Rybak naprawia sieć i liczy oczka półgłosem, jakby powtarzał coś, czego nie wolno pomylić.` },
+  { id: "pod7", shelf: "Podróże", title: "Klif po deszczu", daysAgo: 133, time: "17:05", place: "Rozewie, pod latarnią", text: `Glina na ścieżce trzyma buty jak ktoś, kto nie chce się pożegnać. Z góry widać, gdzie kończy się piasek, a zaczyna cierpliwość.` },
+  { id: "pod8", shelf: "Podróże", title: "Bulwar", daysAgo: 132, time: "20:15", place: "Gdynia, bulwar", text: `Ławki ustawione twarzą do wody, jakby wszyscy czekali na ten sam seans. Chłopiec karmi mewy okruchami i rachunkiem z kawiarni.` },
   { id: "cod1", shelf: "Codziennik", title: "", daysAgo: 0, time: "07:15", text: `Dwie strony przed śniadaniem. Rozdział czwarty wreszcie ruszył, kiedy przestałem tłumaczyć, a zacząłem pokazywać.` },
   { id: "cod2", shelf: "Codziennik", title: "Dzień bez pisania", daysAgo: 1, text: `Nic nie napisałem i nie mam z tego powodu wyrzutów. Za to długi spacer i jedno zdanie zapisane na paragonie.` },
   { id: "cod3", shelf: "Codziennik", title: "Wdzięczność", daysAgo: 30, text: `Za ciszę w czytelni. Za ołówek, który nie skrzypi. Za to, że ktoś oddał mój zgubiony notes.` },
@@ -583,6 +588,31 @@ function seed(): AnyDraftEvent[] {
     if (made) events.push(event(new Date(Date.parse(made.at) + 60_000).toISOString(), made.device, "work.updated", { workId, tags }));
   }
   // Dziennik zdarzeń jest uporządkowany w czasie, tak jak na prawdziwym serwerze.
+  // Szablony wpisu: dopisane na końcu, żeby wcześniejsze zdarzenia zachowały swoje numery.
+  events.push(
+    event(ago(DAY * 94), "Mac", "shelf.set", {
+      shelf: "Poranne strony",
+      templates: [
+        { id: "tpl-strony", name: "Trzy strony", text: "## Co mam w głowie\n\n\n## Czego się dziś obawiam\n\n\n## Jedna rzecz, którą chcę zrobić\n\n" },
+        { id: "tpl-noc", name: "Po złej nocy", text: "## Jak spałem\n\n\n## Czego dziś nie muszę\n\n" },
+      ],
+    }),
+    event(ago(DAY * 59), "Mac", "shelf.set", {
+      shelf: "Podróże",
+      templates: [{ id: "tpl-droga", name: "Dzień w drodze", text: "## Skąd i dokąd\n\n\n## Co widziałem\n\n\n## Co zabieram ze sobą\n\n" }],
+    }),
+    // Pytania na dziś: jeden dziennik je ma, pozostałe pokazują, jak wygląda dziennik bez pytań.
+    event(ago(DAY * 58), "Mac", "shelf.set", {
+      shelf: "Codziennik",
+      questions: [
+        { id: "pyt-zdanie", text: "Jakie zdanie usłyszane dziś warto zapisać?" },
+        { id: "pyt-trudne", text: "Co dziś było trudniejsze, niż się zapowiadało?" },
+        { id: "pyt-scena", text: "Która scena nie daje mi spokoju?" },
+        { id: "pyt-mysli", text: "Dokąd dziś uciekały myśli?" },
+        { id: "pyt-jutro", text: "Co odłożyć, żeby jutro pisać lżej?" },
+      ],
+    }),
+  );
   return events.sort((a, b) => a.at.localeCompare(b.at));
 }
 

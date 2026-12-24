@@ -70,6 +70,60 @@ Interfejs i komunikaty są po polsku.
 - Dziennik: wpisy mają datę (`date`); widoki liczą się z niej, nie z daty utworzenia.
   Tekst może mieć też godzinę i miejsce pisania (`time`, `place`); wpisy jednego dnia
   układa godzina, a gdy jej brak — godzina, o której wpis powstał, w czasie urządzenia (`byEntryTime`).
+- Dziennik liczy `packages/core/src/journal.ts`: miejsca, losowy wpis, przegląd okresu, szablony wpisu i pytanie
+  na dziś. To czyste funkcje na podanych tekstach, wszystkie liczą z `Work.date`.
+- Miejsce wpisu jest wolnym tekstem. `placeKey` łączy pisownie różne tylko wielkością liter, polskimi znakami
+  i odstępami, a `placeCounts` pokazuje najczęstszą z nich. Wpisy z jednego miejsca to adres (`?miejsce=`
+  w `JournalScope`, `lib/router.ts`) i `worksAt`, nie zapytanie wyszukiwarki: `miejsce:` pasuje tam po fragmencie
+  nazwy („Hel” znalazłby też „Chełm”), a lista musi trafiać w dokładnie to miejsce. Filtr listy działa potem na
+  wpisach już zawężonych. Pole „Miejsce” w „Szczegółach tekstu” podpowiada używane miejsca w menu przy polu,
+  nie pod nim. Mapy nie ma celowo: geokodowanie i kafelki to wysyłanie miejsc autora na zewnątrz, a o tym
+  decyduje właściciel.
+- Losowy wpis (`randomEntry`) losuje spośród wpisów, które widać (filtr i miejsce zawężają także losowanie),
+  tylko z treścią. Ostatnio wylosowany pamięta urządzenie (`skryba.journal.random`), więc nie wraca dwa razy z rzędu.
+- Przegląd miesiąca i roku to strona (`…/przeglad/RRRR-MM` albo `RRRR`, pole `review` w `JournalScope`,
+  `views/JournalReview.tsx`), liczona przez `journalReview`. Otwiera się tylko dla okresów z wpisami
+  (`journalPeriods`), a strzałki przechodzą przez `replaceRoute`, żeby „wstecz” wychodziło z przeglądu, zamiast
+  cofać się okres po okresie. To przegląd wpisów: słowa napisane danego dnia i serie liczy `stats.ts`. Składanie
+  okresu z przeglądu podaje oknu składania `period`, a we wspólnym widoku także `mixed` (umowny zbiór „Dzienniki”,
+  z nazwą dziennika pod datą wpisu). Wyboru wpisów w takim wspólnym pliku urządzenie nie zapamiętuje: pamięć jest
+  pod nazwą zbioru, a umowna trafiłaby w zbiór, który naprawdę się tak nazywa.
+- Szablony wpisu i pytania na dziś to pola `templates` i `questions` w `shelf.set`: całe listy z identyfikatorami,
+  ograniczone w `validate` (`MAX_TEMPLATES`, `MAX_QUESTIONS` i sąsiednie stałe w `events.ts`). Lista zapisuje się
+  w całości, więc każdą zmianę autora nakłada się na listę z biblioteki w chwili zapisu (`withItem`, `withoutItem`,
+  `movedItem`), nie na tę sprzed otwarcia okna: inaczej zapis zdjąłby pozycję dodaną tymczasem na innym urządzeniu.
+  Okna (`views/JournalSetup.tsx`) należą do całej aplikacji (`Shell.journalSetup`) i idą za dziennikiem, któremu
+  inne urządzenie zmieniło nazwę (`shelfMovedTo`): zapis pod starą nazwą założyłby ten zbiór na nowo. Listy, których
+  druga strona nie ma w tej postaci, oddaje autorowi `journalWritings` (obok `shelfWritings` dla opisu i stron
+  książki): jako zapisek po odmowie serwera (`lostText` w `sync.ts`) i w pliku, gdy serwer wraca z innym dziennikiem
+  zdarzeń (`keepOrphans`); komunikat liczy wtedy pozycje list (`JournalWriting.count`), nie dzienniki. Kopia
+  biblioteki je niesie (`portable.ts`), a wgrywanie oddaje je tylko dziennikowi, który samo założyło.
+- Zbiór bez tekstów bywa więc niepusty. „Usuń zbiór” (`ShelfSettingsDialog` w `components/shelf.tsx`) pyta, zanim
+  usunie taki, który ma szablony, pytania albo strony dodatkowe książki, i mówi, ile ich zniknie; liczy to, co leży
+  w bibliotece, nie rodzaj zbioru, bo dziennik zmieniony w teczkę dalej je trzyma. To okno ma też drugie pytanie,
+  o porzucenie niezapisanych stron i okładki (`asking`); pytanie o usunięcie ma własny stan (`removing`).
+  To strażnik w interfejsie: `validate` dla `shelf.removed` zostaje,
+  jakie było, bo urządzenia mogą mieć to zdarzenie w kolejkach. „Cofnij” z komunikatu żyje dłużej niż okno i niż
+  dziennik: po dodaniu pytań nie zakłada na nowo dziennika, którego już nie ma (`undoAdded`), a po usunięciu
+  szablonu albo pytania oddaje tekst autora, więc dziennik zakłada.
+- Wpis z gotowym początkiem (szablon albo pytanie) zakłada `startEntry` w `views/NewEntry.tsx`. `work.created`
+  niesie wtedy `prefilled`, więc `apply` nie dopisuje tej treści do śladu pisania, a `NewWork.seed` mówi, gdzie
+  stanąć kursorem (`takeStart`, raz) i co powiedzieć, gdy autor wyjdzie, nic nie zmieniwszy. Taki wpis nie jest
+  pusty (`isBlankWork`) i nie znika sam: `dropIfUntouched` pokazuje komunikat z „Wyrzuć do kosza”, a kosz to
+  zwykłe `work.trashed` po sprawdzeniu, że treść dalej jest nietknięta. „Nowy wpis” bez szablonu działa jak dotąd.
+- Pytanie na dziś (`questionOfDay`) to reszta z dzielenia numeru dnia przez długość listy: po kolei, na każdym
+  urządzeniu to samo i bez niczego zapisanego na boku. Dodanie albo usunięcie pytania przesuwa więc kolejkę
+  i może zmienić dzisiejsze. „Inne pytanie” pamięta urządzenie, na jeden dzień (`lib/question.ts`). „Odpowiedz”
+  zakłada wpis z pytaniem jako cytatem, pustym wierszem i kursorem (`questionEntry`): cytat, bo składanie do pliku
+  zna go w każdej postaci. Odpowiedź rozpoznaje `answerTo` po cytacie na początku dzisiejszego wpisu, czyli po
+  brzmieniu pytania: poprawione pytanie albo zmieniony cytat zrywają to powiązanie i karta znów daje „Odpowiedz”.
+  Przykładowe pytania (`STARTER_QUESTIONS`) trafiają do dziennika tylko po naciśnięciu przycisku. Szablony i pytania
+  nie idą do Claude (nie ma ich w `filingContext`); gdyby miały iść, notka o prywatności zmienia się w tej samej zmianie.
+- Okno „Ustawienia zbioru” dziennika mieści się na telefonie 375×762 na styk (686 px z 694, które zostają nad
+  paskiem u dołu). Nowa pozycja w nim to pomiar w przeglądarce: podpowiedzi i wejścia do dalszych okien mają jeden
+  wiersz opisu albo siedzą w menu przy polu, zamiast dokładać wiersze pod nim. „Szczegóły tekstu” są już wyższe
+  niż ten ekran (1195 px treści w oknie o wysokości 701 px) i przewijają się w oknie; podpowiedź miejsc zostaje
+  w menu przy polu, żeby ich nie wydłużać.
 - Zapisek (`Capture`) czeka w „Zebranych”, aż stanie się tekstem albo dopiskiem.
   Po przepisaniu zdjęcia lub nagrania serwer dokłada propozycję (`capture.suggested`):
   datę i godzinę zapisane na kartce oraz zbiór i tytuł. Podpowiedź uczy się autora

@@ -1,70 +1,48 @@
-import { CalendarDays, CalendarRange, Check, ChevronLeft, ChevronRight, ListChecks, Plus, Rows3, Search } from "lucide-react";
+import { CalendarDays, CalendarRange, Check, ChevronLeft, ChevronRight, Dices, ListChecks, MapPin, Plus, Rows3, Search } from "lucide-react";
 import { useDeferredValue, useMemo, useState } from "react";
-import { type ShelfView, type Work, byEntryTime, excerpt, onThisDay, wordsOf } from "@skryba/core";
+import { type ShelfView, type Work, byEntryTime, excerpt, onThisDay, placeCounts, placeKey, randomEntry, wordsOf, worksAt } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useNarrow } from "@/hooks/use-media";
 import { cn } from "@/lib/utils";
 import { Page, PageHeader, SectionTitle } from "../components/bits.tsx";
 import { FilterNote, type Selection, SelectionBar, useSelection } from "../components/shelf.tsx";
-import { createWork, today } from "../lib/actions.ts";
+import { today } from "../lib/actions.ts";
 import { plural } from "../lib/history.ts";
 import { formatFullDate, formatMonth, formatNumber, formatWeekday, monthName, tintOf, titleOf } from "../lib/meta.ts";
-import { go, href } from "../lib/router.ts";
+import { type JournalScope, type Route, go, href } from "../lib/router.ts";
 import { filterWorks } from "../lib/search.ts";
 import { useShell } from "../shell/context.ts";
+import { PlaceChip, PlacesDialog } from "./JournalPlaces.tsx";
+import { JournalReviewView } from "./JournalReview.tsx";
+import { QuestionCards } from "./JournalQuestion.tsx";
+import { NewEntry } from "./NewEntry.tsx";
 import { ShelfActions } from "./ShelfActions.tsx";
 
 type View = "timeline" | "calendar";
 
 const VIEW_KEY = "skryba.journal.view";
+/** Ostatnio wylosowany wpis: zostaje na urządzeniu, żeby następne losowanie go pominęło. */
+const RANDOM_KEY = "skryba.journal.random";
+
+function lastDrawn(): string | null {
+  try {
+    return localStorage.getItem(RANDOM_KEY);
+  } catch {
+    return null;
+  }
+}
 const WEEKDAYS = ["pon", "wt", "śr", "czw", "pt", "sob", "nd"];
 
 /** Od najnowszego wpisu; wpisy bez daty na końcu. */
 function byDate(a: Work, b: Work): number {
   if (a.date === null || b.date === null) return a.date === b.date ? b.createdAt.localeCompare(a.createdAt) : a.date === null ? 1 : -1;
   return byEntryTime(b, a);
-}
-
-/**
- * Przycisk nowego wpisu; przy kilku dziennikach najpierw pyta, do którego. Bez `date` wpis dostaje
- * dzisiejszą datę z chwili kliknięcia: strona otwarta przed północą nie może datować go na wczoraj.
- */
-function NewEntry({ journals, current, date, variant = "default", label = "Nowy wpis" }: { journals: ShelfView[]; current: ShelfView | null; date?: string; variant?: "default" | "outline"; label?: string }) {
-  const create = (journal: string) => {
-    const id = createWork(journal, { date: date ?? today() });
-    if (id) go({ name: "work", workId: id });
-  };
-  const only = current ?? (journals.length === 1 ? journals[0] : undefined);
-  if (only) {
-    return (
-      <Button variant={variant} onClick={() => create(only.name)}>
-        <Plus data-icon="inline-start" /> {label}
-      </Button>
-    );
-  }
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant={variant}>
-          <Plus data-icon="inline-start" /> {label}
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="min-w-52">
-        <DropdownMenuLabel>W którym dzienniku?</DropdownMenuLabel>
-        {journals.map((journal) => (
-          <DropdownMenuItem key={journal.name} onSelect={() => create(journal.name)}>
-            <span className="size-2.5 rounded-full" style={{ background: tintOf(journal) }} aria-hidden /> {journal.name}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
 }
 
 function EntryRow({ work, tint, journal, selection }: { work: Work; tint: string; journal: string | null; selection: Selection }) {
@@ -112,7 +90,8 @@ function EntryRow({ work, tint, journal, selection }: { work: Work; tint: string
   );
 }
 
-function Timeline({ entries, tintFor, showJournal, selection }: { entries: Work[]; tintFor(work: Work): string; showJournal: boolean; selection: Selection }) {
+/** `review` daje adres przeglądu miesiąca; `null`, gdy lista jest zawężona i miesiąc na niej nie jest cały. */
+function Timeline({ entries, tintFor, showJournal, selection, review }: { entries: Work[]; tintFor(work: Work): string; showJournal: boolean; selection: Selection; review: ((period: string) => string) | null }) {
   const months = useMemo(() => {
     const groups: { key: string; works: Work[] }[] = [];
     for (const work of entries) {
@@ -147,6 +126,13 @@ function Timeline({ entries, tintFor, showJournal, selection }: { entries: Work[
               {selection.active && <Checkbox checked={ids.every((id) => selection.has(id))} onCheckedChange={() => selection.toggleMany(ids)} aria-label={`Zaznacz cały miesiąc: ${month.key ? formatMonth(month.key) : "bez daty"}`} />}
               <h2 className="text-sm font-semibold first-letter:uppercase">{month.key ? formatMonth(month.key) : "Bez daty"}</h2>
               <span className="text-xs text-muted-foreground">{plural(month.works.length, "wpis", "wpisy", "wpisów")}</span>
+              {month.key && review && !selection.active && (
+                <Button asChild variant="ghost" size="sm" className="ml-auto text-primary">
+                  <a href={review(month.key)} aria-label={`Przegląd miesiąca: ${formatMonth(month.key)}`}>
+                    Przegląd
+                  </a>
+                </Button>
+              )}
             </header>
             <div className="flex flex-col divide-y overflow-hidden rounded-xl border bg-card">
               {month.works.map((work) => (
@@ -167,7 +153,7 @@ function shiftMonth(month: string, delta: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
 }
 
-function Calendar({ entries, tintFor, showJournal, journals, current }: { entries: Work[]; tintFor(work: Work): string; showJournal: boolean; journals: ShelfView[]; current: ShelfView | null }) {
+function Calendar({ entries, tintFor, showJournal, journals, current, review }: { entries: Work[]; tintFor(work: Work): string; showJournal: boolean; journals: ShelfView[]; current: ShelfView | null; review: ((period: string) => string) | null }) {
   const now = today();
   const dated = useMemo(() => entries.filter((w) => w.date !== null), [entries]);
   const [month, setMonth] = useState(() => dated[0]?.date?.slice(0, 7) ?? now.slice(0, 7));
@@ -194,6 +180,9 @@ function Calendar({ entries, tintFor, showJournal, journals, current }: { entrie
   const days = new Date(year, monthIndex + 1, 0).getDate();
   const cells: (string | null)[] = [...Array<null>(lead).fill(null), ...Array.from({ length: days }, (_, i) => `${month}-${pad(i + 1)}`)];
   const chosen = day ? (byDay.get(day) ?? []) : [];
+  // Przegląd jest tylko dla okresów, w których są wpisy.
+  const reviewMonth = review && dated.some((w) => (w.date as string).startsWith(month)) ? review(month) : null;
+  const reviewYear = review && dated.some((w) => (w.date as string).startsWith(month.slice(0, 4))) ? review(month.slice(0, 4)) : null;
   const show = (next: string) => {
     setMonth(next);
     setDay(null);
@@ -273,6 +262,25 @@ function Calendar({ entries, tintFor, showJournal, journals, current }: { entrie
             );
           })}
         </div>
+        {(reviewMonth || reviewYear) && (
+          <p className="mt-3 flex flex-wrap items-center gap-1 border-t pt-2 text-xs text-muted-foreground">
+            <span className="mr-1">Przegląd:</span>
+            {reviewMonth && (
+              <Button asChild variant="ghost" size="sm" className="text-primary">
+                <a href={reviewMonth} aria-label={`Przegląd miesiąca: ${formatMonth(month)}`}>
+                  {formatMonth(month)}
+                </a>
+              </Button>
+            )}
+            {reviewYear && (
+              <Button asChild variant="ghost" size="sm" className="text-primary">
+                <a href={reviewYear} aria-label={`Przegląd roku ${year}`}>
+                  rok {year}
+                </a>
+              </Button>
+            )}
+          </p>
+        )}
       </div>
 
       {day && (
@@ -302,13 +310,21 @@ function Calendar({ entries, tintFor, showJournal, journals, current }: { entrie
   );
 }
 
-/** Jeden dziennik albo — gdy `current` jest puste — wpisy ze wszystkich dzienników. */
-export function JournalView({ shelves, current }: { shelves: ShelfView[]; current: ShelfView | null }) {
+/** Adres widoku dziennika: wspólny dla wszystkich dzienników albo jednego z nich. */
+export type JournalRoute = Extract<Route, { name: "journal" | "shelf" }>;
+
+/**
+ * Jeden dziennik albo — gdy `current` jest puste — wpisy ze wszystkich dzienników. `route` to adres, pod którym
+ * widok stoi: niesie miejsce, do którego lista jest zawężona, i z niego powstają odnośniki do tego samego widoku.
+ */
+export function JournalView({ shelves, current, route }: { shelves: ShelfView[]; current: ShelfView | null; route: JournalRoute }) {
   const shell = useShell();
   const narrow = useNarrow();
   const selection = useSelection();
   const journals = useMemo(() => shelves.filter((s) => s.kind === "journal"), [shelves]);
   const [query, setQuery] = useState("");
+  const [placesOpen, setPlacesOpen] = useState(false);
+  const here = (scope: JournalScope = {}): Route => (route.name === "shelf" ? { name: "shelf", shelf: route.shelf, ...scope } : { name: "journal", ...scope });
   const [view, setViewState] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === "calendar" ? "calendar" : "timeline"));
   const setView = (next: View) => {
     setViewState(next);
@@ -325,9 +341,27 @@ export function JournalView({ shelves, current }: { shelves: ShelfView[]; curren
   // biome-ignore lint/correctness/useExhaustiveDependencies: wpisy są zależnością, bo filtr ma nadążać za zmianami tekstów
   const filter = useMemo(() => filterWorks(deferred, names), [deferred, names, all]);
   const q = filter !== null;
-  const entries = useMemo(() => (filter ? all.filter((w) => filter.ids.has(w.id)) : [...all]).sort(byDate), [all, filter]);
+  // Miejsce z adresu zawęża listę przed filtrem: filtr szuka wtedy już tylko wśród wpisów z tego miejsca.
+  const places = useMemo(() => placeCounts(all), [all]);
+  const place = route.place ?? null;
+  const placed = useMemo(() => (place ? worksAt(all, place) : all), [all, place]);
+  // Nazwa tak, jak autor pisze ją najczęściej; adres może nieść inną pisownię albo miejsce, którego już nie ma.
+  const placeName = place ? (places.find((item) => item.key === placeKey(place))?.place ?? place) : null;
+  const entries = useMemo(() => (filter ? placed.filter((w) => filter.ids.has(w.id)) : [...placed]).sort(byDate), [placed, filter]);
   const now = today();
-  const memories = useMemo(() => (q ? [] : onThisDay(all, now)), [all, q, now]);
+  const memories = useMemo(() => (q || place ? [] : onThisDay(all, now)), [all, q, place, now]);
+  // Losuje się spośród wpisów, które widać: miejsce i filtr zawężają także losowanie.
+  const canDraw = useMemo(() => entries.some((w) => w.text.trim() !== ""), [entries]);
+  const draw = () => {
+    const drawn = randomEntry(entries, lastDrawn());
+    if (!drawn) return;
+    try {
+      localStorage.setItem(RANDOM_KEY, drawn.id);
+    } catch {
+      // Bez pamięci przeglądarki losowanie działa dalej, tylko może trafić dwa razy w ten sam wpis.
+    }
+    go({ name: "work", workId: drawn.id });
+  };
   const showJournal = !current && journals.length > 1;
 
   if (journals.length === 0) {
@@ -352,6 +386,10 @@ export function JournalView({ shelves, current }: { shelves: ShelfView[]; curren
     );
   }
 
+  if (route.review) return <JournalReviewView journals={journals} current={current} works={all} period={route.review} to={here} />;
+
+  // Przy zawężonej liście miesiąc nie jest na niej cały, więc nie prowadzi do przeglądu.
+  const review = q || place ? null : (period: string) => href(here({ review: period }));
   const dated = all.filter((w) => w.date !== null).map((w) => (w.date as string).slice(0, 4));
   const span = dated.length > 0 ? [dated.reduce((a, b) => (a < b ? a : b)), dated.reduce((a, b) => (a > b ? a : b))] : null;
   const stats = [plural(all.length, "wpis", "wpisy", "wpisów"), span ? (span[0] === span[1] ? span[0] : `${span[0]}–${span[1]}`) : null, `${formatNumber(all.reduce((sum, w) => sum + wordsOf(w), 0))} słów`].filter(Boolean).join(" · ");
@@ -403,6 +441,9 @@ export function JournalView({ shelves, current }: { shelves: ShelfView[]; curren
         )}
       </PageHeader>
 
+      {/* Pytanie dotyczy dzisiejszego pisania, nie przeglądania: znika, gdy lista jest zawężona albo zaznaczana. */}
+      {!q && !place && !selecting && <QuestionCards journals={current ? [current] : journals} showJournal={showJournal} />}
+
       {memories.length > 0 && !selecting && (
         <section className="flex flex-col gap-2 rounded-xl border border-primary/25 bg-primary-soft/40 p-3">
           <h2 className="px-1 text-sm font-semibold">Tego dnia w poprzednich latach</h2>
@@ -420,11 +461,18 @@ export function JournalView({ shelves, current }: { shelves: ShelfView[]; curren
       )}
 
       <div className="flex flex-wrap items-center gap-2">
-        <InputGroup className="min-w-48 flex-1 sm:min-w-[min(100%,20rem)]">
+        <InputGroup className="min-w-48 flex-1 sm:min-w-[min(100%,18rem)]">
           <InputGroupAddon>
             <Search />
           </InputGroupAddon>
           <InputGroupInput type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={narrow ? "Filtruj wpisy" : "Filtruj wpisy: słowo, tytuł, #etykieta"} aria-label="Filtruj wpisy" />
+          {/* Miejsca są drugim sposobem zawężenia listy, więc stoją w tym samym polu co filtr; na telefonie to jedyne
+              miejsce w wierszu, w którym mieści się jeszcze jeden przycisk o wysokości palca. */}
+          <InputGroupAddon align="inline-end" className="self-stretch border-l py-0 pr-0">
+            <InputGroupButton size="sm" className="mr-0 h-full rounded-l-none rounded-r-[calc(var(--radius-lg)-1px)] px-2.5 text-muted-foreground max-sm:w-10 max-sm:px-0 aria-pressed:text-primary" aria-label="Miejsca" aria-pressed={place !== null} onClick={() => setPlacesOpen(true)}>
+              <MapPin /> <span className="max-sm:hidden">Miejsca</span>
+            </InputGroupButton>
+          </InputGroupAddon>
         </InputGroup>
         <ToggleGroup type="single" variant="outline" value={selecting ? "timeline" : view} onValueChange={(value) => value && setView(value as View)} aria-label="Widok dziennika" disabled={selecting}>
           <ToggleGroupItem value="timeline" aria-label="Oś czasu">
@@ -434,12 +482,20 @@ export function JournalView({ shelves, current }: { shelves: ShelfView[]; curren
             <CalendarRange /> <span className="max-sm:hidden">Kalendarz</span>
           </ToggleGroupItem>
         </ToggleGroup>
+        {/* Sama ikona, także na szerokim ekranie: wiersz mieści wtedy filtr, widoki i „Zaznacz” bez łamania. */}
+        {!selecting && (
+          <Button variant="outline" size="icon" onClick={draw} disabled={!canDraw} aria-label="Losowy wpis" title={canDraw ? "Losowy wpis" : "Nie ma wpisu z treścią"}>
+            <Dices />
+          </Button>
+        )}
         {!current && !selecting && (
           <Button variant="outline" onClick={() => selection.start()}>
             <ListChecks data-icon="inline-start" /> Zaznacz
           </Button>
         )}
       </div>
+
+      {placeName !== null && <PlaceChip place={placeName} count={placed.length} clear={here()} />}
 
       <FilterNote query={query} filter={filter} onChange={setQuery} />
 
@@ -450,14 +506,24 @@ export function JournalView({ shelves, current }: { shelves: ShelfView[]; curren
       )}
 
       {entries.length === 0 ? (
-        <p className="rounded-xl border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">{q ? `Żaden wpis nie pasuje do „${query.trim()}”.` : "Ten dziennik jest jeszcze pusty. Zacznij od dzisiejszego wpisu."}</p>
+        <p className="rounded-xl border border-dashed px-4 py-8 text-center text-sm text-muted-foreground [overflow-wrap:anywhere]">
+          {placeName !== null && placed.length === 0
+            ? `Żaden wpis nie ma miejsca „${placeName}”.`
+            : q
+              ? placeName !== null
+                ? `Żaden wpis z miejsca „${placeName}” nie pasuje do „${query.trim()}”.`
+                : `Żaden wpis nie pasuje do „${query.trim()}”.`
+              : "Ten dziennik jest jeszcze pusty. Zacznij od dzisiejszego wpisu."}
+        </p>
       ) : view === "calendar" && !selecting ? (
-        <Calendar key={current?.name ?? ""} entries={entries} tintFor={tintFor} showJournal={showJournal} journals={journals} current={current} />
+        <Calendar key={current?.name ?? ""} entries={entries} tintFor={tintFor} showJournal={showJournal} journals={journals} current={current} review={review} />
       ) : (
-        <Timeline entries={entries} tintFor={tintFor} showJournal={showJournal} selection={selection} />
+        <Timeline entries={entries} tintFor={tintFor} showJournal={showJournal} selection={selection} review={review} />
       )}
 
       <SelectionBar selection={selection} visible={entries.map((w) => w.id)} from={current?.name} kind="journal" />
+
+      {placesOpen && <PlacesDialog places={places} chosen={place ? placeKey(place) : null} to={here} onClose={() => setPlacesOpen(false)} />}
     </Page>
   );
 }

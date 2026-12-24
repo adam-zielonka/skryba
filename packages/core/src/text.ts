@@ -81,6 +81,11 @@ export function rememberWords(work: { text: string }, count: number): void {
   counted.set(work, count);
 }
 
+/** Pytanie dziennika jednym wierszem: odstępy i łamania wiersza stają się jedną spacją, brzegi znikają. */
+export function questionLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
 /** Pierwsze zdanie lub dwa bez znaczników Markdown, do listy utworów. */
 export function excerpt(text: string, max = 140): string {
   const plain = text

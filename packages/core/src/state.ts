@@ -1,10 +1,10 @@
-import type { AnyDraftEvent, BlobRef, BookCover, CaptureKind, EventType, Origin, OutlineItem, ShelfGoal, ShelfKind, WorkLimit, WorkRole, WorkStatus } from "./events.ts";
+import type { AnyDraftEvent, BlobRef, BookCover, CaptureKind, EntryTemplate, EventType, JournalQuestion, Origin, OutlineItem, ShelfGoal, ShelfKind, WorkLimit, WorkRole, WorkStatus } from "./events.ts";
 import type { CardKind, TimelineItem } from "./events.ts";
 import { type AiPrefs, aiPrefsError, cleanAiPrefs } from "./assistant.ts";
 import { CARD_KINDS, MAX_ALIAS, MAX_ALIASES, cleanAliases, isAliasList } from "./cards.ts";
-import { CLIENT_EVENT_TYPES, COVER_MIMES } from "./events.ts";
+import { CLIENT_EVENT_TYPES, COVER_MIMES, MAX_QUESTIONS, MAX_QUESTION_TEXT, MAX_TEMPLATES, MAX_TEMPLATE_NAME, MAX_TEMPLATE_TEXT } from "./events.ts";
 import { BOOK_PAGES, BOOK_PAGE_LIMIT, BOOK_PAGE_NAME, type BookPages } from "./pages.ts";
-import { countWords, isBlankWork, isClockTime, isIsoDate, isIsoInstant, limitError, rememberWords, wordsOf } from "./text.ts";
+import { countWords, isBlankWork, isClockTime, isIsoDate, isIsoInstant, limitError, questionLine, rememberWords, wordsOf } from "./text.ts";
 import { MAX_TIMELINE, MAX_WHEN, cleanTimeline, onTimeline } from "./timeline.ts";
 
 export interface Work {
@@ -96,6 +96,10 @@ export interface Shelf extends BookPages {
   subtitle?: string;
   /** Okładka książki do pliku EPUB. */
   cover?: BookCover;
+  /** Szablony wpisu dziennika; pola nie ma, gdy lista jest pusta. */
+  templates?: EntryTemplate[];
+  /** Pytania dziennika, każde jednym wierszem; pola nie ma, gdy lista jest pusta. */
+  questions?: JournalQuestion[];
   createdAt: string;
 }
 
@@ -243,6 +247,20 @@ function isOptionalString(value: unknown, max: number): boolean {
   return value === undefined || isString(value, max);
 }
 
+/**
+ * Lista ustawień dziennika (szablony, pytania) taka, jaką da się bezpiecznie odtworzyć. `validate` pilnuje
+ * jej u wejścia, ale serwer sprzed tych pól przyjmował je bez sprawdzania, a `apply` odtwarza także jego
+ * dziennik zdarzeń: lista o złej postaci nie zmienia wtedy niczego, zamiast zatrzymać odtwarzanie.
+ */
+function settingsList<T extends { id: string }>(value: unknown, fields: readonly (keyof T & string)[]): T[] | null {
+  if (!Array.isArray(value)) return null;
+  for (const item of value) {
+    if (item === null || typeof item !== "object") return null;
+    if (fields.some((field) => typeof (item as Record<string, unknown>)[field] !== "string")) return null;
+  }
+  return value as T[];
+}
+
 /** Nazwa zbioru w tekście: może być pusta (tekst bez zbioru), ale nie może psuć rekordu zbiorów. */
 function isShelfName(value: unknown): value is string {
   return isString(value, MAX_TITLE) && !isInherited(value);
@@ -309,6 +327,7 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       if (p.place !== undefined && (typeof p.place !== "string" || p.place.length > MAX_TITLE)) return "Za długa nazwa miejsca.";
       if (p.card !== undefined && !CARD_KINDS.includes(p.card)) return "Nieznany rodzaj karty.";
       if (p.aliases !== undefined && !isAliasList(p.aliases)) return BAD_ALIASES;
+      if (p.prefilled !== undefined && typeof p.prefilled !== "boolean") return "Zły znacznik treści początkowej.";
       return null;
     }
     case "work.revised": {
@@ -382,6 +401,27 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       if (p.goal !== undefined && p.goal !== null) {
         if (typeof p.goal !== "object" || !Number.isFinite(p.goal.words) || p.goal.words <= 0) return "Zły cel.";
         if (p.goal.deadline !== null && !isIsoDate(p.goal.deadline)) return "Zły termin.";
+      }
+      if (p.templates !== undefined) {
+        if (!Array.isArray(p.templates)) return "Złe szablony wpisu.";
+        if (p.templates.length > MAX_TEMPLATES) return `Za dużo szablonów wpisu: dziennik mieści ich ${MAX_TEMPLATES}.`;
+        const ids = new Set<string>();
+        for (const item of p.templates) {
+          if (item === null || typeof item !== "object" || !isId(item.id) || ids.has(item.id)) return "Złe szablony wpisu.";
+          ids.add(item.id);
+          if (typeof item.name !== "string" || !item.name.trim() || item.name.length > MAX_TEMPLATE_NAME) return "Szablon wpisu nie ma nazwy albo ma za długą.";
+          if (typeof item.text !== "string" || item.text.length > MAX_TEMPLATE_TEXT) return "Szablon wpisu jest za długi.";
+        }
+      }
+      if (p.questions !== undefined) {
+        if (!Array.isArray(p.questions)) return "Złe pytania dziennika.";
+        if (p.questions.length > MAX_QUESTIONS) return `Za dużo pytań: dziennik mieści ich ${MAX_QUESTIONS}.`;
+        const ids = new Set<string>();
+        for (const item of p.questions) {
+          if (item === null || typeof item !== "object" || !isId(item.id) || ids.has(item.id)) return "Złe pytania dziennika.";
+          ids.add(item.id);
+          if (typeof item.text !== "string" || !item.text.trim() || item.text.length > MAX_QUESTION_TEXT) return "Pytanie dziennika jest puste albo za długie.";
+        }
       }
       return null;
     }
@@ -523,7 +563,10 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
       rememberWords(work, count);
       // Tekst założony z odpowiedzi Claude to nie pisanie autora: jego słowa nie wchodzą do śladu.
       // Poprawki przyjęte w edytorze (`work.revised` z tym samym pochodzeniem) liczą się jak dotąd.
-      const activity = p.origin === "ai" ? lib.activity : withActivity(lib, event, work.id, p.origin, count);
+      // Treść początkowa (szablon, pytanie na dziś) jest w tekście od początku, ale nikt jej teraz nie napisał:
+      // ślad dostaje zero słów, a następny zapis liczy się od niej, więc w statystykach zostaje tylko to,
+      // co autor dopisał.
+      const activity = p.origin === "ai" ? lib.activity : withActivity(lib, event, work.id, p.origin, p.prefilled === true ? 0 : count);
       return { ...lib, works: { ...lib.works, [work.id]: work }, activity };
     }
     case "work.revised": {
@@ -595,6 +638,16 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
       if (patch.cover !== undefined) {
         if (patch.cover === null) delete next.cover;
         else next.cover = patch.cover;
+      }
+      const templates = patch.templates === undefined ? null : settingsList<EntryTemplate>(patch.templates, ["id", "name", "text"]);
+      if (templates) {
+        if (templates.length === 0) delete next.templates;
+        else next.templates = templates.map((item) => ({ id: item.id, name: item.name.trim(), text: item.text }));
+      }
+      const questions = patch.questions === undefined ? null : settingsList<JournalQuestion>(patch.questions, ["id", "text"]);
+      if (questions) {
+        if (questions.length === 0) delete next.questions;
+        else next.questions = questions.map((item) => ({ id: item.id, text: questionLine(item.text) }));
       }
       return { ...lib, shelves: { ...lib.shelves, [name]: next } };
     }

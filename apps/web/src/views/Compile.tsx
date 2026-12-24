@@ -140,9 +140,10 @@ export function datedEntries(shelf: ShelfView): Work[] {
 
 /**
  * Wpisy dziennika z wybranego okresu po kolei, każdy pod swoją datą, z miesiącami albo latami jako częściami.
- * Wpis bez daty nie ma miejsca w tej kolejności, więc do pliku nie trafia.
+ * Wpis bez daty nie ma miejsca w tej kolejności, więc do pliku nie trafia. `mixed`: wpisy pochodzą
+ * z kilku dzienników (przegląd wspólnego widoku), więc każdy niesie pod datą nazwę swojego.
  */
-export function journalPieces(shelf: ShelfView, choice: JournalChoice): Piece[] {
+export function journalPieces(shelf: ShelfView, choice: JournalChoice, mixed = false): Piece[] {
   const pieces: Piece[] = [];
   let group = "";
   for (const work of datedEntries(shelf)) {
@@ -154,7 +155,7 @@ export function journalPieces(shelf: ShelfView, choice: JournalChoice): Piece[] 
       pieces.push({ type: "part", title: choice.group === "month" ? capitalized(formatMonth(date)) : key });
     }
     // Godzina i miejsce idą osobnym polem, nie Markdownem w treści: nazwa miejsca może mieć w sobie gwiazdkę.
-    const facts = choice.details ? whenAndWhere(work) : "";
+    const facts = [mixed ? work.shelf : "", choice.details ? whenAndWhere(work) : ""].filter(Boolean).join(" · ");
     const title = entryHeading(work);
     pieces.push(textPiece(work, title, { title, text: work.text, ...(facts ? { note: facts } : {}) }));
   }
@@ -162,8 +163,8 @@ export function journalPieces(shelf: ShelfView, choice: JournalChoice): Piece[] 
 }
 
 /** Dziennik jako materiał do złożenia, bez wpisów, które autor zostawił poza plikiem (`skip`). */
-export function journalSource(shelf: ShelfView, choice: JournalChoice, skip: ReadonlySet<string> = NONE): BookSource {
-  return { ...cover(shelf), chapters: chaptersOf(journalPieces(shelf, choice), skip) };
+export function journalSource(shelf: ShelfView, choice: JournalChoice, skip: ReadonlySet<string> = NONE, mixed = false): BookSource {
+  return { ...cover(shelf), chapters: chaptersOf(journalPieces(shelf, choice, mixed), skip) };
 }
 
 /** Nagłówek wpisu: pełna data, a po niej tytuł, gdy wpis go ma. */
@@ -240,7 +241,14 @@ export function workSource(work: Work, text: string, author?: string): BookSourc
 /** Co składamy: książkę z konspektu, dziennik z okresu, teczkę albo jeden tekst. */
 export type CompileTarget =
   | { kind: "book"; shelf: ShelfView; book: Manuscript }
-  | { kind: "journal"; shelf: ShelfView }
+  | {
+      kind: "journal";
+      shelf: ShelfView;
+      /** Okres, od którego okno zaczyna, zamiast całego dziennika: przegląd miesiąca albo roku składa swój okres. */
+      period?: { from: string; to: string; group?: JournalGroup };
+      /** `shelf` zbiera wpisy kilku dzienników: każdy wpis dostaje pod datą nazwę swojego. */
+      mixed?: boolean;
+    }
   | { kind: "collection"; shelf: ShelfView }
   | { kind: "work"; work: Work; /** Treść z edytora: może być nowsza niż w bibliotece. */ text: string; author?: string };
 
@@ -352,13 +360,18 @@ export function CompileDialog({ target, onClose }: { target: CompileTarget; onCl
   const [options, setOptions] = useState<CompileOptions>(() => initialOptions(kind));
   const [order, setOrder] = useState<CollectionOrder>("title");
   const entries = useMemo(() => (target.kind === "journal" ? datedEntries(target.shelf) : []), [target]);
-  const [journal, setJournal] = useState<JournalChoice>(() => ({
-    from: entries[0]?.date ?? "",
-    to: entries[entries.length - 1]?.date ?? "",
-    group: "none",
-    details: entries.some((work) => work.time || work.place),
-  }));
-  const shelf = target.kind === "work" ? null : target.shelf;
+  const [journal, setJournal] = useState<JournalChoice>(() => {
+    const period = target.kind === "journal" ? target.period : undefined;
+    return {
+      from: period?.from ?? entries[0]?.date ?? "",
+      to: period?.to ?? entries[entries.length - 1]?.date ?? "",
+      group: period?.group ?? "none",
+      details: entries.some((work) => work.time || work.place),
+    };
+  });
+  // Wspólny zbiór z przeglądu wszystkich dzienników nie istnieje w bibliotece: wybór tekstów zostaje w oknie,
+  // bo zapamiętany pod jego umowną nazwą trafiłby do zbioru, który naprawdę się tak nazywa.
+  const shelf = target.kind === "work" || (target.kind === "journal" && target.mixed) ? null : target.shelf;
   // To, co autor odznaczył poprzednim razem w tym zbiorze, zostaje odznaczone; nowe teksty wchodzą do pliku same.
   const [skipped, setSkipped] = useState<ReadonlySet<string>>(() => new Set(shelf ? skippedIn(shelf.name) : []));
   const [forgotten, setForgotten] = useState<Forgotten | null>(null);
@@ -372,7 +385,7 @@ export function CompileDialog({ target, onClose }: { target: CompileTarget; onCl
       case "book":
         return bookPieces(target.book);
       case "journal":
-        return journalPieces(target.shelf, journal);
+        return journalPieces(target.shelf, journal, target.mixed);
       case "collection":
         return collectionPieces(target.shelf, order);
       case "work":

@@ -42,6 +42,11 @@ export interface NewWork {
   role?: WorkRole;
   /** Karta postaci albo miejsca: notatka książki, która mówi, o kim albo o czym jest. */
   card?: CardKind;
+  /**
+   * Treść początkowa, którą autor sam wybrał (szablon wpisu, pytanie na dziś), a nie napisał: statystyki
+   * jej nie liczą, kursor staje w `cursor`, a o wpisie zostawionym bez zmian mówi komunikat `unchanged`.
+   */
+  seed?: { cursor: number; unchanged: string };
 }
 
 /**
@@ -51,13 +56,51 @@ export interface NewWork {
 const untouched = new Set<string>();
 
 /**
+ * Wpisy założone w tej karcie z treścią początkową (szablon, pytanie na dziś). Taki wpis ma treść, więc sam nie znika
+ * nigdy: reguła o pustym tekście go nie dotyczy. Zostawiony bez jednej zmiany dostaje tylko komunikat
+ * z działaniem „Wyrzuć do kosza”, a w koszu jest widoczny i da się go przywrócić.
+ */
+const seeded = new Map<string, { text: string; unchanged: string }>();
+
+/** Miejsca, w których ma stanąć kursor w tekstach założonych przed chwilą; każde służy raz. */
+const starts = new Map<string, number>();
+
+/** Gdzie zacząć pisanie w świeżo założonym tekście; `null`, gdy tekst otwiera się zwyczajnie. */
+export function takeStart(workId: string): number | null {
+  const start = starts.get(workId);
+  starts.delete(workId);
+  return start ?? null;
+}
+
+/** Tekst jest dokładnie tym, co autor dostał na początek: nic nie dopisał, nie nazwał, nie ma historii. */
+function unchangedSeed(workId: string, text: string): boolean {
+  const work = entryOf(sync().getState().library.works, workId);
+  return work !== undefined && !work.trashed && work.text === text && !work.title && work.revisionCount === 1;
+}
+
+/**
  * Po wyjściu z edytora: świeżo założony tekst, w którym nic nie powstało, trafia do kosza
  * (a kosz pustych utworów nie pokazuje). Ustawienia i statystyki otwarte nad tekstem to nie wyjście.
+ * Wpis z treścią początkową zostaje; gdy autor nic w nim nie zmienił, komunikat pozwala go wyrzucić jednym ruchem.
  */
 export function dropIfUntouched(workId: string): void {
-  if (!untouched.has(workId)) return;
+  if (!untouched.has(workId) && !seeded.has(workId)) return;
   const route = currentRoute();
   if (isOverlay(route) || (route.name === "work" && route.workId === workId)) return;
+  const seed = seeded.get(workId);
+  seeded.delete(workId);
+  if (seed) {
+    if (!unchangedSeed(workId, seed.text)) return;
+    sync().notify({
+      text: seed.unchanged,
+      action: {
+        label: "Wyrzuć do kosza",
+        // Komunikat wisi kilka sekund: wpis, w którym tymczasem coś powstało, zostaje.
+        run: () => void (unchangedSeed(workId, seed.text) ? act("work.trashed", { workId }) : sync().notify("W tym wpisie coś już powstało, więc zostaje.")),
+      },
+    });
+    return;
+  }
   untouched.delete(workId);
   const library = sync().getState().library;
   const work = entryOf(library.works, workId);
@@ -68,6 +111,8 @@ export function dropIfUntouched(workId: string): void {
 
 export function createWork(shelf: string, options: NewWork = {}): string | null {
   const workId = newId();
+  // Szablon z samych odstępów niczego do wpisu nie wnosi: taki wpis jest pusty i podlega regule o pustym.
+  const seed = options.seed && options.text?.trim() ? options.seed : null;
   const ok = act("work.created", {
     workId,
     revisionId: newId(),
@@ -78,8 +123,13 @@ export function createWork(shelf: string, options: NewWork = {}): string | null 
     origin: "editor",
     ...(options.role && options.role !== "manuscript" ? { role: options.role } : {}),
     ...(options.card ? { card: options.card } : {}),
+    ...(seed ? { prefilled: true } : {}),
   });
   if (ok && !options.title?.trim() && !options.text?.trim()) untouched.add(workId);
+  if (ok && seed) {
+    seeded.set(workId, { text: options.text ?? "", unchanged: seed.unchanged });
+    starts.set(workId, seed.cursor);
+  }
   return ok ? workId : null;
 }
 
