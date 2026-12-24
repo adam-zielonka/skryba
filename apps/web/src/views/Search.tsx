@@ -1,6 +1,6 @@
 import { ArrowUpRight, ChevronDown, ChevronUp, CircleQuestionMark, CornerDownLeft, FileText, Inbox as InboxIcon, Search, Sparkles, X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { type Highlighter, type Library, type LibraryAnswer, type Range, type SearchHit, type SearchSort, type ShelfKind, type ShelfView, excerpt, matchRanges, replaceWord, tagCounts } from "@skryba/core";
+import { type Highlighter, type Library, type Range, type SearchHit, type SearchSort, type ShelfKind, type ShelfView, excerpt, matchRanges, replaceWord, tagCounts } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Kbd } from "@/components/ui/kbd";
@@ -11,9 +11,11 @@ import { useMedia, useNarrow } from "@/hooks/use-media";
 import { cn } from "@/lib/utils";
 import { useAiBlocked } from "../components/AiPanels.tsx";
 import { BudgetNote } from "../components/budget.tsx";
+import { LibraryTalkCard } from "../components/LibraryTalk.tsx";
 import { Overlay } from "../components/Overlay.tsx";
-import { ErrorNote, Spinner, errorMessage } from "../components/ui.tsx";
+import { useHold } from "../lib/busy.ts";
 import { plural } from "../lib/history.ts";
+import { askLibraryTalk, useLibraryTalk } from "../lib/libraryTalk.ts";
 import { localStamp } from "../lib/media.ts";
 import { KIND_META, formatFullDate, titleOf } from "../lib/meta.ts";
 import { type Route, currentRoute, go, replaceRoute } from "../lib/router.ts";
@@ -90,8 +92,6 @@ function Syntax({ onPick }: { onPick(query: string): void }) {
   );
 }
 
-type Asked = { status: "loading"; question: string } | { status: "done"; question: string; reply: LibraryAnswer } | { status: "error"; question: string; message: string };
-
 interface Entry {
   hit: SearchHit;
   title: string;
@@ -114,7 +114,9 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
   const [limit, setLimit] = useState(PAGE);
   const [selected, setSelected] = useState(0);
   const [focusAt, setFocusAt] = useState<number | null>(null);
-  const [asked, setAsked] = useState<Asked | null>(null);
+  // Rozmowa z Claude o bibliotece żyje poza tym oknem: wraca po powrocie ze źródła, które otwarło tekst.
+  const talk = useLibraryTalk();
+  useHold(talk.pending !== null || talk.turns.length > 0 || talk.draft.trim() !== "");
   const [recent, setRecent] = useState(recentSearches);
   const [allLabels, setAllLabels] = useState(false);
   const wide = useMedia("(min-width: 1024px)");
@@ -225,24 +227,21 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
     list.current?.querySelector(`[data-index="${index}"]`)?.scrollIntoView?.({ block: "nearest" });
   };
 
-  const ask = async () => {
+  /** Zawężenie, z którym idzie pytanie do Claude: wybrany zbiór albo wszystkie zbiory wybranego rodzaju. */
+  const askScope = useMemo(() => (shelf ? [shelf] : scope), [shelf, scope]);
+  /** Pytanie z pola szukania zaczyna rozmowę od nowa; dopytuje się w polu pod odpowiedzią. */
+  const ask = () => {
     const question = query.trim();
-    if (!question || blocked || asked?.status === "loading") return;
+    if (!question || blocked || talk.pending !== null) return;
     rememberSearch(question);
     setRecent(recentSearches());
-    setAsked({ status: "loading", question });
-    try {
-      const reply = await sync().backend.askLibrary(question, shelf ? [shelf] : scope);
-      setAsked({ status: "done", question, reply });
-    } catch (error) {
-      setAsked({ status: "error", question, message: errorMessage(error) });
-    }
+    askLibraryTalk(question, askScope, true);
   };
 
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
-      void ask();
+      ask();
     } else if (event.key === "ArrowDown" && entries.length > 0) {
       event.preventDefault();
       pick(Math.min(selected + 1, entries.length - 1));
@@ -302,8 +301,8 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
               variant="ghost"
               size="icon"
               className="shrink-0 text-primary md:hidden"
-              onClick={() => void ask()}
-              disabled={!query.trim() || Boolean(blocked) || asked?.status === "loading"}
+              onClick={ask}
+              disabled={!query.trim() || Boolean(blocked) || talk.pending !== null}
               aria-label="Zapytaj Claude"
               title={blocked ?? "Claude odpowie na podstawie fragmentów znalezionych w bibliotece"}
             >
@@ -361,7 +360,7 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
               Też w koszu
             </Button>
             <span className="flex-1" />
-            <Button variant="outline" size="sm" onClick={() => void ask()} disabled={!query.trim() || Boolean(blocked) || asked?.status === "loading"} title={blocked ?? "Claude odpowie na podstawie fragmentów znalezionych w bibliotece"} className="shrink-0 max-md:hidden">
+            <Button variant="outline" size="sm" onClick={ask} disabled={!query.trim() || Boolean(blocked) || talk.pending !== null} title={blocked ?? "Claude odpowie na podstawie fragmentów znalezionych w bibliotece"} className="shrink-0 max-md:hidden">
               <Sparkles data-icon="inline-start" /> Zapytaj Claude
             </Button>
           </div>
@@ -372,47 +371,7 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
         <div className="flex min-h-0 flex-1">
           <div className={cn("flex min-h-0 w-full flex-col", wide && current && "lg:w-[27rem] lg:shrink-0 lg:border-r xl:w-[31rem]")}>
             <div className="min-h-0 flex-1 overflow-y-auto" data-testid="search-results">
-              {asked && (
-                <section className="m-3 flex flex-col gap-2.5 rounded-xl border bg-card p-3.5 md:mx-5" aria-live="polite" data-testid="search-answer">
-                  <div className="flex items-start gap-2">
-                    <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
-                    <p className="min-w-0 flex-1 text-sm font-medium">{asked.question}</p>
-                    <Button variant="ghost" size="icon-sm" className="-mt-1 -mr-1.5 shrink-0" onClick={() => setAsked(null)} aria-label="Zamknij odpowiedź">
-                      <X />
-                    </Button>
-                  </div>
-                  {asked.status === "loading" && <Spinner label="Claude szuka w bibliotece i czyta fragmenty…" />}
-                  {asked.status === "error" && <ErrorNote>{asked.message}</ErrorNote>}
-                  {asked.status === "done" && (
-                    <>
-                      <p className="text-sm leading-relaxed whitespace-pre-wrap">{asked.reply.answer}</p>
-                      {asked.reply.sources.length > 0 && (
-                        <ol className="flex flex-col gap-1">
-                          {asked.reply.sources.map((source, index) => {
-                            const quote = source.quote.replace(/["„”“]/g, " ").trim();
-                            return (
-                              // biome-ignore lint/suspicious/noArrayIndexKey: źródła odpowiedzi mają stałą kolejność
-                              <li key={index}>
-                                <button
-                                  type="button"
-                                  className="flex w-full flex-col gap-0.5 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
-                                  onClick={() => go({ name: "work", workId: source.workId, ...(quote ? { find: `"${quote}"` } : {}), at: source.at })}
-                                >
-                                  <span className="font-medium">
-                                    {titleOf(source)} <span className="font-normal text-muted-foreground">· {[source.shelf, source.date ? formatFullDate(source.date) : null].filter(Boolean).join(" · ")}</span>
-                                  </span>
-                                  {source.quote && <span className="line-clamp-2 font-serif text-muted-foreground italic">„{source.quote}”</span>}
-                                </button>
-                              </li>
-                            );
-                          })}
-                        </ol>
-                      )}
-                      {asked.reply.queries.length > 0 && <p className="text-xs text-muted-foreground">Claude szukał słów: {asked.reply.queries.join(", ")}.</p>}
-                    </>
-                  )}
-                </section>
-              )}
+              <LibraryTalkCard talk={talk} shelves={askScope} blocked={blocked} />
 
               {idle ? (
                 <div className="flex flex-col gap-5 px-3 py-4 md:px-5">
@@ -475,8 +434,9 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
                     </h2>
                     <p className="text-sm text-muted-foreground">
                       Gdy pamiętasz sens, a nie słowa, wpisz pytanie zwykłym zdaniem, na przykład „w którym wpisie była burza nad morzem?”. Claude dobierze słowa do
-                      szukania, przeczyta znalezione fragmenty i odpowie, wskazując miejsca w tekstach. Do Claude idzie pytanie i te fragmenty, nie cała
-                      biblioteka. Samo wyszukiwanie działa na tym urządzeniu i niczego nie wysyła.
+                      szukania, przeczyta znalezione fragmenty i odpowie, wskazując miejsca w tekstach. Pod odpowiedzią możesz dopytać albo zachować ją jako
+                      notatkę. Do Claude idzie pytanie i te fragmenty, a z dopytaniem także wcześniejsza część rozmowy; nigdy cała biblioteka. Samo wyszukiwanie
+                      działa na tym urządzeniu i niczego nie wysyła.
                     </p>
                   </section>
                 </div>

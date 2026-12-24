@@ -14,6 +14,95 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.21.0 — 2026-12-24
+
+Claude jako rozmówca i pomocnik przy porządkach: po odpowiedzi można dopytać, odpowiedź zachować
+jako notatkę, a o tytuł, streszczenie i etykiety poprosić jednym przyciskiem. Twojego tekstu Claude
+dalej nie pisze i nie zmienia: odpowiada, wskazuje i proponuje, a o wszystkim decydujesz Ty.
+
+### Nowe
+
+Zapytaj o tekst:
+
+- **Dopytanie.** Pod odpowiedzią możesz pytać dalej. Claude dostaje wtedy tekst w obecnej postaci
+  i wcześniejsze pytania z odpowiedziami, więc wystarcza krótkie „a w drugiej scenie?”. Rozmowa trwa,
+  dopóki tekst jest otwarty: zostaje po zamknięciu panelu, a gdy odpowiedź przyjdzie przy zamkniętym,
+  mówi o tym komunikat. „Nowa rozmowa” zaczyna od zera; poprzednią można jeszcze przywrócić.
+- Gdy zmienisz tekst między pytaniami, panel o tym mówi, a Claude trzyma się tego, co jest w tekście
+  teraz. Z bardzo długiej rozmowy idzie do Claude tylko jej koniec; panel pokazuje, od którego miejsca.
+- **„Zachowaj jako notatkę”** pod każdą odpowiedzią zakłada z niej nowy tekst. Przy rozdziale książki
+  notatka staje wśród notatek tej książki, przy tekście z teczki w tej samej teczce, a przy wpisie
+  dziennika wybierasz teczkę albo książkę, albo zakładasz nową teczkę. Tytułem jest Twoje pytanie,
+  a pierwszy wiersz mówi, że to odpowiedź Claude, z którego dnia i o który tekst pytano. Tych słów
+  statystyki nie liczą jako Twojego pisania, a historia tekstu podpisuje je „odpowiedź Claude”.
+  Po zachowaniu przycisk prowadzi do notatki, więc ta sama odpowiedź nie trafi do biblioteki dwa razy.
+
+Pytanie do całej biblioteki:
+
+- **Rozmowa zamiast jednego pytania.** Pod odpowiedzią jest pole dopytania. Każde dopytanie ma własne
+  szukanie: Claude najpierw układa do niego słowa, znając rozmowę (więc „a w drugim rozdziale?”
+  wystarczy), a potem odpowiada z fragmentów znalezionych teraz i z tych, na które wskazała
+  poprzednia odpowiedź. Cała biblioteka nadal nigdzie nie idzie.
+- Rozmowa zostaje po otwarciu źródła i powrocie do wyszukiwania. Pytanie wpisane w pole szukania
+  zaczyna nową, a poprzednią da się przywrócić, tak samo jak rozmowę zamkniętą przyciskiem.
+  Po przeładowaniu strony rozmowy już nie ma: to, do czego chcesz wrócić, zachowaj jako notatkę.
+- **Odpowiedź z biblioteki jako notatka** ma pod spodem źródła: tytuły tekstów, ich zbiory i cytaty,
+  które zgadzają się z tekstem słowo w słowo. Wybierasz teczkę albo książkę, w której ma leżeć.
+  Gdy taka notatka trafi później między fragmenty kolejnego pytania, Claude wie, że to jego
+  wcześniejsza odpowiedź, a nie Twoje słowa; lista źródeł też tak ją oznacza.
+
+Szczegóły tekstu:
+
+- **„Zaproponuj”**: Claude czyta tekst i proponuje tytuł, streszczenie w dwóch albo trzech zdaniach
+  i do pięciu etykiet, najpierw spośród tych, których już używasz (nowe są oznaczone). Propozycje
+  stają przy polach, każda z własnym przyciskiem. Pole, w którym coś już jest, zmienia się dopiero
+  po „Zastąp obecne” i da się to cofnąć; etykiety są tylko dopisywane. Do tekstu trafia wyłącznie
+  to, co wybierzesz i zapiszesz.
+- Okno ma teraz także pole „Tytuł”.
+- W Ustawieniach → Claude jest nowa grupa zadań „Opis tekstu”: do propozycji można wybrać inny model
+  i inną głębokość rozumowania niż do reszty.
+
+Wersja pokazowa:
+
+- Dopytania, zachowywanie odpowiedzi i propozycję opisu można wypróbować na przykładowych tekstach.
+  Odpowiedzi są przygotowane z góry.
+
+### Zmienione
+
+- **Co trafia do Claude.** Dopytanie niesie wcześniejsze pytania i odpowiedzi z tej samej rozmowy,
+  a w pytaniu do biblioteki także fragmenty, na które wskazała poprzednia odpowiedź. Propozycja opisu
+  wysyła otwarty tekst z jego tytułem i etykietami oraz nazwy etykiet używanych w bibliotece.
+  Opisuje to Ustawienia → O projekcie → Prywatność.
+- Tytuł, streszczenie i etykiety w „Szczegółach tekstu” pokazują zmianę z innego urządzenia, dopóki
+  ich nie ruszysz, a zapisują się tylko te pola, w których naprawdę coś zmienisz.
+- Aplikacja nie przeładowuje się sama po pobraniu nowej wersji, gdy czekasz na odpowiedź Claude,
+  masz przy tekście otwartą rozmowę albo rozmowę w otwartym oknie wyszukiwania.
+- Etykiety do dodania jednym naciśnięciem w „Szczegółach tekstu” są na telefonie wyższe: łatwiej
+  w nie trafić palcem.
+- Ostrzeżenie o miesięcznym progu wydatków (0.20.0) stoi także przy „Zaproponuj” w „Szczegółach
+  tekstu” i nad polem pytania przez całą rozmowę o tekście.
+
+### Dla prowadzących serwer
+
+- Wydanie nie dodaje nowych typów zdarzeń ani pól. Notatka z odpowiedzi to zwykłe `work.created`
+  z pochodzeniem `ai`, które dziennik zna od dawna; nowe jest to, że słowa tak założonego tekstu nie
+  wchodzą do śladu pisania. Urządzenia pobierają po aktualizacji świeżą migawkę, raz. Powrót do
+  poprzedniej wersji jest bezpieczny: notatki zostają zwykłymi tekstami, a starsza wersja policzy
+  ich słowa w statystykach jako „Poprawki Claude”.
+- Wybór modelu ma nową grupę zadań `describe` („Opis tekstu”). Serwer sprzed tego wydania odrzuci
+  zmianę ustawień Claude, która ją wymienia: wybór dla tej grupy albo przejście na „osobno dla zadań”
+  przy ustawionym wspólnym modelu, zrobione w nowszej aplikacji. Taką zmianę zapisaną już w dzienniku
+  odtworzy bez błędu, pomijając nieznaną grupę. Po cofnięciu serwera przeładuj aplikację na urządzeniach.
+- Nowe wejście `POST /api/ai/describe`. `POST /api/ai/ask` i `POST /api/ai/library` przyjmują
+  wcześniejszą część rozmowy (`history`) i oddają, ile z niej uwzględniły (`earlier`). Starszy serwer
+  pomija `history` i odpowiada bez rozmowy, a aplikacja mówi o tym pod odpowiedzią; na propozycję
+  opisu odpowiada, że nie ma takiego adresu, i okno szczegółów mówi wtedy, że serwer działa
+  w starszej wersji.
+- Zużycie: propozycja opisu zapisuje się jako `ai.used` z rodzajem „opis”, dopytania pod
+  dotychczasowymi rodzajami („pytanie”, „biblioteka”). Dopytanie kosztuje więcej niż pierwsze
+  pytanie, bo niesie rozmowę: najwyżej 10 ostatnich wymian i 40 000 znaków przy pytaniu o tekst,
+  6 wymian i 12 000 znaków przy pytaniu do biblioteki. Pytanie do biblioteki to nadal dwa wywołania.
+
 ## 0.20.0 — 2026-12-24
 
 Statystyki i cele: tydzień i miesiąc obok dnia, dni wolne, limit długości tekstu, próg wydatków

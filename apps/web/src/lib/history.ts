@@ -47,8 +47,19 @@ const ORIGIN_LABEL: Record<Origin, string> = {
   restore: "przywrócenie",
 };
 
-export function originLabel(origin: Origin): string {
-  return ORIGIN_LABEL[origin];
+/**
+ * Skąd wzięła się wersja. Tekst założony z pochodzeniem „ai” to odpowiedź Claude zachowana jako notatka,
+ * a nie poprawki przyjęte w edytorze: `first` mówi, że to wersja, od której tekst się zaczął.
+ */
+export function originLabel(origin: Origin, first = false): string {
+  return first && origin === "ai" ? "odpowiedź Claude" : ORIGIN_LABEL[origin];
+}
+
+/** Wersja, od której tekst się zaczął: ta o najniższym numerze zdarzenia, bez względu na zegary urządzeń. */
+export function firstRevision(revisions: readonly RevisionMeta[]): string | null {
+  let first: RevisionMeta | null = null;
+  for (const revision of revisions) if (!first || revision.seq < first.seq) first = revision;
+  return first?.id ?? null;
 }
 
 const dateFormat = new Intl.DateTimeFormat("pl-PL", { day: "numeric", month: "long", year: "numeric" });

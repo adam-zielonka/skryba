@@ -124,7 +124,7 @@ async function reloadNow(env: UpdateEnv): Promise<void> {
     text:
       outcome === "unsaved"
         ? "Zmian, które czekają na wysłanie, nie udało się zapisać na tym urządzeniu, więc przeładowanie by je zgubiło. Poczekaj, aż wyjdą na serwer, a potem wybierz „Przeładuj”."
-        : "Masz coś w toku: niezapisany tekst, otwarty zapisek albo nagranie. Dokończ to, a potem wybierz „Przeładuj”.",
+        : "Masz coś w toku: niezapisany tekst, otwarty zapisek, nagranie albo rozmowę z Claude. Dokończ to, a potem wybierz „Przeładuj”.",
   });
 }
 

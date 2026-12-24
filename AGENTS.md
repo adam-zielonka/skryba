@@ -173,7 +173,9 @@ Interfejs i komunikaty są po polsku.
   komunikaty o tej samej treści niosą co innego (każdy własny plik do zapisania) — pole `key`.
   Kolejka, która po cichu nie wychodzi, wygląda jak zapisana praca, więc autor dowiaduje się, gdy
   serwer trzy razy z rzędu odpowiada błędem na wysyłkę (`countRefusal`) albo odpowiada, a nie
-  otwiera kanału na żywo (`blocked` w `Backend.connect`).
+  otwiera kanału na żywo (`blocked` w `Backend.connect`). Narzędzie ze stopką (`footer` w `Panel`,
+  na przykład pole pytania w „Zapytaj”) podaje jej wysokość w `--panel-footer`, a komunikat staje nad
+  nią, zamiast zakrywać pole, w którym autor pisze (`App.tsx`).
 - Autor ma coś w toku (niezapisany akapit, otwarty zapisek, nagranie): zgłasza to `hold` albo
   `useHold` z `apps/web/src/lib/busy.ts`. Aplikacja nie przeładowuje się sama, dopóki `isBusy()`.
 - Model i głębokość rozumowania Claude wybiera autor (`prefs.set` z polem `ai`, raz dla wszystkich
@@ -216,7 +218,47 @@ Interfejs i komunikaty są po polsku.
 - Pytanie do całej biblioteki (`apps/server/src/library.ts`) to dwa wywołania Claude: najpierw słowa
   do szukania, potem odpowiedź z fragmentów, które wybrała ta sama wyszukiwarka (`findPassages`).
   Do Claude idą tylko te fragmenty, nigdy cała biblioteka. Cytat ze źródła jest sprawdzany w tekście
-  (`locateQuote`); niedosłowny znika, zostaje wskazanie miejsca.
+  (`locateQuote`); niedosłowny znika, zostaje wskazanie miejsca. Dopytanie przechodzi przez oba wywołania
+  od nowa: pierwsze dostaje rozmowę, żeby ułożyć słowa do pytania, które samo ich nie niesie („a w drugim
+  rozdziale?”), a do fragmentów znalezionych teraz serwer dokłada te spod miejsc, na które wskazała
+  poprzednia odpowiedź (`carry`). Urządzenie przysyła tylko te miejsca (`workId`, `at`); fragmenty serwer
+  wycina sam, ze swojej biblioteki i w granicach zawężenia do zbiorów.
+- Rozmowa z Claude (`packages/core/src/conversation.ts`). API niczego nie pamięta, więc dopytanie niesie
+  wcześniejsze pytania i odpowiedzi. `conversationWindow` wybiera z nich koniec, który mieści się w limicie,
+  tak samo na urządzeniu (które mówi autorowi, od którego miejsca Claude rozmowy już nie dostaje) i na
+  serwerze (który nie ufa temu, co przyszło). Odpowiedź oddaje w `earlier`, ile wymian serwer uwzględnił:
+  serwer sprzed dopytań tego pola nie zna i aplikacja mówi wtedy pod odpowiedzią, że rozmowa nie została
+  uwzględniona. Przy pytaniu o tekst rozmowa to kolejne wiadomości, tekst idzie zawsze w obecnej postaci,
+  a polecenie systemowe jest to samo dla pierwszego pytania i dla dopytań. Rozmowę o tekście trzyma
+  `useAskTalk` w `WorkView` (żyje, dopóki tekst jest otwarty, także przy zamkniętym panelu), a rozmowę
+  z biblioteką `lib/libraryTalk.ts` poza drzewem widoków (żyje do przeładowania strony, więc zostaje po
+  otwarciu źródła). Obie pamiętają jedną zastąpioną rozmowę do przywrócenia i zgłaszają zajętość.
+  Odpowiedź, na którą nikt już nie czeka, przepada; pusta odpowiedź jest błędem, nie odpowiedzią.
+  Klawisze z karty rozmowy w wyszukiwarce nie wychodzą do widoku wyszukiwania (`keepKeys`
+  w `components/LibraryTalk.tsx`), także z okna otwartego z tej karty: zdarzenia Reacta idą przez
+  portal do przodków, więc Ctrl+Enter w oknie zadałby nowe pytanie pod spodem.
+- Odpowiedź Claude jako notatka (`apps/web/src/lib/keep.ts`, `components/KeepAnswer.tsx`): `work.created`
+  z pochodzeniem `ai` i polem `source` równym `KEPT_ANSWER_SOURCE`. Tekst założony z pochodzeniem `ai`
+  nie zostawia śladu pisania (`apply`), więc statystyki nie liczą słów Claude jako pisania autora;
+  poprawka przyjęta z korekty (`work.revised` z `ai`) liczy się jak dotąd. Notatka mówi w pierwszym
+  wierszu, czyje to słowa, a historia podpisuje jej pierwszą wersję „odpowiedź Claude” (`originLabel`).
+  To, czy odpowiedź jest zachowana, liczy się z biblioteki (tekst o tym identyfikatorze istnieje poza
+  koszem), nie z pamięci panelu: notatkę odrzuconą przez serwer albo wyrzuconą da się zachować znowu.
+  Zachowana odpowiedź jest zwykłym tekstem, więc wyszukiwarka ją znajduje: fragment z niej idzie do
+  Claude oznaczony (`Passage.kept`, dopisek `rodzaj` we fragmencie), a lista źródeł mówi to autorowi.
+- Propozycja opisu tekstu (`packages/core/src/proposal.ts`, `Ai.describe`, `components/Proposal.tsx`):
+  jedno wywołanie oddaje tytuł, streszczenie i etykiety, a `cleanProposal` porządkuje je tak samo na
+  serwerze i w wersji pokazowej (pisownia etykiet biblioteki, bez tych, które tekst już ma, najwyżej pięć).
+  Nazwy etykiet biblioteki i rodzaj zbioru serwer liczy sam; urządzenie przysyła tylko tekst z edytora.
+  Propozycja niczego nie zmienia: staje przy polach „Szczegółów tekstu”, a pole zmienia dopiero naciśnięcie
+  autora i dopiero „Zapisz” trafia do biblioteki. Pole z treścią propozycja może tylko jawnie zastąpić,
+  etykiety tylko dopisuje. Tytuł, streszczenie i etykiety idą w oknie za biblioteką, dopóki autor ich nie
+  ruszy (`useFollowing` w `WorkView.tsx`), a zapisują się tylko wtedy, gdy różnią się od tego, co miał
+  przed sobą, zaczynając: zmiana z innego urządzenia nie ginie pod polem, którego autor nie zmienił.
+- Testy wywołań Claude nie dotykają prawdziwego API. W aplikacji odpowiedzi na pytania o tekst podstawia
+  `fakeClaude` z `apps/web/test/harness.tsx`; testy serwera stawiają API Anthropic na niby
+  (`apps/server/test/claude.ts`) i widzą całe żądanie, które SDK wysyła do Claude: polecenia, wiadomości
+  i wymagany kształt odpowiedzi.
 - Ustawienia są dwojakie: wspólne dla urządzeń (zdarzenie `prefs.set`, np. dzienny cel)
   i lokalne dla urządzenia (`apps/web/src/lib/prefs.ts`: paleta, skład tekstu w edytorze, godzina
   przypomnienia). Lokalne czyta się z pamięci przeglądarki raz, przy wczytaniu modułu (`read`), i ten
@@ -385,6 +427,10 @@ Interfejs i komunikaty są po polsku.
   zapisek, Zebrane. Nie „utwór”, „półka” ani „skrzynka” w nowych napisach.
 - W repozytorium nie ma prawdziwych tekstów ani adresów. Testy i wersja pokazowa
   korzystają wyłącznie z wymyślonych przykładów.
+- Claude nie pisze tekstu za autora. Odpowiada na pytania, wskazuje miejsca i proponuje opis (tytuł,
+  streszczenie, etykiety), który autor przyjmuje albo pomija. Nic od Claude nie trafia do treści tekstu
+  ani do jego opisu bez działania autora, które znaczy dokładnie to; słowa Claude zachowane w bibliotece
+  są podpisane i nie liczą się jako pisanie autora.
 - Wywołania Claude idą przez oficjalny SDK w `apps/server/src/ai.ts`; każde
   zużycie jest zapisywane zdarzeniem `ai.used`.
 - Co i kiedy trafia do Claude, mówi autorowi grupa „Prywatność” w Ustawieniach → O projekcie

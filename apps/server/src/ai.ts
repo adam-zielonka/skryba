@@ -1,11 +1,12 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { type AiEffort, type AiTask, aiChoice, isIsoDate } from "@skryba/core";
+import { type AiEffort, type AiTask, type DetailsProposal, type ShelfKind, aiChoice, cleanProposal, conversationWindow, isIsoDate } from "@skryba/core";
 import type {
   AskResult,
   CoherenceResult,
   DefinitionResult,
+  Exchange,
   Passage,
   ProofreadResult,
   Work,
@@ -65,6 +66,15 @@ export class AiTruncated extends AiError {
 }
 
 const VOICE = "Głos, rytm i dobór słów są jego — nie wygładzaj ich i nie przepisuj zdań po swojemu.";
+
+/**
+ * Wcześniejsza część rozmowy z całą biblioteką jako jeden blok. Idzie w treści wiadomości, nie jako osobne
+ * tury: każde pytanie ma własne, na nowo ponumerowane fragmenty, a dawna odpowiedź nie jest dla nowej źródłem.
+ */
+function talkBlock(history: readonly Exchange[]): string {
+  const turns = history.map((exchange) => `<pytanie>\n${exchange.question}\n</pytanie>\n<odpowiedź>\n${exchange.answer}\n</odpowiedź>`);
+  return `<rozmowa>\n${turns.join("\n")}\n</rozmowa>`;
+}
 
 const Suggestions = z.object({
   suggestions: z.array(
@@ -127,6 +137,15 @@ const Filing = z.object({
   title: z.string(),
   reason: z.string(),
 });
+
+const Details = z.object({
+  title: z.string(),
+  synopsis: z.string(),
+  tags: z.array(z.string()),
+});
+
+/** Czym jest tekst w swoim zbiorze: od tego zależy, jaki tytuł do niego pasuje. */
+const DESCRIBED_AS: Record<ShelfKind, string> = { book: "rozdział książki", journal: "wpis w dzienniku", collection: "tekst w teczce" };
 
 /** Zbiór w skrócie: tyle, ile trzeba, żeby dobrać miejsce dla zapisku. */
 export interface ShelfBrief {
@@ -192,6 +211,11 @@ interface CallOptions<S extends z.ZodType> {
   schema: S;
   system: Anthropic.Beta.BetaTextBlockParam[];
   content: Anthropic.Beta.BetaContentBlockParam[];
+  /**
+   * Dalszy ciąg rozmowy po pierwszej wiadomości (`content`): na przemian odpowiedź i następne pytanie,
+   * na końcu pytanie, na które Claude ma teraz odpowiedzieć.
+   */
+  thread?: Anthropic.Beta.BetaMessageParam[];
   /** Grupa zadań z ustawień autora: z niej wynika model i głębokość rozumowania. */
   task: AiTask;
   workId?: string;
@@ -307,7 +331,7 @@ export class Ai {
           fallbacks: "default",
           output_config: { effort, format: { type: format.type, schema: format.schema } },
           system: options.system,
-          messages: [{ role: "user", content: options.content }],
+          messages: [{ role: "user", content: options.content }, ...(options.thread ?? [])],
         })
         .finalMessage();
     } catch (error) {
@@ -455,8 +479,24 @@ czy całość się trzyma. Jeśli nie ma zastrzeżeń, zwróć pustą listę i p
     });
   }
 
-  /** Dowolne pytanie autora o własny tekst. */
-  async ask(work: Work, text: string, question: string): Promise<AskResult> {
+  /**
+   * Pytanie autora o własny tekst. `history` to wcześniejsze pytania i odpowiedzi tej samej rozmowy:
+   * idą jako kolejne wiadomości, a tekst zawsze w obecnej postaci, na samym początku.
+   */
+  async ask(work: Work, text: string, question: string, history: Exchange[] = []): Promise<AskResult> {
+    const earlier = conversationWindow(history).kept;
+    // Odpowiedź wraca do Claude w tej postaci, w jakiej ją napisał: jako obiekt z polem „answer”.
+    const thread: Anthropic.Beta.BetaMessageParam[] = earlier.flatMap((exchange, index) => {
+      const last = index === earlier.length - 1;
+      return [
+        { role: "assistant" as const, content: [{ type: "text" as const, text: JSON.stringify({ answer: exchange.answer }) }] },
+        {
+          role: "user" as const,
+          // Znacznik przy ostatnim pytaniu: następne dopytanie przeczyta z pamięci podręcznej całą rozmowę do tego miejsca.
+          content: [{ type: "text" as const, text: earlier[index + 1]?.question ?? question, ...(last ? { cache_control: { type: "ephemeral" as const } } : {}) }],
+        },
+      ];
+    });
     const result = await this.call({
       kind: "pytanie",
       schema: z.object({ answer: z.string() }),
@@ -467,22 +507,72 @@ czy całość się trzyma. Jeśli nie ma zastrzeżeń, zwróć pustą listę i p
           type: "text",
           text: `Pomagasz autorowi w pracy nad jego własnym tekstem. ${this.author} Odpowiadaj po polsku, \
 konkretnie, odwołując się do cytatów z tekstu. Gdy autor prosi o pomysły, podaj kilka różnych kierunków \
-zamiast gotowego akapitu, chyba że wprost poprosi o propozycję zdań.`,
+zamiast gotowego akapitu, chyba że wprost poprosi o propozycję zdań.
+
+Rozmowa może mieć dalszy ciąg: autor dopytuje wtedy o to, co padło we wcześniejszych pytaniach i odpowiedziach. \
+Tekst w znaczniku <utwór> jest zawsze jego obecną postacią. Autor mógł go zmienić po wcześniejszych pytaniach, \
+więc gdy wcześniejsza odpowiedź nie zgadza się już z tekstem, trzymaj się tekstu i wspomnij o tym jednym zdaniem.`,
         },
       ],
       content: [
         { type: "text", text: `Tytuł: ${work.title}\n\n<utwór>\n${text}\n</utwór>`, cache_control: { type: "ephemeral" } },
-        { type: "text", text: question },
+        { type: "text", text: earlier[0]?.question ?? question },
+      ],
+      thread,
+    });
+    return { answer: result.answer, earlier: earlier.length };
+  }
+
+  /**
+   * Propozycja opisu tekstu: tytuł, streszczenie i etykiety, które autor przyjmie albo pominie w „Szczegółach
+   * tekstu”. Oprócz tekstu idą nazwy etykiet, których biblioteka już używa (`labels`), żeby propozycja trzymała
+   * się słownika autora zamiast mnożyć nazwy tej samej rzeczy.
+   */
+  async describe(work: Work, text: string, kind: ShelfKind | null, labels: readonly string[]): Promise<DetailsProposal> {
+    const result = await this.call({
+      kind: "opis",
+      schema: Details,
+      task: "describe",
+      workId: work.id,
+      system: [
+        {
+          type: "text",
+          text: `Autor porządkuje własny tekst i prosi o propozycję opisu: tytułu, streszczenia i etykiet. To propozycje, \
+które sam przyjmie, poprawi albo pominie; treści tekstu nikt nie zmienia. Pisz po polsku.
+
+„title”: krótki tytuł, najwyżej kilka słów, taki, jaki autor mógłby nadać sam. Ma nazywać to, o czym jest tekst, \
+słowami z tekstu albo im bliskimi, bez efektu ponad treść, bez cudzysłowu i bez kropki na końcu. Jeśli tekst ma już \
+tytuł, a lepszego nie widzisz, powtórz obecny.
+
+„synopsis”: dwa albo trzy zdania o tym, co jest w tekście: kto, gdzie, co się dzieje, o czym mowa. Rzeczowo, w czasie \
+teraźniejszym, bez ocen, bez zwrotów do autora i bez wstępów w rodzaju „tekst opowiada o”. Streszczenie służy autorowi \
+do rozpoznania tekstu na liście, więc ma mówić, co w nim jest, także jak się kończy, a nie zachęcać do czytania. \
+Niczego nie dopowiadaj ponad to, co napisane. Gdy tekst jest pisany w pierwszej osobie, nie zgaduj płci piszącego: \
+pisz o tym, co się dzieje („Sen o…”, „Rozmowa z…”, „Dzień w…”).
+
+„tags”: od zera do pięciu etykiet, po których autor odnajdzie ten tekst wśród innych: tematy, osoby, miejsca, motywy. \
+Najpierw wybieraj z listy etykiet, których autor już używa, i przepisuj je znak w znak. Nową etykietę proponuj tylko \
+wtedy, gdy żadna z listy nie pasuje, a rzecz jest w tekście wyraźna: jedno albo dwa słowa w mianowniku, małymi \
+literami (nazwy własne wielką), bez znaku # i bez przecinków. Etykiet, które tekst już ma, nie powtarzaj. Lepiej dwie \
+trafne niż pięć na siłę; lista może być pusta.`,
+        },
+      ],
+      content: [
+        { type: "text", text: labels.length > 0 ? `Etykiety, których autor już używa, od najczęstszej:\n${labels.join(", ")}` : "Autor nie używa jeszcze żadnych etykiet." },
+        {
+          type: "text",
+          text: `To ${kind ? DESCRIBED_AS[kind] : "tekst"}.\nObecny tytuł: ${work.title.trim() || "(brak)"}\nEtykiety, które tekst już ma: ${work.tags.length > 0 ? work.tags.join(", ") : "(brak)"}\n\n<utwór>\n${text}\n</utwór>`,
+        },
       ],
     });
-    return result;
+    return cleanProposal(result, labels, work.tags);
   }
 
   /**
    * Pytanie do całej biblioteki, krok pierwszy: słowa, którymi warto ją przeszukać. Wyszukiwarka
    * zna odmianę, ale nie zna synonimów, więc Claude dopowiada, jak autor mógł to nazwać.
    */
-  async libraryQueries(question: string): Promise<string[]> {
+  async libraryQueries(question: string, history: readonly Exchange[] = []): Promise<string[]> {
     const result = await this.call({
       kind: "biblioteka",
       schema: LibraryQueries,
@@ -498,20 +588,28 @@ synonimów ani znaczeń.
 Podaj od 3 do 6 krótkich zapytań, po 1–4 słowa w formie podstawowej, które razem obejmą to, o co pyta autor: \
 najważniejsze słowa z pytania, ich synonimy i słowa bliskoznaczne oraz konkretne rzeczowniki i czasowniki, \
 które mogły paść w takim tekście. Pomiń słowa pytające i ogólniki („gdzie”, „kiedy”, „pisałem”, „tekst”, „wpis”). \
-Nie używaj cudzysłowów ani znaków specjalnych.`,
+Nie używaj cudzysłowów ani znaków specjalnych.
+
+Pytanie bywa dalszym ciągiem rozmowy: wtedy przed nim, w znaczniku <rozmowa>, są wcześniejsze pytania autora \
+i odpowiedzi, które dostał. Zapytania układaj do nowego pytania. To, czego ono nie mówi wprost („a w drugim \
+rozdziale?”, „a ona?”, „kiedy to było?”), dopowiedz z rozmowy konkretnymi słowami: imionami, tytułami, rzeczami, \
+o które chodziło. Nie szukaj ponownie wszystkiego, o czym była rozmowa, tylko tego, o co autor pyta teraz.`,
         },
       ],
-      content: [{ type: "text", text: question }],
+      content: history.length > 0 ? [{ type: "text", text: talkBlock(history) }, { type: "text", text: `Nowe pytanie autora: ${question}` }] : [{ type: "text", text: question }],
     });
     return result.queries.map((query) => query.trim()).filter(Boolean).slice(0, 8);
   }
 
-  /** Pytanie do całej biblioteki, krok drugi: odpowiedź oparta wyłącznie na znalezionych fragmentach. */
-  libraryAnswer(question: string, passages: Passage[]): Promise<z.infer<typeof LibraryReply>> {
+  /**
+   * Pytanie do całej biblioteki, krok drugi: odpowiedź oparta wyłącznie na znalezionych fragmentach.
+   * Wcześniejsza rozmowa mówi tylko, do czego pytanie nawiązuje; źródłem są zawsze fragmenty podane teraz.
+   */
+  libraryAnswer(question: string, passages: Passage[], history: readonly Exchange[] = []): Promise<z.infer<typeof LibraryReply>> {
     const material = passages
       .map(
         (passage, index) =>
-          `<fragment nr="${index + 1}" tytuł="${passage.title || "bez tytułu"}" zbiór="${passage.shelf}"${passage.date ? ` data="${passage.date}"` : ""}>\n${passage.text}\n</fragment>`,
+          `<fragment nr="${index + 1}" tytuł="${passage.title || "bez tytułu"}" zbiór="${passage.shelf}"${passage.date ? ` data="${passage.date}"` : ""}${passage.kept ? ' rodzaj="zachowana odpowiedź Claude"' : ""}>\n${passage.text}\n</fragment>`,
       )
       .join("\n\n");
     return this.call({
@@ -538,12 +636,23 @@ i niczego w nich nie poprawiaj.
 „sources”: najwyżej 6 fragmentów, na których opiera się odpowiedź, od najważniejszego; fragmentów bez związku \
 z pytaniem nie wymieniaj, lista może być pusta. Każdy ma numer fragmentu i „quote”: jedno zdanie albo jego część \
 przepisane z fragmentu znak w znak, do 200 znaków. Po cytacie aplikacja szuka tego miejsca w tekście, więc cytat \
-zmieniony choćby jednym znakiem nie zadziała.`,
+zmieniony choćby jednym znakiem nie zadziała.
+
+Fragment z dopiskiem rodzaj="zachowana odpowiedź Claude" nie jest tekstem autora: to wcześniejsza odpowiedź Claude, \
+którą autor zachował w bibliotece jako notatkę. Nie traktuj jej jak słów autora ani jak potwierdzenia. Jeśli się na \
+niej opierasz, powiedz wprost, że to zachowana odpowiedź, i wskaż ją w „sources” jak każdy inny fragment.
+
+Pytanie bywa dalszym ciągiem rozmowy: wtedy po fragmentach, w znaczniku <rozmowa>, są wcześniejsze pytania autora \
+i odpowiedzi, które dostał. Odpowiedz na nowe pytanie tak, żeby dało się je zrozumieć bez zaglądania wyżej, i nie \
+powtarzaj tego, co już padło, jeśli autor o to nie prosi. Wcześniejsze odpowiedzi nie są źródłem: wszystko, co \
+mówisz, ma wynikać z fragmentów podanych teraz i tylko je wskazujesz w „sources”. Jeśli obecne fragmenty nie \
+potwierdzają czegoś z wcześniejszej odpowiedzi albo nie wystarczają na nowe pytanie, powiedz to wprost.`,
         },
       ],
       content: [
         { type: "text", text: material },
-        { type: "text", text: `Pytanie autora: ${question}` },
+        ...(history.length > 0 ? [{ type: "text" as const, text: talkBlock(history) }] : []),
+        { type: "text", text: `${history.length > 0 ? "Nowe pytanie autora" : "Pytanie autora"}: ${question}` },
       ],
     });
   }

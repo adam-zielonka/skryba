@@ -1,4 +1,5 @@
-import type { Library } from "../state.ts";
+import { KEPT_ANSWER_SOURCE, type SourcePlace } from "../conversation.ts";
+import { type Library, entryOf } from "../state.ts";
 import type { SearchIndex } from "./engine.ts";
 
 /** Fragment tekstu z biblioteki, podawany Claude jako materiał do odpowiedzi. */
@@ -10,6 +11,8 @@ export interface Passage {
   text: string;
   /** Położenie fragmentu w treści tekstu. */
   from: number;
+  /** Fragment notatki z zachowaną odpowiedzią Claude: to nie są słowa autora. */
+  kept?: true;
 }
 
 export interface PassageOptions {
@@ -19,6 +22,11 @@ export interface PassageOptions {
   limit?: number;
   /** Łączny limit znaków we wszystkich fragmentach; domyślnie 18 000. */
   budget?: number;
+  /**
+   * Miejsca, na które wskazała poprzednia odpowiedź w rozmowie: fragmenty spod nich idą przed nowymi
+   * trafieniami, bo dopytanie dotyczy zwykle właśnie ich. Zawężenie do zbiorów obowiązuje także je.
+   */
+  carry?: readonly SourcePlace[];
 }
 
 /** Teksty krótsze niż tyle znaków idą w całości. */
@@ -27,6 +35,8 @@ const BEFORE = 500;
 const AFTER = 900;
 /** Jak daleko wolno przesunąć brzeg fragmentu, żeby wypadł na granicy akapitu albo zdania. */
 const SNAP = 220;
+/** Waga miejsca wskazanego przez poprzednią odpowiedź: wyższa niż suma, jaką zbierze trafienie wyszukiwarki. */
+const CARRIED = 1000;
 
 /** Znaki składni wyszukiwarki: w zapytaniach układanych przez model mają być zwykłym odstępem. */
 export function plainQuery(text: string): string {
@@ -60,6 +70,35 @@ function window(text: string, at: number): [number, number] {
  */
 export function findPassages(index: SearchIndex, library: Library, queries: readonly string[], options: PassageOptions = {}): Passage[] {
   const scored = new Map<string, { workId: string; from: number; to: number; score: number }>();
+  /** Dokłada okno wokół miejsca w tekście. */
+  const add = (workId: string, text: string, at: number, gain: number): void => {
+    const [from, to] = window(text, at);
+    if (to <= from) return;
+    // Nakładające się okna tego samego tekstu to jeden fragment. Okno może spiąć dwa dotąd
+    // osobne: wtedy i one stają się jednym, inaczej ten sam kawałek tekstu poszedłby dwa razy.
+    const overlapping = [...scored].filter(([, other]) => other.workId === workId && from < other.to && other.from < to);
+    const first = overlapping[0]?.[1];
+    if (first) {
+      first.from = Math.min(first.from, from);
+      first.to = Math.max(first.to, to);
+      first.score += gain;
+      for (const [key, other] of overlapping.slice(1)) {
+        first.from = Math.min(first.from, other.from);
+        first.to = Math.max(first.to, other.to);
+        first.score += other.score;
+        scored.delete(key);
+      }
+    } else {
+      scored.set(`${workId}:${from}`, { workId, from, to, score: gain });
+    }
+  };
+  // Miejsca z poprzedniej odpowiedzi ważą więcej niż jakiekolwiek trafienie, w kolejności, w jakiej je podano.
+  const allowed = options.shelves ? new Set(options.shelves) : null;
+  (options.carry ?? []).forEach((place, order) => {
+    const work = entryOf(library.works, place.workId);
+    if (!work || work.trashed || (allowed && !allowed.has(work.shelf))) return;
+    add(work.id, work.text, Math.min(Math.max(0, place.at), work.text.length), CARRIED - order);
+  });
   for (const query of queries) {
     const plain = plainQuery(query);
     if (!plain) continue;
@@ -68,28 +107,7 @@ export function findPassages(index: SearchIndex, library: Library, queries: read
       const work = library.works[hit.id];
       if (!work || hit.kind !== "work") return;
       const places = hit.snippets.length > 0 ? hit.snippets.map((snippet) => snippet.at) : [0];
-      places.forEach((at, order) => {
-        const [from, to] = window(work.text, at);
-        if (to <= from) return;
-        // Nakładające się okna tego samego tekstu to jeden fragment. Okno może spiąć dwa dotąd
-        // osobne: wtedy i one stają się jednym, inaczej ten sam kawałek tekstu poszedłby dwa razy.
-        const overlapping = [...scored].filter(([, other]) => other.workId === work.id && from < other.to && other.from < to);
-        const gain = 1 / (10 + rank + order * 4);
-        const first = overlapping[0]?.[1];
-        if (first) {
-          first.from = Math.min(first.from, from);
-          first.to = Math.max(first.to, to);
-          first.score += gain;
-          for (const [key, other] of overlapping.slice(1)) {
-            first.from = Math.min(first.from, other.from);
-            first.to = Math.max(first.to, other.to);
-            first.score += other.score;
-            scored.delete(key);
-          }
-        } else {
-          scored.set(`${work.id}:${from}`, { workId: work.id, from, to, score: gain });
-        }
-      });
+      places.forEach((at, order) => add(work.id, work.text, at, 1 / (10 + rank + order * 4)));
     });
   }
   const passages: Passage[] = [];
@@ -104,7 +122,7 @@ export function findPassages(index: SearchIndex, library: Library, queries: read
     budget -= text.length;
     // Położenie dotyczy tego, co zostało po obcięciu odstępów: okno zaczyna się nieraz na końcu linii.
     const from = entry.from + slice.length - slice.trimStart().length;
-    passages.push({ workId: work.id, title: work.title, shelf: work.shelf, date: work.date, text, from });
+    passages.push({ workId: work.id, title: work.title, shelf: work.shelf, date: work.date, text, from, ...(work.source === KEPT_ANSWER_SOURCE ? { kept: true as const } : {}) });
   }
   return passages;
 }

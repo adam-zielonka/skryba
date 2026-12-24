@@ -1,6 +1,6 @@
 import { act } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { button, click, created, draft, fakeServer, launch, openWork, page, settled, shutdown, sync, type, until, visit } from "./harness.tsx";
+import { button, click, created, draft, fakeServer, launch, menu, openWork, page, settled, shutdown, sync, type, until, visit } from "./harness.tsx";
 
 // Miesiąc progu liczy się z zegara autora. Strefa musi być znana, zanim którykolwiek moduł aplikacji
 // zbuduje swoje formaty dat, stąd ustawienie jeszcze przed importami.
@@ -234,7 +234,7 @@ test("koszt tuż pod progiem nie stoi na ekranie jako równy progowi", async () 
 test("narzędzia Claude ostrzegają przed wysłaniem, ale niczego nie zatrzymują", async () => {
   const server = serverWith(budgetSet(5), used(4.1));
   const proofread = vi.fn(async () => ({ summary: "Czysto.", suggestions: [] }));
-  const ask = vi.fn(async () => ({ answer: "Tak." }));
+  const ask = vi.fn(async () => ({ answer: "Tak.", earlier: 0 }));
   Object.assign(server.backend, { proofread, ask, define: vi.fn(async () => new Promise(() => {})), coherence: vi.fn(async () => ({ summary: "Spójne.", findings: [] })) });
   await openWork(server.backend, "a");
   await act(async () => sync.clearNotice());
@@ -265,9 +265,47 @@ test("narzędzia Claude ostrzegają przed wysłaniem, ale niczego nie zatrzymuj�
     expect(plain(note(panel(title) ?? document)?.textContent), title).toContain("Próg wydatków na Claude przekroczony.");
   }
   await type(document.querySelector('textarea[aria-label="Pytanie o tekst"]'), "Czy latarnik zdążył?");
-  await click(button("Zapytaj", panel("Zapytaj o tekst") ?? document));
+  await click(button("Zapytaj Claude", panel("Zapytaj o tekst") ?? document));
   await until(() => page().includes("Tak."), "odpowiedź");
   expect(ask).toHaveBeenCalledTimes(1);
+  // Dopytanie też kosztuje: ostrzeżenie zostaje nad polem przez całą rozmowę.
+  expect(plain(note(panel("Zapytaj o tekst") ?? document)?.textContent)).toContain("Próg wydatków na Claude przekroczony.");
+});
+
+test("propozycja opisu w szczegółach tekstu: ostrzeżenie stoi przy „Zaproponuj”, a prośba wychodzi", async () => {
+  const server = serverWith(budgetSet(5), used(4.1));
+  const describe = vi.fn(async () => ({ title: "Fale przed burzą", synopsis: "", tags: [] }));
+  Object.assign(server.backend, { describe });
+  await openWork(server.backend, "a");
+  await act(async () => sync.clearNotice());
+  await menu(button("Więcej działań"), "Szczegóły tekstu");
+  const bar = () => document.querySelector<HTMLElement>('[role="dialog"] [data-testid="propose"]');
+  await until(() => bar() !== null, "szczegóły tekstu");
+  expect(note(bar() ?? document)?.getAttribute("data-level")).toBe("near");
+  expect(plain(note(bar() ?? document)?.textContent)).toBe(`Blisko progu wydatków na Claude. W tym miesiącu Claude kosztował 4,10 USD, czyli 82% progu 5,00 USD. ${WARNING}: zapytanie zostanie wysłane.`);
+  expect(button("Zaproponuj", bar() ?? document).disabled).toBe(false);
+  await click(button("Zaproponuj", bar() ?? document));
+  await until(() => describe.mock.calls.length === 1, "prośba o propozycję");
+});
+
+test("propozycja opisu nie mówi o progu, gdy do 80% daleko", async () => {
+  const far = serverWith(budgetSet(5), used(3.99));
+  await openWork(far.backend, "a");
+  await menu(button("Więcej działań"), "Szczegóły tekstu");
+  await until(() => document.querySelector('[role="dialog"] [data-testid="propose"]') !== null, "szczegóły tekstu");
+  expect(button("Zaproponuj", document.querySelector('[role="dialog"]') ?? document).disabled).toBe(false);
+  expect(note()).toBeNull();
+});
+
+test("propozycja opisu nie mówi o progu przy pustym tekście: nie ma zapytania, przed którym trzeba by ostrzegać", async () => {
+  const empty = serverWith(budgetSet(5), used(4.1), created("pusty", "Pusty", ""));
+  await openWork(empty.backend, "pusty");
+  await menu(button("Więcej działań"), "Szczegóły tekstu");
+  await until(() => document.querySelector('[role="dialog"] [data-testid="propose"]') !== null, "szczegóły pustego tekstu");
+  expect(button("Zaproponuj", document.querySelector('[role="dialog"]') ?? document).disabled).toBe(true);
+  expect(note()).toBeNull();
+  // Ten sam próg przy tekście z treścią ostrzega (test wyżej), więc brak ostrzeżenia bierze się tu z pustego tekstu.
+  expect(sync.getState().library.prefs.aiBudget).toBe(5);
 });
 
 test("narzędzia nie mówią o progu, gdy go nie ma albo gdy daleko do 80%", async () => {
@@ -278,9 +316,14 @@ test("narzędzia nie mówią o progu, gdy go nie ma albo gdy daleko do 80%", asy
   expect(note()).toBeNull();
   expect(notice()).toBeNull();
   await shutdown();
+  // Drugie urządzenie, nie to samo po raz drugi: serwer na niby nie oddaje zaległych zdarzeń, więc na kopii
+  // zostawionej przez pierwszą połowę progu by nie było i druga połowa niczego by nie sprawdzała.
+  disk.clear();
+  localStorage.clear();
 
   const far = serverWith(budgetSet(5), used(3.99));
   await openWork(far.backend, "a");
+  expect(sync.getState().library.prefs.aiBudget).toBe(5);
   await click(button("Korekta"));
   await until(() => document.querySelector('aside[aria-label="Korekta"]') !== null, "panel korekty");
   expect(note()).toBeNull();

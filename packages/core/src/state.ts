@@ -192,7 +192,8 @@ function withActivity(lib: Library, event: AnyDraftEvent, workId: string, origin
 }
 
 export const MAX_TEXT = 2_000_000;
-const MAX_TITLE = 300;
+/** Najdłuższy tytuł tekstu, nazwa zbioru, etykieta i nazwa miejsca. */
+export const MAX_TITLE = 300;
 const MAX_NOTE = 4000;
 const MAX_ID = 200;
 const MAX_BLOBS = 500;
@@ -476,7 +477,10 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
       };
       const count = countWords(p.text);
       rememberWords(work, count);
-      return { ...lib, works: { ...lib.works, [work.id]: work }, activity: withActivity(lib, event, work.id, p.origin, count) };
+      // Tekst założony z odpowiedzi Claude to nie pisanie autora: jego słowa nie wchodzą do śladu.
+      // Poprawki przyjęte w edytorze (`work.revised` z tym samym pochodzeniem) liczą się jak dotąd.
+      const activity = p.origin === "ai" ? lib.activity : withActivity(lib, event, work.id, p.origin, count);
+      return { ...lib, works: { ...lib.works, [work.id]: work }, activity };
     }
     case "work.revised": {
       const p = event.payload;

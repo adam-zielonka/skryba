@@ -3,7 +3,7 @@ process.env.TZ = "Europe/Warsaw";
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type AnyDraftEvent, type Library, aiStats, apply, dailyWords, dayKey, daysBetween, emptyLibrary, shiftDay, streaks, validate, writingDevices, writingStats } from "../src/index.ts";
+import { type AnyDraftEvent, type Library, type Work, aiStats, apply, dailyWords, dayKey, daysBetween, emptyLibrary, shiftDay, streaks, validate, wordsOf, writingDevices, writingStats } from "../src/index.ts";
 
 let n = 0;
 function ev<T extends AnyDraftEvent["type"]>(type: T, payload: Extract<AnyDraftEvent, { type: T }>["payload"], at: string, device = "Komputer"): AnyDraftEvent {
@@ -20,10 +20,10 @@ function fold(events: AnyDraftEvent[]): Library {
 }
 
 const words = (count: number) => Array.from({ length: count }, (_, i) => `słowo${i}`).join(" ");
-const created = (id: string, shelf: string, count: number, at: string, extra: { device?: string; origin?: "editor" | "import" | "capture"; date?: string } = {}) =>
+const created = (id: string, shelf: string, count: number, at: string, extra: { device?: string; origin?: "editor" | "import" | "capture" | "ai"; date?: string } = {}) =>
   ev("work.created", { workId: id, revisionId: `${id}-1`, title: id, shelf, date: extra.date ?? null, text: words(count), origin: extra.origin ?? "editor" }, at, extra.device);
 let rev = 0;
-const revised = (id: string, count: number, at: string, extra: { device?: string; origin?: "editor" | "restore" | "capture" } = {}) =>
+const revised = (id: string, count: number, at: string, extra: { device?: string; origin?: "editor" | "restore" | "capture" | "ai" } = {}) =>
   ev("work.revised", { workId: id, revisionId: `${id}-r${++rev}`, baseRevisionId: null, text: words(count), origin: extra.origin ?? "editor" }, at, extra.device);
 
 test("ślad pisania: przyrosty i skreślenia trafiają do godziny, tekstu i urządzenia", () => {
@@ -257,4 +257,38 @@ test("serie liczą się także dla jednego zbioru i jednego urządzenia", () => 
   assert.deepEqual(streaks(lib, "2026-03-04", { device: "Komputer" }), { current: 0, longest: 2, longestEnd: "2026-03-02", today: 0, firstDay: "2026-03-01" });
   assert.deepEqual(streaks(lib, "2026-03-04", { shelf: "Powieść", device: "Telefon" }), { current: 1, longest: 1, longestEnd: "2026-03-03", today: 0, firstDay: "2026-03-03" });
   assert.deepEqual([...dailyWords(lib, { shelf: "Sennik" })], [["2026-03-03", 5], ["2026-03-04", 7]]);
+});
+
+test("odpowiedź Claude zachowana jako notatka nie jest pisaniem autora; to, co autor w niej dopisze, już tak", () => {
+  const lib = fold([
+    created("rozdzial", "Powieść", 100, "2026-03-02T09:00:00.000Z"),
+    // odpowiedź zachowana jako nowy tekst: 300 słów Claude
+    created("notatka", "Powieść", 300, "2026-03-03T09:00:00.000Z", { origin: "ai" }),
+  ]);
+  assert.equal(wordsOf(lib.works.notatka as Work), 300);
+  assert.deepEqual(Object.values(lib.activity["2026-03"] ?? {}).map((entry) => entry.workId), ["rozdzial"]);
+  const before = writingStats(lib, { from: "2026-03-01", to: "2026-03-07" });
+  assert.equal(before.total, 100);
+  assert.deepEqual(before.bySource, { editor: 100, capture: 0, import: 0, ai: 0 });
+  assert.deepEqual(before.days.map((day) => day.words), [0, 100, 0, 0, 0, 0, 0]);
+  assert.deepEqual(before.works.map((work) => work.workId), ["rozdzial"]);
+  // dzień, w którym autor tylko zachował odpowiedź, nie przedłuża serii i nie zbliża do dziennego celu
+  assert.deepEqual(streaks(lib, "2026-03-03"), { current: 1, longest: 1, longestEnd: "2026-03-02", today: 0, firstDay: "2026-03-02" });
+  // nowy tekst w bibliotece jednak przybył
+  assert.equal(before.created, 2);
+
+  // autor dopisuje w notatce własne zdania, a w rozdziale przyjmuje poprawki Claude: jedno i drugie liczy się jak dotąd
+  const after = fold([
+    created("rozdzial", "Powieść", 100, "2026-03-02T09:00:00.000Z"),
+    created("notatka", "Powieść", 300, "2026-03-03T09:00:00.000Z", { origin: "ai" }),
+    revised("notatka", 340, "2026-03-04T09:00:00.000Z"),
+    revised("rozdzial", 104, "2026-03-04T10:00:00.000Z", { origin: "ai" }),
+    // skrócenie cudzej odpowiedzi nie odejmuje niczego od tego, co autor napisał gdzie indziej
+    revised("notatka", 200, "2026-03-05T09:00:00.000Z"),
+    revised("rozdzial", 150, "2026-03-05T10:00:00.000Z"),
+  ]);
+  const stats = writingStats(after, { from: "2026-03-01", to: "2026-03-07" });
+  assert.deepEqual(stats.days.map((day) => day.words), [0, 100, 0, 44, 46, 0, 0]);
+  assert.deepEqual(stats.bySource, { editor: 186, capture: 0, import: 0, ai: 4 });
+  assert.equal(stats.works.find((work) => work.workId === "notatka")?.words, 40);
 });

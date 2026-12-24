@@ -12,6 +12,8 @@ export * from "./calendar.ts";
 export * from "./style.ts";
 export * from "./api.ts";
 export * from "./assistant.ts";
+export * from "./conversation.ts";
+export * from "./proposal.ts";
 export * from "./search/engine.ts";
 export * from "./search/query.ts";
 export { stemPl } from "./search/stem-pl.ts";

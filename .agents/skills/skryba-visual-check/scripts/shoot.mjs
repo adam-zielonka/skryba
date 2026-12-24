@@ -6,7 +6,7 @@
  *     node .agents/skills/skryba-visual-check/scripts/shoot.mjs <katalog-wyjściowy> '<zadania JSON>'
  *
  * Najpierw `pnpm build:demo`. Zadanie: { name, hash?, w?, h?, dark?, prefs?, steps? }.
- * Krok: { click, role? } | { fill, text } | { files, path } | { hover, at? } | { scroll, y? } | { into } | { go } | { wait }.
+ * Krok: { click, role? } | { fill, text } | { press } | { files, path } | { hover, at? } | { scroll, y? } | { into } | { go } | { wait }.
  * Dla każdego zadania wypisuje, czy strona wystaje w poziomie i czy konsola zgłosiła błędy.
  */
 import { readFile } from "node:fs/promises";
@@ -71,12 +71,19 @@ for (const job of JSON.parse(jobsJson)) {
   if (job.prefs) await page.addInitScript((prefs) => localStorage.setItem("skryba.prefs", prefs), JSON.stringify(job.prefs));
   await page.goto(base + (job.hash ?? ""));
   await page.waitForTimeout(900);
+  let filled = null;
   for (const step of job.steps ?? []) {
     if (step.click) await page.getByRole(step.role ?? "button", { name: step.click, exact: true }).first().click();
     // Wpisuje tekst do pola i wychodzi z niego: pola ustawień zapisują się przy wyjściu.
     if (step.fill) {
-      await page.locator(step.fill).first().fill(step.text ?? "");
-      await page.locator(step.fill).first().blur();
+      filled = page.locator(step.fill).first();
+      await filled.fill(step.text ?? "");
+      await filled.blur();
+    }
+    // Klawisz trafia do pola wypełnionego ostatnio (Control+Enter wysyła pytanie), a bez takiego pola do strony.
+    if (step.press) {
+      if (filled) await filled.focus();
+      await page.keyboard.press(step.press);
     }
     if (step.files) await page.locator(step.files).first().setInputFiles(step.path);
     if (step.hover) await page.locator(step.hover).first().hover({ position: step.at });

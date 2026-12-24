@@ -5,7 +5,7 @@
  */
 
 /** Grupy zadań w kolejności, w jakiej pokazują je ustawienia. */
-export const AI_TASKS = ["proofread", "define", "coherence", "ask", "library", "photo", "filing"] as const;
+export const AI_TASKS = ["proofread", "define", "coherence", "ask", "describe", "library", "photo", "filing"] as const;
 export type AiTask = (typeof AI_TASKS)[number];
 
 /** Głębokość rozumowania: od najszybszej do najwnikliwszej. */
@@ -52,6 +52,7 @@ export const AI_TASK_META: Record<AiTask, { label: string; hint: string; effort:
   define: { label: "Słownik", hint: "Znaczenie zaznaczonego słowa i synonimy.", effort: "low" },
   coherence: { label: "Spójność", hint: "Czy fragment ma sens i zgadza się z resztą tekstu.", effort: "high" },
   ask: { label: "Pytania do tekstu", hint: "Odpowiedzi na własne pytania o to, co napisane.", effort: "medium" },
+  describe: { label: "Opis tekstu", hint: "Propozycja tytułu, streszczenia i etykiet w szczegółach tekstu.", effort: "medium" },
   library: { label: "Pytania do biblioteki", hint: "Odpowiedzi z całej biblioteki, ze wskazaniem tekstów i cytatów.", effort: "medium" },
   photo: { label: "Zdjęcia rękopisów", hint: "Przepisywanie kartek i podział serii na wpisy.", effort: "medium" },
   filing: { label: "Porządkowanie zapisków", hint: "Podpowiedź zbioru i tytułu, wygładzanie dyktowania.", effort: "low" },

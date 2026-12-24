@@ -34,14 +34,16 @@ A job is `{ "name", "hash", "w", "h", "dark", "prefs", "steps" }`:
 - `steps` run in order: `{ "click": "accessible name", "role": "button" }`
   (toggle items are `radio`, tabs are `tab`), `{ "fill": "css selector",
   "text": "5" }` (types into a field and leaves it, because settings fields
-  save on leaving), `{ "files": "css selector", "path": "file" }` for file
+  save on leaving), `{ "press": "Control+Enter" }` (a key, sent to the field
+  filled last), `{ "files": "css selector", "path": "file" }` for file
   inputs, `{ "hover": "css selector" }`,
   `{ "scroll": "css selector", "y": 800 }`, `{ "into": "css selector" }`
   (scrolls that element to the middle of the screen, whatever container holds
   it: the settings and statistics windows have two scrolling areas, so a
   container selector easily picks the wrong one), `{ "go": "#/statystyki" }`
   (moves to another route without reloading, so what earlier steps changed in
-  the demo library stays), `{ "wait": 3000 }`.
+  the demo library stays), `{ "wait": 3000 }`. A step may carry its own
+  `"wait"` (milliseconds after it), for an answer that takes a moment.
 
 Each line of output says whether the page overflows horizontally and whether
 the console reported errors; the exit code is non-zero when either happened.
@@ -81,7 +83,10 @@ node .agents/skills/skryba-visual-check/scripts/phone/sheet.mjs <out>/scenes <ou
   names, the longest notices, the smallest and largest editor font. Add a scene
   when a new form or state appears; the scenes rely on the demo library. The
   exit code is non-zero when a scene could not be played, which usually means
-  an interface text it taps has changed: fix the scene, do not skip it.
+  an interface text it taps has changed: fix the scene, do not skip it. A
+  notice shown while a dialog or the search window is open lies outside that
+  layer, so Radix hides it from the accessibility tree: `getByRole` does not
+  find its buttons there. Locate them with `[data-notice] button` instead.
 - `empty.mjs` covers what the demo cannot show, because the demo is never
   empty and always has Claude: empty views, a first collection and a first
   text, tools and captures without Claude or dictation, work without network

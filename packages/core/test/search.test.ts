@@ -834,6 +834,20 @@ test("fragmenty do odpowiedzi: krótki tekst w całości, z długiego okno wokó
   assert.match(bridged[0]?.text ?? "", /przypłynął kuter[\s\S]*zgasła latarnia[\s\S]*kuter odpłynął/);
   assert.equal(bridge.text.slice(bridged[0]?.from, (bridged[0]?.from ?? 0) + (bridged[0]?.text.length ?? 0)), bridged[0]?.text);
 
+  // dopytanie: miejsca wskazane przez poprzednią odpowiedź idą pierwsze, choć nowe słowa ich nie znajdują
+  const carried = findPassages(index, lib, ["żółw"], { carry: [{ workId: "dlugi", at: long.text.indexOf("Wieczorem zobaczyłem wieloryba") }, { workId: "list", at: 0 }] });
+  assert.deepEqual(carried.map((passage) => passage.workId), ["dlugi", "list", "sen"]);
+  assert.match(carried[0]?.text ?? "", /wieloryba/);
+  assert.equal(long.text.slice(carried[0]?.from, (carried[0]?.from ?? 0) + (carried[0]?.text.length ?? 0)), carried[0]?.text);
+  // to samo miejsce znalezione jeszcze raz przez nowe słowa nie idzie dwa razy
+  assert.deepEqual(findPassages(index, lib, ["wieloryb"], { carry: [{ workId: "dlugi", at: long.text.indexOf("Wieczorem zobaczyłem wieloryba") }] }).map((passage) => passage.workId), ["dlugi"]);
+  // kosz, nieznany tekst i tekst spoza zawężenia nie wracają, a miejsce za końcem tekstu (tekst tymczasem skrócono) wskazuje jego koniec
+  assert.deepEqual(findPassages(index, lib, [], { carry: [{ workId: "kosz", at: 0 }, { workId: "nie-ma", at: 0 }, { workId: "__proto__", at: 0 }] }), []);
+  assert.deepEqual(findPassages(index, lib, [], { shelves: ["Sennik"], carry: [{ workId: "list", at: 0 }, { workId: "sen", at: 0 }] }).map((passage) => passage.workId), ["sen"]);
+  const past = findPassages(index, lib, [], { carry: [{ workId: "dlugi", at: long.text.length + 5000 }] });
+  assert.equal(past.length, 1);
+  assert.equal(long.text.trimEnd().endsWith(past[0]?.text ?? "?"), true);
+
   assert.equal(locateQuote(LATARNIA.text, "kuter z pocztą"), LATARNIA.text.indexOf("kuter z pocztą"));
   assert.equal(locateQuote(LATARNIA.text, "sto czterdzieści dwa.  Po południu"), LATARNIA.text.indexOf("sto czterdzieści dwa"));
   assert.equal(locateQuote(LATARNIA.text, "tego tu nie ma"), -1);

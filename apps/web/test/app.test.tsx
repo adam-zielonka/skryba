@@ -604,6 +604,10 @@ test("ustawienia: sekcje w oknie nad widokiem, wyszukiwarka i informacje o proje
   expect(group("Prywatność")?.textContent).toContain("pytanie do tekstu");
   expect(group("Prywatność")?.textContent).toContain("początki wcześniej odłożonych zapisków");
   expect(group("Prywatność")?.textContent).toContain("kilka zdań o autorze z konfiguracji serwera");
+  // dopytanie i propozycja opisu niosą więcej niż samo pytanie albo sam tekst, i notka mówi co
+  expect(group("Prywatność")?.textContent).toContain("Dopytanie niesie też wcześniejsze pytania i odpowiedzi z tej samej rozmowy.");
+  expect(group("Prywatność")?.textContent).toContain("fragmenty, na które wskazała poprzednia odpowiedź");
+  expect(group("Prywatność")?.textContent).toContain("Propozycja tytułu, streszczenia i etykiet wysyła otwarty tekst z jego tytułem i etykietami oraz nazwy etykiet używanych w bibliotece.");
   expect(group("Licencje")?.textContent).toContain("MIT");
 
   // tekst licencji Snowball idzie razem z aplikacją i rozwija się na żądanie
@@ -679,7 +683,17 @@ test("ustawienia: model i rozumowanie Claude raz dla wszystkich albo osobno dla 
   await click(scope.find((el) => el.textContent?.includes("Osobno")) as Element);
   expect(library().prefs.ai?.perTask).toBe(true);
   expect(library().prefs.ai?.tasks?.photo).toEqual({ model: "claude-sonnet-5-6", effort: "high" });
-  expect(selects("Model: ")).toEqual(["Model: Korekta", "Model: Słownik", "Model: Spójność", "Model: Pytania do tekstu", "Model: Pytania do biblioteki", "Model: Zdjęcia rękopisów", "Model: Porządkowanie zapisków"]);
+  expect(library().prefs.ai?.tasks?.describe).toEqual({ model: "claude-sonnet-5-6", effort: "high" });
+  expect(selects("Model: ")).toEqual([
+    "Model: Korekta",
+    "Model: Słownik",
+    "Model: Spójność",
+    "Model: Pytania do tekstu",
+    "Model: Opis tekstu",
+    "Model: Pytania do biblioteki",
+    "Model: Zdjęcia rękopisów",
+    "Model: Porządkowanie zapisków",
+  ]);
 
   await act(async () => {
     sync.dispatch("prefs.set", { ai: { ...library().prefs.ai, tasks: { ...library().prefs.ai?.tasks, define: { model: "claude-haiku-5-5" } } } });

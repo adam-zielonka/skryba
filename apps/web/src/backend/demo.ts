@@ -7,11 +7,13 @@ import {
   type StoredEvent,
   type Suggestion,
   apply,
+  cleanProposal,
   countWords,
   emptyLibrary,
   entryOf,
   findPassages,
   joinTranscript,
+  knownTags,
   newId,
   validate,
 } from "@skryba/core";
@@ -439,6 +441,35 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Przykładowy koszt jednego zapytania każdego rodzaju, w dolarach. */
 const AI_KINDS: [string, number][] = [["korekta", 0.034], ["słownik", 0.006], ["spójność", 0.052], ["pytanie", 0.021], ["biblioteka", 0.038], ["zdjęcie", 0.043], ["dyktowanie", 0.012]];
 
+/** Zmyślona rozmowa o opowiadaniu „Latarnik”: odpowiedź na pierwsze pytanie i na dopytanie. */
+const ASK_LATARNIK = [
+  `Tekst jej nie przedstawia i wygląda to na zamierzone. Wiadomo tyle, że siedzi przy soczewce, zanim latarnik wejdzie na górę, i że mówi: „Byłam tu wczoraj. I jutro też będę”. Nie jest rodziną: latarnik nie ma wnuczki.
+
+Czego chce, nie pada wprost. Jej słowa są zapowiedzią powrotu, nie prośbą. Scenę rozstrzyga latarnik, kiedy postanawia, „że tym razem nie zapyta o nic”.`,
+  `Trzymając się tego, co padło wyżej: słowa „tym razem” zdradzają, że to nie jest ich pierwsze spotkanie, choć wcześniej nic na to nie wskazuje. Czytelnik dowiaduje się o tym dopiero w ostatnim zdaniu.
+
+Możliwe kierunki, bez pisania za Ciebie:
+
+- zostawić tak, jak jest, i przyjąć, że zakończenie ma zaskoczyć;
+- dać jeden sygnał wcześniej, na przykład przy liczeniu stopni;
+- pokazać, o co latarnik pytał poprzednim razem.`,
+];
+const ASK_NOTE = "*Wersja pokazowa: ta odpowiedź jest przygotowana z góry i nie zależy od pytania.*";
+
+/** Zmyślone propozycje opisu dla dwóch tekstów pokazowych; pozostałe dostają propozycję złożoną z samego tekstu. */
+const DESCRIBE_LATARNIK = {
+  title: "Sto dwadzieścia trzy stopnie",
+  synopsis:
+    "Latarnik z Rozewia wchodzi wieczorem na wieżę, licząc stopnie, choć zna je na pamięć. Na górze zastaje dziewczynkę w żółtym płaszczu, która mówi, że była tu wczoraj i przyjdzie jutro. Latarnik siada na ostatnim stopniu i postanawia tym razem o nic nie pytać.",
+  tags: ["morze", "latarnia", "mgła", "samotność"],
+};
+const DESCRIBE_SYNOPSIS = "To przykładowe streszczenie wersji pokazowej. W prawdziwej aplikacji Claude czyta tekst i pisze dwa albo trzy zdania o tym, co w nim jest.";
+const DESCRIBE_KURS = {
+  title: "Kurs dnia",
+  synopsis: "Lena otwiera kantor o siódmej i wywiesza kurs dnia: wspomnienia wymienia się tu na chleb i mleko. Najlepiej trzymają cenę wspomnienia z dzieciństwa, bo ludzie oddają je niechętnie.",
+  tags: ["czas", "miasto", "pamięć", "handel"],
+};
+
 export function createDemoBackend(): Backend {
   let library: Library = emptyLibrary();
   const log: StoredEvent[] = [];
@@ -645,28 +676,55 @@ export function createDemoBackend(): Backend {
       };
     },
 
-    async ask() {
+    async ask(_workId, text, _question, history = []) {
       await delay(1200);
       used("pytanie");
+      const earlier = history.length;
+      // Rozmowa przygotowana dla opowiadania „Latarnik”: pierwsza odpowiedź i jedno dopytanie.
+      const prepared = text.includes("Latarnik z Rozewia") ? ASK_LATARNIK[earlier] : undefined;
+      if (prepared) return { answer: `${prepared}\n\n${ASK_NOTE}`, earlier };
       return {
         answer:
-          "To przykładowa odpowiedź wersji pokazowej. W prawdziwej aplikacji Claude odpowiada na pytanie o Twój tekst, cytując jego fragmenty.",
+          earlier === 0
+            ? "To przykładowa odpowiedź wersji pokazowej. W prawdziwej aplikacji Claude odpowiada na pytanie o Twój tekst, cytując jego fragmenty."
+            : `To przykładowa odpowiedź na dopytanie. W prawdziwej aplikacji Claude dostaje razem z nim obecny tekst i wcześniejszą część tej rozmowy (tutaj: ${earlier === 1 ? "jedno pytanie z odpowiedzią" : `pytania z odpowiedziami: ${earlier}`}), więc można pytać krótko, na przykład „a w drugim akapicie?”.`,
+        earlier,
       };
     },
 
+    // Porządkuje to ten sam kod co na serwerze: etykiety biblioteki w jej pisowni, bez tych, które tekst już ma.
+    async describe(workId, text) {
+      await delay(1200);
+      used("opis");
+      const work = entryOf(library.works, workId);
+      const known = knownTags(Object.values(library.works));
+      const own = work?.tags ?? [];
+      if (text.includes("Latarnik z Rozewia")) return cleanProposal(DESCRIBE_LATARNIK, known, own);
+      if (text.includes("Kantor otwierano o siódmej")) return cleanProposal(DESCRIBE_KURS, known, own);
+      // Tytuł z pierwszych słów tekstu i dwie najczęstsze etykiety biblioteki, których ten tekst nie ma.
+      const opening = (text.split(/[.!?…\n]/).find((sentence) => sentence.trim()) ?? "").trim().split(/\s+/).slice(0, 5).join(" ");
+      const proposal = cleanProposal({ title: opening, synopsis: DESCRIBE_SYNOPSIS, tags: known }, known, own);
+      return { ...proposal, tags: proposal.tags.slice(0, 2) };
+    },
+
     // Fragmenty dobiera ten sam kod co na serwerze; zmyślona jest tylko odpowiedź.
-    async askLibrary(question, shelves) {
+    async askLibrary(question, shelves, history = []) {
       await delay(1500);
       const index = new SearchIndex();
       index.sync(library);
-      const passages = findPassages(index, library, [question], { shelves, limit: 4 });
+      const earlier = history.length;
+      // Jak na serwerze: przy dopytaniu wracają też fragmenty spod miejsc, na które wskazała poprzednia odpowiedź.
+      const passages = findPassages(index, library, [question], { shelves, limit: 4, carry: history.at(-1)?.sources ?? [] });
       used("biblioteka");
       if (passages.length === 0) {
-        return { answer: "W bibliotece nie ma fragmentów, które pasowałyby do tego pytania. Spróbuj użyć słów, które mogły paść w tekście.", sources: [], queries: [] };
+        return { answer: "W bibliotece nie ma fragmentów, które pasowałyby do tego pytania. Spróbuj użyć słów, które mogły paść w tekście.", sources: [], queries: [], earlier };
       }
       return {
         answer:
-          "To przykładowa odpowiedź wersji pokazowej. W prawdziwej aplikacji Claude sam dobiera słowa do szukania, czyta znalezione fragmenty i odpowiada na ich podstawie, wskazując teksty. Poniżej są fragmenty, które znalazła tutaj wyszukiwarka.",
+          earlier === 0
+            ? "To przykładowa odpowiedź wersji pokazowej. W prawdziwej aplikacji Claude sam dobiera słowa do szukania, czyta znalezione fragmenty i odpowiada na ich podstawie, wskazując teksty. Poniżej są fragmenty, które znalazła tutaj wyszukiwarka."
+            : "To przykładowa odpowiedź na dopytanie. W prawdziwej aplikacji Claude dostaje wtedy także wcześniejsze pytania i odpowiedzi z tej rozmowy, na nowo dobiera słowa do szukania i odpowiada z tego, co znalazła wyszukiwarka.\n\nPoniżej są fragmenty, na które wskazała poprzednia odpowiedź, i te, które wyszukiwarka znalazła do nowego pytania.",
+        earlier,
         sources: passages.map((passage) => {
           const quote = (passage.text.split(/(?<=[.!?…])\s+|\n+/).find((sentence) => sentence.trim().length > 20) ?? "").trim().slice(0, 200);
           const offset = quote ? passage.text.indexOf(quote) : -1;

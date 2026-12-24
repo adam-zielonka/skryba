@@ -155,6 +155,12 @@ try {
         await tap("button", "Zamknij panel");
       });
     }
+    await step("szczegóły bez Claude", async () => {
+      await tap("button", "Więcej działań");
+      await tap("menuitem", "Szczegóły tekstu");
+      await check("szczegóły tekstu bez Claude: propozycja wyłączona", { end: false });
+      await tap("button", "Anuluj");
+    });
   });
 
   // 4. Bez sieci.

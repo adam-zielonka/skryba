@@ -42,6 +42,8 @@ import {
   countChars,
   countWords,
   entryOf,
+  MAX_SYNOPSIS,
+  MAX_TITLE,
   fold,
   isBlankWork,
   isIsoDate,
@@ -65,6 +67,7 @@ import { cn } from "@/lib/utils";
 import { act, dropIfUntouched, moveWorks, onSaveRequest } from "../lib/actions.ts";
 import { useHold } from "../lib/busy.ts";
 import { formatDay, formatRelative, plural, pluralForm } from "../lib/history.ts";
+import type { KeepTarget } from "../lib/keep.ts";
 import { ROLE_LABEL, formatNumber } from "../lib/meta.ts";
 import { type Spot, rememberSpot, spotOf } from "../lib/place.ts";
 import { applePlatform, shortcut } from "../lib/platform.ts";
@@ -74,12 +77,14 @@ import { type Typing, strokeAt, writtenSeconds } from "../lib/writingtime.ts";
 import { useShell } from "../shell/context.ts";
 import { type Notice, sync, useSync } from "../sync.ts";
 import { CompileDialog } from "../views/Compile.tsx";
-import { AskPanel, CoherencePanel, DictionaryPanel, ProofreadPanel } from "./AiPanels.tsx";
+import { CoherencePanel, DictionaryPanel, ProofreadPanel } from "./AiPanels.tsx";
+import { AskPanel, useAskTalk } from "./AskPanel.tsx";
 import { CaptureSheet } from "./Capture.tsx";
 import { Editor, type EditorHandle } from "./Editor.tsx";
 import { FormatBar } from "./FormatBar.tsx";
 import { HistoryPanel, RevisionDiff, useRevisions } from "./HistoryPanel.tsx";
 import { LIMIT_UNIT_LABEL, LimitMeter, limitText, parseLimit, sameLimit } from "./limit.tsx";
+import { ProposeBar, ProposedTags, ProposedText, useProposal } from "./Proposal.tsx";
 import { SourcePanel } from "./SourcePanel.tsx";
 import { StylePanel } from "./StylePanel.tsx";
 import { StatusMenu } from "./bits.tsx";
@@ -592,6 +597,8 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
   // Porównanie wersji potrzebuje listy także wtedy, gdy panel historii jest schowany (wąski ekran).
   const history = useRevisions(work, panel === "history" || selectedRevision !== null, refresh);
   const shelf = useMemo(() => shelfViews(library).find((s) => s.name === work.shelf), [library, work.shelf]);
+  // Odpowiedź Claude zachowana jako notatka zostaje przy tekście: w jego książce albo teczce. Dziennik to wpisy autora, więc tam autor wybiera miejsce sam.
+  const keepTarget = useMemo<KeepTarget | null>(() => (shelf && shelf.kind !== "journal" ? { shelf: shelf.name, kind: shelf.kind } : null), [shelf]);
   const place = useMemo(() => placeOf(library, shelf, work), [library, shelf, work]);
   // Kartki i nagrania, z których powstał ten tekst; narzędzie „Źródło” pojawia się tylko, gdy są.
   const sources = useMemo(() => sourcesOf(library, workId), [library.captures, workId]);
@@ -636,6 +643,21 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
   }, [panel]);
 
   const setFocus = shell.setFocus;
+  /** Treść z edytora w tej chwili: bywa nowsza niż ostatnia zapisana wersja. */
+  const readLatest = useCallback(() => latest.current, []);
+  // Rozmowa z Claude o tym tekście należy do widoku, nie do panelu: zamknięcie panelu jej nie kończy.
+  const talk = useAskTalk(
+    workId,
+    readLatest,
+    panel === "ask",
+    useCallback(() => {
+      dropStyleMarks();
+      setFocus(false);
+      setPanel("ask");
+      setSelectedRevision(null);
+    }, [dropStyleMarks, setFocus]),
+  );
+
   const enterFocus = () => {
     setPanel(null);
     setSelectedRevision(null);
@@ -1072,7 +1094,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
       )}
       {panel === "dictionary" && <DictionaryPanel work={work} editor={editor} onClose={() => setPanel(null)} />}
       {panel === "coherence" && <CoherencePanel work={work} editor={editor} onClose={() => setPanel(null)} />}
-      {panel === "ask" && <AskPanel work={work} editor={editor} onClose={() => setPanel(null)} />}
+      {panel === "ask" && <AskPanel work={work} editor={editor} talk={talk} keepTarget={keepTarget} onClose={() => setPanel(null)} />}
       {panel === "style" && (
         <StylePanel
           work={work}
@@ -1098,7 +1120,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
           }}
         />
       )}
-      {dialog === "details" && <DetailsDialog work={work} shelf={shelf} onClose={() => setDialog(null)} />}
+      {dialog === "details" && <DetailsDialog work={work} shelf={shelf} currentText={readLatest} onClose={() => setDialog(null)} />}
       {dialog === "download" && <CompileDialog target={{ kind: "work", work, text: latest.current, ...(shelf?.meta?.author ? { author: shelf.meta.author } : {}) }} onClose={() => setDialog(null)} />}
       {naming && (
         <NameVersionDialog
@@ -1232,23 +1254,50 @@ function EntryDate({ value, onCommit }: { value: string | null; onCommit(date: s
   );
 }
 
-function DetailsDialog({ work, shelf, onClose }: { work: Work; shelf: ShelfView | undefined; onClose(): void }) {
+/** Etykiety z pola rozdzielonego przecinkami: bez znaku `#`, bez pustych i bez powtórzeń. */
+const tagsFrom = (field: string) => [...new Set(field.split(",").map((tag) => tag.trim().replace(/^#/, "")).filter(Boolean))];
+
+/**
+ * Pole szczegółów, które pokazuje wartość z biblioteki, dopóki autor go nie ruszy: propozycja Claude ma stać obok
+ * obecnej wartości, także tej, którą inne urządzenie wpisało już po otwarciu okna. Pole przywrócone znak w znak
+ * do tego, co autor miał przed sobą, zaczynając (`from`), znów idzie za biblioteką. Zmianą autora jest wartość inna
+ * niż `from` i inna niż obecna w bibliotece: pole ruszone i przywrócone nie nadpisuje tego, co w tym czasie
+ * zmieniło inne urządzenie. `normal` mówi, co w polu się liczy (odstępy na brzegach nie są zmianą).
+ */
+function useFollowing(current: string, normal: (value: string) => string = (value) => value.trim()) {
+  const [edit, setEdit] = useState<{ from: string; to: string } | null>(null);
+  const set = (to: string) =>
+    setEdit((was) => {
+      const from = was?.from ?? current;
+      return to === from ? null : { from, to };
+    });
+  const changed = edit !== null && normal(edit.to) !== normal(edit.from) && normal(edit.to) !== normal(current);
+  return { value: edit?.to ?? current, set, changed };
+}
+
+function DetailsDialog({ work, shelf, currentText, onClose }: { work: Work; shelf: ShelfView | undefined; /** Treść z edytora w tej chwili. */ currentText(): string; onClose(): void }) {
   // Wartości z chwili otwarcia okna. Zapisują się tylko pola, które autor sam zmienił: to, co w tym czasie
   // zmieniło inne urządzenie, zostaje nietknięte.
-  const [initial] = useState(() => ({ synopsis: work.synopsis ?? "", tags: work.tags, date: work.date, time: work.time ?? "", place: work.place ?? "", role: work.role ?? ("manuscript" as WorkRole), limit: work.limit }));
+  const [initial] = useState(() => ({ date: work.date, time: work.time ?? "", place: work.place ?? "", role: work.role ?? ("manuscript" as WorkRole), limit: work.limit }));
   const [limitCount, setLimitCount] = useState(() => limitText(initial.limit));
   // Konkursy i wydawnictwa najczęściej podają znaki ze spacjami, więc od nich zaczyna pusta lista.
   const [limitUnit, setLimitUnit] = useState<LimitUnit>(initial.limit?.unit ?? "chars");
-  const [synopsis, setSynopsis] = useState(initial.synopsis);
-  const [tags, setTags] = useState(initial.tags.join(", "));
+  const title = useFollowing(work.title);
+  const synopsis = useFollowing(work.synopsis ?? "");
+  const tags = useFollowing(work.tags.join(", "), (field) => tagsFrom(field).join("\n"));
   const { library } = useSync();
-  // Najczęstsze etykiety biblioteki, których tego tekstu jeszcze nie ma w polu; wielkość liter i polskie znaki nie różnią nazw.
+  const proposal = useProposal(work.id, currentText);
+  const proposed = proposal.state.status === "done" ? proposal.state.proposal : null;
+  /** Etykiety wpisane w pole, w postaci do porównywania: wielkość liter i polskie znaki nie różnią nazw. */
+  const typed = useMemo(() => new Set(tagsFrom(tags.value).map(fold)), [tags.value]);
+  const used = useMemo(() => tagCounts(Object.values(library.works)), [library.works]);
+  const known = useMemo(() => new Set(used.map(({ tag }) => fold(tag))), [used]);
+  // Najczęstsze etykiety biblioteki, których tego tekstu jeszcze nie ma w polu i których nie niesie już propozycja.
   const offered = useMemo(() => {
-    const typed = new Set(tags.split(",").map((tag) => fold(tag.trim().replace(/^#/, ""))));
-    return tagCounts(Object.values(library.works))
-      .filter(({ tag }) => !typed.has(fold(tag)))
-      .slice(0, 8);
-  }, [tags, library.works]);
+    const shown = new Set(proposed?.tags.map(fold));
+    return used.filter(({ tag }) => !typed.has(fold(tag)) && !shown.has(fold(tag))).slice(0, 8);
+  }, [used, typed, proposed]);
+  const addTags = (more: string[]) => tags.set([tags.value.trim().replace(/,$/, "").trim(), ...more].filter(Boolean).join(", "));
   const [date, setDate] = useState(initial.date ?? "");
   const [time, setTime] = useState(initial.time);
   const [place, setPlace] = useState(initial.place);
@@ -1257,14 +1306,14 @@ function DetailsDialog({ work, shelf, onClose }: { work: Work; shelf: ShelfView 
 
   const save = (event: FormEvent) => {
     event.preventDefault();
-    const nextTags = [...new Set(tags.split(",").map((tag) => tag.trim().replace(/^#/, "")).filter(Boolean))];
     // Data błędna albo niedokończona nie zapisuje się wcale.
     const nextDate = dateField.current ? dateFrom(dateField.current) : undefined;
     const nextLimit = parseLimit(limitCount, limitUnit);
     const changed = {
       ...(sameLimit(nextLimit, initial.limit) ? {} : { limit: nextLimit }),
-      ...(synopsis.trim() !== initial.synopsis ? { synopsis: synopsis.trim() } : {}),
-      ...(nextTags.join("\n") !== initial.tags.join("\n") ? { tags: nextTags } : {}),
+      ...(title.changed ? { title: title.value.trim() } : {}),
+      ...(synopsis.changed ? { synopsis: synopsis.value.trim() } : {}),
+      ...(tags.changed ? { tags: tagsFrom(tags.value) } : {}),
       ...(nextDate !== undefined && nextDate !== initial.date ? { date: nextDate } : {}),
       ...(time !== initial.time ? { time: time || null } : {}),
       ...(place.trim() !== initial.place ? { place: place.trim() || null } : {}),
@@ -1277,20 +1326,28 @@ function DetailsDialog({ work, shelf, onClose }: { work: Work; shelf: ShelfView 
   return (
     <Modal title="Szczegóły tekstu" onClose={onClose}>
       <form onSubmit={save} className="flex flex-col gap-4">
+        <ProposeBar state={proposal.state} empty={!currentText().trim()} onAsk={proposal.ask} />
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="work-title">Tytuł</Label>
+          <Input id="work-title" value={title.value} onChange={(e) => title.set(e.target.value)} maxLength={MAX_TITLE} />
+          {proposed && <ProposedText id="title" name="tytuł" proposed={proposed.title} value={title.value} current="obecny" serif onUse={title.set} />}
+        </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="work-synopsis">Streszczenie</Label>
           {/* Na wąskim ekranie podpowiedź zajmuje trzy wiersze; pole mieści je dzięki rows (patrz ui/textarea.tsx). */}
-          <Textarea id="work-synopsis" rows={3} value={synopsis} onChange={(e) => setSynopsis(e.target.value)} placeholder="Jedno–dwa zdania: o czym jest ten tekst. Widać je w konspekcie i na fiszkach." maxLength={2000} />
+          <Textarea id="work-synopsis" rows={3} value={synopsis.value} onChange={(e) => synopsis.set(e.target.value)} placeholder="Jedno–dwa zdania: o czym jest ten tekst. Widać je w konspekcie i na fiszkach." maxLength={MAX_SYNOPSIS} />
+          {proposed && <ProposedText id="synopsis" name="streszczenie" proposed={proposed.synopsis} value={synopsis.value} current="obecne" onUse={synopsis.set} />}
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="work-tags">Etykiety</Label>
-          <Input id="work-tags" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="np. morze, dzieciństwo" />
+          <Input id="work-tags" value={tags.value} onChange={(e) => tags.set(e.target.value)} placeholder="np. morze, dzieciństwo" />
           <p className="text-xs text-muted-foreground">Oddziel przecinkami. Po etykietach można filtrować listy tekstów.</p>
+          {proposed && <ProposedTags proposed={proposed.tags} taken={(tag) => typed.has(fold(tag))} known={(tag) => known.has(fold(tag))} onAdd={addTags} />}
           {offered.length > 0 && (
             // Etykiety już używane w bibliotece: jedno naciśnięcie zamiast pisania tej samej nazwy trochę inaczej.
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Etykiety używane w bibliotece">
               {offered.map(({ tag }) => (
-                <Button key={tag} type="button" variant="outline" size="sm" className="max-w-full" onClick={() => setTags((before) => [before.trim().replace(/,$/, "").trim(), tag].filter(Boolean).join(", "))} aria-label={`Dodaj etykietę ${tag}`}>
+                <Button key={tag} type="button" variant="outline" size="sm" className="max-w-full pointer-coarse:h-10" onClick={() => addTags([tag])} aria-label={`Dodaj etykietę ${tag}`}>
                   <Plus data-icon="inline-start" />
                   <span className="truncate">{tag}</span>
                 </Button>

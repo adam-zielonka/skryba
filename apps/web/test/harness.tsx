@@ -1,7 +1,7 @@
 import { EditorView } from "@codemirror/view";
 import { act } from "react";
 import { type Root, createRoot } from "react-dom/client";
-import { type AnyDraftEvent, type Library, type RevisionMeta, type ServerMessage, type StoredEvent, apply, countWords, emptyLibrary, joinTranscript, validate } from "@skryba/core";
+import { type AnyDraftEvent, type Exchange, type Library, type RevisionMeta, type ServerMessage, type StoredEvent, apply, countWords, emptyLibrary, joinTranscript, validate } from "@skryba/core";
 import { App } from "../src/App.tsx";
 import type { Backend, LinkStatus } from "../src/backend/types.ts";
 import { type Sync, initSync } from "../src/sync.ts";
@@ -139,6 +139,34 @@ export function fakeServer(options: { /** Serwer ma Claude: czyta kartki. */ cla
 }
 
 export type FakeServer = ReturnType<typeof fakeServer>;
+
+/** Pytanie o tekst, które doszło do Claude na niby. */
+export interface AskCall {
+  text: string;
+  question: string;
+  history: Exchange[];
+  /** Odpowiedź Claude; `earlier: null` udaje serwer sprzed dopytań, który tego pola nie zwraca. */
+  reply(answer: string | Error, earlier?: number | null): Promise<void>;
+}
+
+/** Claude na niby dla pytań o tekst: każde pytanie czeka, aż test na nie odpowie. */
+export function fakeClaude(server: FakeServer): AskCall[] {
+  const calls: AskCall[] = [];
+  server.backend.ask = (_workId, text, question, history = []) =>
+    new Promise((resolve, reject) => {
+      calls.push({
+        text,
+        question,
+        history,
+        reply: (answer, earlier) =>
+          act(async () => {
+            if (answer instanceof Error) reject(answer);
+            else resolve({ answer, ...(earlier === null ? {} : { earlier: earlier ?? history.length }) });
+          }),
+      });
+    });
+  return calls;
+}
 
 let root: Root | null = null;
 export let host: HTMLElement;

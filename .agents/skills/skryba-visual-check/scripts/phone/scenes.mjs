@@ -297,6 +297,70 @@ await scene("tekst-narzedzia", "#/w/latarnik", async (s) => {
   await s.wait(3200);
   await s.check("zapytaj: odpowiedź", { end: true });
 });
+await scene("zapytaj-rozmowa", "#/w/latarnik", async (s) => {
+  const question = s.page.getByRole("textbox", { name: "Pytanie o tekst" });
+  await s.tap("button", "Zapytaj");
+  await s.check("pusty panel");
+  await question.fill("Kim jest dziewczynka w żółtym płaszczu i czego chce od latarnika?");
+  await s.tap("button", "Zapytaj Claude");
+  await s.check("pytanie w drodze");
+  await s.wait(1500);
+  await s.check("pierwsza odpowiedź", { end: true });
+  await question.fill("A skąd wiadomo, że to nie pierwsze spotkanie?");
+  await s.tap("button", "Dopytaj");
+  await s.wait(1500);
+  await s.check("dopytanie: odpowiedź z listą", { end: true });
+  // Autor wraca do tekstu, zmienia go i otwiera panel jeszcze raz: rozmowa czeka, a panel mówi o zmianie.
+  await s.tap("button", "Zamknij panel");
+  await s.page.locator(".cm-content").tap();
+  await s.page.keyboard.press("Control+End");
+  await s.type(" Tym razem.");
+  await s.tap("button", "Zapytaj");
+  await s.check("po zmianie tekstu");
+  for (const next of ["A w drugim akapicie?", `${LONG_WORD}?`, "Czy zakończenie wynika z tego, co wiemy o latarniku, i czy liczba stopni ma tu jakieś znaczenie dla czytelnika, który czyta uważnie?"]) {
+    await question.fill(next);
+    await s.tap("button", "Dopytaj");
+    await s.wait(1500);
+  }
+  await s.check("długa rozmowa: najnowsza odpowiedź", { end: true });
+  await question.fill(`${"Długie pytanie, które rozpycha pole. ".repeat(12)}`);
+  await s.check("długie pytanie w polu");
+  await s.tap("button", "Nowa rozmowa");
+  await s.check("nowa rozmowa: poprzednią da się przywrócić");
+  await s.tap("button", "Przywróć rozmowę");
+  await s.check("rozmowa przywrócona");
+});
+await scene("zapytaj-notatka", "#/w/kp1", async (s) => {
+  const question = s.page.getByRole("textbox", { name: "Pytanie o tekst" });
+  // Rozdział książki: odpowiedź staje się notatką tej książki od razu, a komunikat stoi nad polem pytania.
+  await s.tap("button", "Zapytaj");
+  await question.fill("Co czytelnik wie o Helenie po tym rozdziale?");
+  await s.tap("button", "Zapytaj Claude");
+  await s.wait(1500);
+  await s.check("odpowiedź z przyciskiem", { end: true });
+  await s.tap("button", "Zachowaj jako notatkę");
+  await s.check("zachowana w książce: komunikat nad polem");
+  await s.tap("button", "Zamknij komunikat");
+  await s.check("zachowana: odnośnik do notatki", { end: true });
+  // Wpis dziennika: autor wybiera miejsce, może założyć teczkę.
+  await s.go("#/w/sen1");
+  await s.tap("button", "Zapytaj");
+  await question.fill("Czy ten sen wraca w innych wpisach?");
+  await s.tap("button", "Zapytaj Claude");
+  await s.wait(1500);
+  await s.tap("button", "Zachowaj jako notatkę");
+  await s.check("wpis dziennika: wybór miejsca", { end: true });
+  await s.page.locator("#keep-new-name").fill("Opowiadania");
+  await s.check("nazwa zajęta");
+  await s.page.locator("#keep-new-name").fill(LONG_TITLE);
+  await s.check("długa nazwa nowej teczki");
+  await s.tap("button", "Załóż i zachowaj");
+  await s.check("zachowana w nowej teczce: komunikat z długą nazwą");
+  await s.tap("button", "Otwórz");
+  await s.check("otwarta notatka", { end: true });
+  await s.tap("button", "Historia");
+  await s.check("historia notatki: odpowiedź Claude");
+});
 await scene("tekst-historia", "#/w/latarnik", async (s) => {
   await s.tap("button", "Historia");
   await s.check("lista wersji", { end: true });
@@ -313,6 +377,39 @@ await scene("tekst-szczegoly-ksiazka", "#/w/kp1", async (s) => {
   await s.check("rozdział książki", { end: true });
   await s.page.locator("#work-synopsis").fill("");
   await s.check("puste streszczenie: podpowiedź");
+});
+await scene("tekst-szczegoly-propozycja", "#/w/kp1", async (s) => {
+  // Rozdział z tytułem i streszczeniem: propozycja staje przy polach i może je tylko jawnie zastąpić.
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Szczegóły tekstu");
+  await s.check("przed prośbą");
+  await s.tap("button", "Zaproponuj");
+  await s.check("Claude czyta tekst");
+  await s.wait(1500);
+  await s.check("propozycje przy polach");
+  await s.page.locator('[data-testid="proposed-tags"]').scrollIntoViewIfNeeded();
+  await s.check("propozycja etykiet: znane i nowe");
+  await s.tap("button", "Zastąp obecne");
+  await s.check("streszczenie zastąpione, można cofnąć");
+  await s.tap("button", "Użyj wszystkich");
+  await s.check("etykiety dopisane", { end: true });
+  await s.tap("button", "Zapisz");
+  await s.check("po zapisie");
+  // Opowiadanie bez streszczenia: „Użyj” przy pustym polu, „Zastąp obecny” przy tytule.
+  await s.go("#/w/latarnik");
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Szczegóły tekstu");
+  await s.tap("button", "Zaproponuj");
+  await s.wait(1500);
+  await s.check("puste streszczenie: „Użyj”");
+  await s.tap("button", "Użyj");
+  await s.tap("button", "Zastąp obecny");
+  await s.check("tytuł i streszczenie wstawione");
+  // Autor wpisuje własny, długi tytuł: propozycja zostaje obok, a pole nie rozpycha okna.
+  await s.page.locator("#work-title").fill(LONG_TITLE);
+  await s.check("własny długi tytuł obok propozycji");
+  await s.page.locator("#work-tags").fill(`morze, ${LONG_WORD}`);
+  await s.check("długa etykieta w polu", { end: true });
 });
 await scene("tekst-trafienia", `#/w/latarnik?szukaj=${encodeURIComponent("latarnik schody")}`, async (s) => {
   await s.check("wyróżnione trafienia");
@@ -615,6 +712,43 @@ await scene("szukaj", "#/szukaj", async (s) => {
   await s.tap("button", "Zapytaj Claude");
   await s.wait(3500);
   await s.check("odpowiedź Claude ze źródłami", { end: true });
+});
+await scene("szukaj-rozmowa", "#/szukaj", async (s) => {
+  const search = s.page.getByRole("searchbox", { name: "Szukaj w bibliotece" });
+  const more = s.page.getByRole("textbox", { name: "Dopytanie do biblioteki" });
+  await search.fill("co robi latarnik, kiedy przychodzi mgła");
+  await s.wait(700);
+  await s.tap("button", "Zapytaj Claude");
+  await s.check("pytanie w drodze");
+  await s.wait(2500);
+  await more.scrollIntoViewIfNeeded();
+  await s.check("pierwsza odpowiedź: zachowanie i pole dopytania");
+  await more.fill("A co wtedy z samą latarnią? Czy światło zostaje zapalone do rana, czy latarnik gasi je, kiedy mgła odchodzi?");
+  await s.check("wpisane długie dopytanie");
+  await s.tap("button", "Dopytaj");
+  await s.check("dopytanie w drodze");
+  await s.wait(2500);
+  await s.check("druga odpowiedź", { end: true });
+  // Pytanie do biblioteki nie ma własnego zbioru: autor wybiera, gdzie stanie notatka.
+  await s.tap("button", "Zachowaj jako notatkę", 1);
+  await s.check("wybór miejsca na notatkę", { end: true });
+  await s.tap("button", /^Opowiadania/);
+  await s.check("zachowana: komunikat i odnośnik");
+  // Komunikat leży poza oknem wyszukiwania, więc okno chowa go przed czytnikiem ekranu: scena szuka go po znaczniku.
+  const notice = (label) => s.page.locator("[data-notice] button", { hasText: label });
+  await s.page.locator('[data-notice] button[aria-label="Zamknij komunikat"]').tap({ timeout: 4000 });
+  // Pytanie z pola szukania zaczyna nową rozmowę; poprzednia czeka na przywrócenie.
+  await search.fill("skąd przyszła mgła");
+  await s.wait(700);
+  await s.tap("button", "Zapytaj Claude");
+  await s.check("nowe pytanie: powrót do poprzedniej rozmowy");
+  await s.tap("button", "Przywróć poprzednią rozmowę");
+  await more.scrollIntoViewIfNeeded();
+  await s.check("przywrócona: pytanie w polu dopytania");
+  await s.tap("button", "Zamknij rozmowę");
+  await s.check("zamknięta: komunikat z przywróceniem");
+  await notice("Przywróć").tap({ timeout: 4000 });
+  await s.check("przywrócona z komunikatu");
 });
 await scene("statystyki", "#/statystyki", async (s) => {
   await s.check("30 dni", { end: true });

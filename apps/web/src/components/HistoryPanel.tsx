@@ -2,7 +2,7 @@ import { diffWordsWithSpace } from "diff";
 import { ArrowLeft, RotateCcw, Tag } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { type RevisionMeta, type Work, newId } from "@skryba/core";
-import { formatDay, formatTime, groupSessions, originLabel, plural } from "../lib/history.ts";
+import { firstRevision, formatDay, formatTime, groupSessions, originLabel, plural } from "../lib/history.ts";
 import { sync, useSync } from "../sync.ts";
 import { Chip, ErrorNote, Hint, Panel, Spinner, errorMessage } from "./ui.tsx";
 
@@ -48,6 +48,7 @@ export function useRevisions(work: Work, enabled: boolean, refresh: number): { r
 export function HistoryPanel({ work, revisions, error, selected, onSelect, onClose }: Props) {
   const { link } = useSync();
   const sessions = useMemo(() => (revisions ? groupSessions(revisions) : []), [revisions]);
+  const first = useMemo(() => (revisions ? firstRevision(revisions) : null), [revisions]);
   const [open, setOpen] = useState<string | null>(null);
 
   let lastDay = "";
@@ -88,7 +89,7 @@ export function HistoryPanel({ work, revisions, error, selected, onSelect, onClo
                   </span>
                   {isCurrent && <Chip tone="accent">bieżąca</Chip>}
                   {newest.label && <Chip tone="add">{newest.label}</Chip>}
-                  {newest.origin !== "editor" && <Chip>{originLabel(newest.origin)}</Chip>}
+                  {newest.origin !== "editor" && <Chip>{originLabel(newest.origin, newest.id === first)}</Chip>}
                 </span>
                 <span className="mt-0.5 block text-sm text-ink-2">
                   {newest.device} · {plural(newest.words, "słowo", "słowa", "słów")}
@@ -229,7 +230,7 @@ export function RevisionDiff({ work, revisions, revisionId, currentText, blocked
       {blocked && <p className="border-b border-line bg-warn-soft px-4 py-2 text-sm text-warn">{blocked}</p>}
       {revision && (
         <p className="border-b border-line px-4 py-2 text-sm text-ink-2">
-          Wersja z {formatDay(revision.at)}, {formatTime(revision.at)} · {revision.device} · {originLabel(revision.origin)}
+          Wersja z {formatDay(revision.at)}, {formatTime(revision.at)} · {revision.device} · {originLabel(revision.origin, revisions !== null && revision.id === firstRevision(revisions))}
           {revision.label ? ` · „${revision.label}”` : ""}
           {against === "previous"
             ? previous

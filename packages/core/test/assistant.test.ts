@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type AiPrefs, type AnyDraftEvent, type Library, aiChoice, apply, emptyLibrary, validate } from "../src/index.ts";
+import { AI_TASKS, type AiPrefs, type AnyDraftEvent, type Library, aiChoice, apply, emptyLibrary, validate } from "../src/index.ts";
 
 let n = 0;
 const set = (ai: unknown, extra: object = {}): AnyDraftEvent => ({ id: `ai${++n}`, at: "2026-03-01T10:00:00.000Z", device: "Komputer", type: "prefs.set", payload: { ...extra, ai } }) as AnyDraftEvent;
@@ -18,7 +18,7 @@ test("bez ustawień działa model serwera i namysł dobrany do zadania", () => {
 
 test("jeden wybór dla wszystkich zadań, z pominiętym polem zostającym domyślnym", () => {
   let lib = fold(emptyLibrary(), set({ all: { model: "claude-fable-5-2", effort: "xhigh" } }));
-  for (const task of ["proofread", "define", "coherence", "ask", "library", "photo", "filing"] as const) {
+  for (const task of AI_TASKS) {
     assert.deepEqual(aiChoice(lib.prefs.ai, task, "claude-opus-5-6"), { model: "claude-fable-5-2", effort: "xhigh" });
   }
   // sam model: namysł dalej dobiera się do zadania

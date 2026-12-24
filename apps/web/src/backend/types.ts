@@ -4,7 +4,10 @@ import type {
   BlobRef,
   CoherenceResult,
   DefinitionResult,
+  DetailsProposal,
+  Exchange,
   LibraryAnswer,
+  LibraryExchange,
   PostEventsResponse,
   ProofreadResult,
   RevisionMeta,
@@ -38,9 +41,15 @@ export interface Backend {
   proofread(workId: string, text: string): Promise<ProofreadResult>;
   define(word: string, context: string): Promise<DefinitionResult>;
   coherence(workId: string, text: string, focus: string | null, withShelf: boolean): Promise<CoherenceResult>;
-  ask(workId: string, text: string, question: string): Promise<AskResult>;
-  /** Pytanie do całej biblioteki; `shelves` zawęża je do wskazanych zbiorów. */
-  askLibrary(question: string, shelves: string[] | null): Promise<LibraryAnswer>;
+  /** Pytanie o tekst; `history` to wcześniejsze pytania i odpowiedzi tej samej rozmowy, które mają pójść razem z nim. */
+  ask(workId: string, text: string, question: string, history?: Exchange[]): Promise<AskResult>;
+  /**
+   * Pytanie do całej biblioteki; `shelves` zawęża je do wskazanych zbiorów. `history` to wcześniejsza część
+   * rozmowy przy dopytaniu: pytania, odpowiedzi i miejsca źródeł, bez treści tekstów.
+   */
+  askLibrary(question: string, shelves: string[] | null, history?: LibraryExchange[]): Promise<LibraryAnswer>;
+  /** Propozycja tytułu, streszczenia i etykiet dla tekstu; niczego nie zapisuje. */
+  describe(workId: string, text: string): Promise<DetailsProposal>;
 }
 
 export class BackendError extends Error {

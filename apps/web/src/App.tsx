@@ -288,8 +288,9 @@ export function App() {
         {newShelf && <NewShelfDialog initialKind={newShelf} onClose={() => setNewShelf(null)} />}
         {importing && <ImportDialog {...(importing.shelf !== undefined ? { shelf: importing.shelf } : {})} onClose={() => setImporting(null)} />}
 
+        {/* W tekście komunikat stoi nad paskiem stanu, a gdy narzędzie zakrywa ekran i ma u dołu pole — nad tym polem (`Panel`). */}
         {notice && (
-          <div className={`pointer-events-none fixed inset-x-0 z-[60] flex justify-center px-4 ${writing ? "bottom-[calc(3rem+env(safe-area-inset-bottom))]" : "bottom-[calc(5rem+env(safe-area-inset-bottom))] md:bottom-6"}`} role="status" data-notice>
+          <div className={`pointer-events-none fixed inset-x-0 z-[60] flex justify-center px-4 ${writing ? "bottom-[max(calc(3rem+env(safe-area-inset-bottom)),calc(var(--panel-footer,0px)+0.5rem))]" : "bottom-[calc(5rem+env(safe-area-inset-bottom))] md:bottom-6"}`} role="status" data-notice>
             {/* Naciśnięcie komunikatu myszą nie zabiera fokusu miejscu, w którym autor pisze: po zamknięciu komunikatu
                 albo okna, które otworzyło jego działanie („Nazwij wersję”), pisanie trafia tam, gdzie trafiało. */}
             <div className="pointer-events-auto flex max-w-md items-start gap-2 rounded-xl bg-foreground px-4 py-3 text-sm text-background shadow-lg" onMouseDown={(event) => event.preventDefault()}>

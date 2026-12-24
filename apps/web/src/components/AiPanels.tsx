@@ -1,4 +1,4 @@
-import { BookOpen, Check, ExternalLink, MessageCircleQuestion, ScanSearch, SpellCheck, X } from "lucide-react";
+import { BookOpen, Check, ExternalLink, ScanSearch, SpellCheck, X } from "lucide-react";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import type {
   CoherenceResult,
@@ -15,7 +15,7 @@ import { BudgetNote } from "./budget.tsx";
 import type { EditorHandle, Mark } from "./Editor.tsx";
 import { Chip, ErrorNote, Hint, Panel, Spinner, errorMessage } from "./ui.tsx";
 
-interface PanelProps {
+export interface PanelProps {
   work: Work;
   editor: RefObject<EditorHandle | null>;
   onClose(): void;
@@ -25,7 +25,7 @@ interface PanelProps {
  * Rośnie, gdy w edytorze zmienia się treść (z `selection` także zaznaczenie). Panel liczy wtedy na nowo
  * to, co wziął z tekstu, zamiast trzymać pozycje i zaznaczenie sprzed zmiany.
  */
-function useEditorTick(editor: RefObject<EditorHandle | null>, selection = false): number {
+export function useEditorTick(editor: RefObject<EditorHandle | null>, selection = false): number {
   const [tick, setTick] = useState(0);
   useEffect(() => editor.current?.watch((docChanged) => (docChanged || selection) && setTick((n) => n + 1)), [editor, selection]);
   return tick;
@@ -453,66 +453,6 @@ export function CoherencePanel({ work, editor, onClose }: PanelProps) {
           </ul>
         </>
       )}
-    </Panel>
-  );
-}
-
-export function AskPanel({ work, editor, onClose }: PanelProps) {
-  const blocked = useAiBlocked();
-  const [question, setQuestion] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [exchanges, setExchanges] = useState<{ question: string; answer: string }[]>([]);
-
-  const ask = async () => {
-    const asked = question.trim();
-    if (!asked) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const { answer } = await sync().backend.ask(work.id, editor.current?.getText() ?? work.text, asked);
-      setExchanges((list) => [{ question: asked, answer }, ...list]);
-      setQuestion("");
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Panel title="Zapytaj o tekst" onClose={onClose}>
-      <Hint>Zadaj Claude pytanie o ten tekst: o postać, tempo, zakończenie, o to, co czytelnik zrozumie z danej sceny.</Hint>
-      <form
-        className="space-y-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void ask();
-        }}
-      >
-        <textarea className="field min-h-24 py-2" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="np. Czy zakończenie wynika z tego, co wiemy o bohaterze?" aria-label="Pytanie o tekst" />
-        {blocked ? (
-          <Hint>{blocked}</Hint>
-        ) : (
-          <>
-            <BudgetNote />
-            <button type="submit" className="btn-primary w-full" disabled={busy || !question.trim()}>
-              <MessageCircleQuestion className="size-4" aria-hidden /> Zapytaj
-            </button>
-          </>
-        )}
-      </form>
-      {busy && <Spinner label="Claude odpowiada…" />}
-      {error && <ErrorNote>{error}</ErrorNote>}
-      <ul className="space-y-3">
-        {exchanges.map((exchange, i) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: lista tylko rośnie od początku, wpisy się nie przestawiają
-          <li key={exchanges.length - i} className="card p-3">
-            <p className="text-sm font-semibold">{exchange.question}</p>
-            <p className="mt-2 text-sm leading-relaxed whitespace-pre-wrap">{exchange.answer}</p>
-          </li>
-        ))}
-      </ul>
     </Panel>
   );
 }

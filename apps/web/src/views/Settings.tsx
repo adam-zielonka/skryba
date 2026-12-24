@@ -1092,7 +1092,7 @@ function About() {
         {/* Opis ma zgadzać się z tym, co serwer naprawdę wysyła: trasy narzędzi w `apps/server/src/http.ts` i zapiski w `captures.ts`. */}
         <Row
           title="Claude"
-          hint="Do Claude trafia to, co wyślesz narzędziem. Korekta, pytanie do tekstu i spójność wysyłają otwarty tekst, słownik — słowo ze zdaniem, w którym stoi. Spójność dołącza inne teksty ze zbioru, gdy zaznaczysz porównanie z nimi. Część próśb niesie też kilka zdań o autorze z konfiguracji serwera. Narzędzie „Styl” liczy tekst na urządzeniu i niczego nie wysyła."
+          hint="Do Claude trafia to, co wyślesz narzędziem. Korekta, pytanie do tekstu i spójność wysyłają otwarty tekst, słownik — słowo ze zdaniem, w którym stoi. Dopytanie niesie też wcześniejsze pytania i odpowiedzi z tej samej rozmowy. Propozycja tytułu, streszczenia i etykiet wysyła otwarty tekst z jego tytułem i etykietami oraz nazwy etykiet używanych w bibliotece. Spójność dołącza inne teksty ze zbioru, gdy zaznaczysz porównanie z nimi. Część próśb niesie też kilka zdań o autorze z konfiguracji serwera. Narzędzie „Styl” liczy tekst na urządzeniu i niczego nie wysyła."
         />
         <Row
           title="Zdjęcia i nagrania"
@@ -1100,7 +1100,7 @@ function About() {
         />
         <Row
           title="Wyszukiwanie"
-          hint="Pytanie do całej biblioteki wysyła samo pytanie i fragmenty tekstów, które znalazła do niego wyszukiwarka; zwykłe wyszukiwanie nie wysyła niczego."
+          hint="Pytanie do całej biblioteki wysyła samo pytanie i fragmenty tekstów, które znalazła do niego wyszukiwarka. Dopytanie niesie też wcześniejsze pytania i odpowiedzi z tej rozmowy oraz fragmenty, na które wskazała poprzednia odpowiedź. Zwykłe wyszukiwanie nie wysyła niczego."
         />
       </Group>
 

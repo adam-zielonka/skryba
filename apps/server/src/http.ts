@@ -5,6 +5,8 @@ import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
   MAX_BLOB_BYTES,
+  MAX_LIBRARY_QUESTION,
+  MAX_QUESTION,
   SearchIndex,
   type AnyDraftEvent,
   type RevisionList,
@@ -13,6 +15,10 @@ import {
   type Snapshot,
   type Work,
   entryOf,
+  exchangesFrom,
+  knownTags,
+  libraryExchangesFrom,
+  shelfViews,
 } from "@skryba/core";
 import type { Ai } from "./ai.ts";
 import { AiError } from "./ai.ts";
@@ -368,19 +374,33 @@ export function createApp(deps: AppDeps): Hono<Env> {
   });
 
   app.post("/api/ai/ask", async (c) => {
-    const body: { workId?: unknown; text?: unknown; question?: unknown } = await jsonBody(c);
+    const body: { workId?: unknown; text?: unknown; question?: unknown; history?: unknown } = await jsonBody(c);
     const { work, text } = workFrom(body);
-    const question = typeof body.question === "string" ? body.question.trim().slice(0, 4000) : "";
+    const question = typeof body.question === "string" ? body.question.trim().slice(0, MAX_QUESTION) : "";
     if (!question) return c.json({ error: "Wpisz pytanie." }, 400);
-    return slowJson(() => ai.ask(work, text, question));
+    // Wcześniejsza część rozmowy: ile z niej pójdzie do Claude, rozstrzyga `Ai.ask`, nie pytający.
+    const history = exchangesFrom(body.history);
+    if (!history) return c.json({ error: "Wcześniejsza część rozmowy ma zły kształt." }, 400);
+    return slowJson(() => ai.ask(work, text, question, history));
+  });
+
+  // Propozycja tytułu, streszczenia i etykiet. Do Claude idzie tekst i nazwy etykiet używanych w bibliotece;
+  // niczego nie zapisuje: co z propozycji trafi do tekstu, autor wybiera w „Szczegółach tekstu”.
+  app.post("/api/ai/describe", async (c) => {
+    const { work, text } = workFrom(await jsonBody(c));
+    const library = engine.state;
+    const kind = shelfViews(library).find((shelf) => shelf.name === work.shelf)?.kind ?? null;
+    return slowJson(() => ai.describe(work, text, kind, knownTags(Object.values(library.works))));
   });
 
   app.post("/api/ai/library", async (c) => {
-    const body: { question?: unknown; shelves?: unknown } = await jsonBody(c);
-    const question = typeof body.question === "string" ? body.question.trim().slice(0, 2000) : "";
+    const body: { question?: unknown; shelves?: unknown; history?: unknown } = await jsonBody(c);
+    const question = typeof body.question === "string" ? body.question.trim().slice(0, MAX_LIBRARY_QUESTION) : "";
     if (!question) return c.json({ error: "Wpisz pytanie." }, 400);
     const shelves = Array.isArray(body.shelves) ? body.shelves.filter((name): name is string => typeof name === "string").slice(0, 500) : null;
-    return slowJson(() => askLibrary(ai, searchIndex, () => engine.state, question, shelves));
+    const history = libraryExchangesFrom(body.history);
+    if (!history) return c.json({ error: "Wcześniejsza część rozmowy ma zły kształt." }, 400);
+    return slowJson(() => askLibrary(ai, searchIndex, () => engine.state, question, shelves, history));
   });
 
   // Adres do ponownego logowania: nawigacja tutaj omija pamięć podręczną aplikacji,

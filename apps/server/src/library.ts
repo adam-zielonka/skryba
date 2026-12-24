@@ -1,24 +1,31 @@
-import { type Library, type LibraryAnswer, type LibrarySource, type SearchIndex, findPassages, locateQuote } from "@skryba/core";
+import { LIBRARY_CONVERSATION_LIMITS, type Library, type LibraryAnswer, type LibraryExchange, type LibrarySource, type SearchIndex, conversationWindow, findPassages, locateQuote } from "@skryba/core";
 import type { Ai } from "./ai.ts";
 
 /**
  * Pytanie do całej biblioteki. Claude nie dostaje wszystkich tekstów: najpierw podpowiada,
  * jakimi słowami szukać, potem lokalna wyszukiwarka wybiera fragmenty, a odpowiedź powstaje
  * tylko z nich i wskazuje miejsca, do których da się przejść.
+ *
+ * Dopytanie (`history`) przechodzi tę samą drogę. Słowa do szukania Claude układa, widząc wcześniejsze pytania
+ * i odpowiedzi, bo „a co z drugim rozdziałem?” samo niczego nie znajdzie. Do nowych trafień dochodzą fragmenty
+ * spod miejsc, na które wskazała poprzednia odpowiedź: urządzenie przysyła tylko te miejsca, a treść serwer
+ * bierze z biblioteki. Nadal idą wyłącznie fragmenty wybrane przez wyszukiwarkę, nigdy cała biblioteka.
  */
-export async function askLibrary(ai: Ai, index: SearchIndex, library: () => Library, question: string, shelves: string[] | null): Promise<LibraryAnswer> {
-  const queries = await ai.libraryQueries(question);
+export async function askLibrary(ai: Ai, index: SearchIndex, library: () => Library, question: string, shelves: string[] | null, history: readonly LibraryExchange[] = []): Promise<LibraryAnswer> {
+  const earlier = conversationWindow(history, LIBRARY_CONVERSATION_LIMITS).kept;
+  const queries = await ai.libraryQueries(question, earlier);
   const current = library();
   index.sync(current);
-  const passages = findPassages(index, current, [question, ...queries], { shelves });
+  const passages = findPassages(index, current, [question, ...queries], { shelves, carry: earlier.at(-1)?.sources ?? [] });
   if (passages.length === 0) {
     return {
       answer: "W bibliotece nie ma tekstów, które pasowałyby do tego pytania. Spróbuj innych słów albo zdejmij zawężenie do zbioru.",
       sources: [],
       queries,
+      earlier: earlier.length,
     };
   }
-  const reply = await ai.libraryAnswer(question, passages);
+  const reply = await ai.libraryAnswer(question, passages, earlier);
   const sources: LibrarySource[] = [];
   for (const source of reply.sources) {
     const passage = passages[source.fragment - 1];
@@ -37,5 +44,5 @@ export async function askLibrary(ai: Ai, index: SearchIndex, library: () => Libr
   }
   // Numery fragmentów znaczą coś tylko w rozmowie z Claude; autor widzi tytuły i cytaty.
   const answer = reply.answer.replace(/\s*\[\d+(?:\s*[,–-]\s*\d+)*\]/g, "").trim();
-  return { answer, sources, queries };
+  return { answer, sources, queries, earlier: earlier.length };
 }

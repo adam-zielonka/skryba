@@ -95,6 +95,11 @@ export interface CoherenceResult {
 
 export interface AskResult {
   answer: string;
+  /**
+   * Ile wcześniejszych wymian tej rozmowy Claude dostał razem z pytaniem. Serwer sprzed dopytań tego pola
+   * nie zwraca i wcześniejszej rozmowy nie przekazuje, więc aplikacja wie, że odpowiedź jej nie uwzględnia.
+   */
+  earlier?: number;
 }
 
 /** Tekst, na który Claude powołał się w odpowiedzi na pytanie o bibliotekę. */
@@ -114,6 +119,8 @@ export interface LibraryAnswer {
   sources: LibrarySource[];
   /** Słowa, którymi Claude przeszukał bibliotekę, zanim odpowiedział. */
   queries: string[];
+  /** Ile wcześniejszych wymian rozmowy Claude dostał z tym pytaniem; starszy serwer tego pola nie zwraca. */
+  earlier?: number;
 }
 
 export interface AiRequestBase {
