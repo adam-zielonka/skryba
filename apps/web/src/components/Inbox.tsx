@@ -1,13 +1,14 @@
-import { Camera, FilePlus2, ImageOff, Inbox as InboxIcon, Mic, PenLine, RefreshCw, Sparkles, TextCursorInput, Trash2, Type } from "lucide-react";
-import { type MouseEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type BlobRef, type Capture, type ShelfKind, type ShelfView, fold, newId, shelfViews } from "@skryba/core";
+import { Camera, FilePlus2, ImageOff, Inbox as InboxIcon, ListChecks, Mic, PenLine, RefreshCw, Sparkles, TextCursorInput, Trash2, Type, X } from "lucide-react";
+import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type AppendPlace, type BlobRef, type Capture, type ShelfKind, type ShelfView, appendText, excerpt, fold, headingsOf, newId, shelfViews } from "@skryba/core";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { BackendError } from "../backend/types.ts";
 import { act, createShelf, today } from "../lib/actions.ts";
 import { useHold } from "../lib/busy.ts";
-import { formatDay, formatRelative, plural, pluralForm } from "../lib/history.ts";
+import { formatDay, formatRelative, formatShortDate, plural, pluralForm } from "../lib/history.ts";
 import { localStamp } from "../lib/media.ts";
 import { KIND_META } from "../lib/meta.ts";
 import { go } from "../lib/router.ts";
@@ -15,7 +16,7 @@ import { useShell } from "../shell/context.ts";
 import { sync, useSync } from "../sync.ts";
 import { Page, PageHeader } from "./bits.tsx";
 import { Sound, useBlobUrl, useLoadFailure } from "./media.tsx";
-import { KINDS } from "./shelf.tsx";
+import { KINDS, type Selection, useSelection } from "./shelf.tsx";
 import { Chip, ErrorNote, Hint, Modal, Spinner } from "./ui.tsx";
 
 function Photo({ blob, index }: { blob: BlobRef; index: number }) {
@@ -100,36 +101,87 @@ const MAX_UNSAVED_MS = 10_000;
 /** Tyle po odrzuceniu zapisku kolejne „Odrzuć” nie działa: karta niżej wjeżdża pod palec i drugie dotknięcie trafiłoby w nią. */
 const DISCARD_GUARD_MS = 600;
 
+/** Treść kilku zapisków jako jeden tekst: w kolejności łapania, każdy osobnym akapitem. */
+export const joinedText = (items: readonly { text: string }[]): string =>
+  items
+    .map((item) => item.text.trim())
+    .filter(Boolean)
+    .join("\n\n");
+
 /**
- * Robi z zapisku nowy tekst w zbiorze. Datę i godzinę z kartki dostaje tylko
+ * Od najdawniej złapanego: tak autor je zapisywał i tak czyta się je w jednym tekście. Kartki jednej sesji zdjęć
+ * i wpisy wydzielone z jednej serii powstają w tej samej milisekundzie; o ich kolejności mówi wtedy to, w jakiej
+ * weszły do biblioteki. Lista, z której przychodzą, trzyma tę kolejność (`Object.values` biblioteki), a sortowanie
+ * jej nie rusza, bo jest stabilne. Rozstrzyganie identyfikatorem ustawiałoby strony losowo.
+ */
+export const inCaptureOrder = (captures: readonly Capture[]): Capture[] => [...captures].sort((a, b) => a.at.localeCompare(b.at));
+
+/**
+ * Odkłada zapiski do tekstu, który ma już ich treść. Odmowa przy jednym nie zatrzymuje pozostałych: inaczej
+ * zostałyby w Zebranych, choć są już w tekście. Autor dowiaduje się o pierwszej odmowie.
+ */
+function fileAll(captures: readonly Capture[], workId: string): void {
+  const refused: string[] = [];
+  for (const capture of captures) {
+    const reason = sync().dispatch("capture.filed", { captureId: capture.id, workId });
+    if (reason) refused.push(reason);
+  }
+  if (refused.length > 0) sync().notify(`Treść jest już w tekście, ale ${pluralForm(refused.length, "zapisek został", `${refused.length} zapiski zostały`, `${refused.length} zapisków zostało`)} w Zebranych: ${refused[0]}`);
+}
+
+/**
+ * Zapamiętuje na urządzeniu ostatni wybór autora (zbiór, miejsce dopisku). Pełna albo wyłączona pamięć przeglądarki
+ * nie może przerwać odkładania zapisku w połowie: tekst już wtedy istnieje, a formularz zostałby otwarty.
+ */
+function remember(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* następnym razem formularz zacznie od wyboru domyślnego */
+  }
+}
+
+/**
+ * Robi z zapisku albo z kilku zapisków nowy tekst w zbiorze. Datę i godzinę z kartki dostaje tylko
  * wpis dziennika; to, co autor zapisał na kartce, zostaje też w opisie pierwszej wersji.
  */
-function fileAsNew(capture: Capture, shelves: ShelfView[], draft: { text: string; title: string; shelf: string; date: string }): string | null {
-  const writtenTime = whenOf(capture).time;
+function fileAsNew(captures: readonly Capture[], shelves: ShelfView[], draft: { text: string; title: string; shelf: string; date: string }): string | null {
+  const lead = captures[0];
+  if (!lead) return null;
+  const writtenTime = whenOf(lead).time;
   const s = sync();
   const kind = shelves.find((x) => x.name === draft.shelf)?.kind;
   if (kind === undefined && !createShelf(draft.shelf, "collection")) return null;
-  const written = writtenLabel(capture);
+  const written = writtenLabel(lead);
   const workId = newId();
-  const reason =
-    s.dispatch("work.created", {
-      workId,
-      revisionId: newId(),
-      title: draft.title.trim(),
-      shelf: draft.shelf,
-      date: kind === "journal" ? draft.date || null : null,
-      text: draft.text.trim(),
-      origin: "capture",
-      ...(kind === "journal" && writtenTime ? { time: writtenTime } : {}),
-      note: `Z zapisku (${KIND[capture.kind].label.toLowerCase()})${written ? `, ${whenSource(capture)}: ${written}` : ""}`,
-    }) ?? s.dispatch("capture.filed", { captureId: capture.id, workId });
+  const reason = s.dispatch("work.created", {
+    workId,
+    revisionId: newId(),
+    title: draft.title.trim(),
+    shelf: draft.shelf,
+    date: kind === "journal" ? draft.date || null : null,
+    text: draft.text.trim(),
+    origin: "capture",
+    ...(kind === "journal" && writtenTime ? { time: writtenTime } : {}),
+    note: captures.length > 1 ? `Z ${plural(captures.length, "zapisku", "zapisków", "zapisków")}` : `Z zapisku (${KIND[lead.kind].label.toLowerCase()})${written ? `, ${whenSource(lead)}: ${written}` : ""}`,
+  });
   if (reason) {
     s.notify(reason);
     return null;
   }
-  localStorage.setItem(LAST_SHELF_KEY, draft.shelf);
+  // Tekst już jest w bibliotece: odmowa przy odkładaniu zapisku nie może zostawić autora w formularzu,
+  // bo drugie „Utwórz” zrobiłoby drugi taki sam tekst.
+  fileAll(captures, workId);
+  remember(LAST_SHELF_KEY, draft.shelf);
   go({ name: "work", workId });
   return workId;
+}
+
+/** To, czego działanie na kilku zapiskach potrzebuje od karty: treść z jej pola i zapis tej treści. */
+interface CardHandle {
+  text(): string;
+  /** Zapisuje poprawkę z pola karty; fałsz, gdy biblioteka jej nie przyjęła (powód karta pokazała sama). */
+  save(): boolean;
 }
 
 export function Inbox() {
@@ -137,6 +189,12 @@ export function Inbox() {
   const shell = useShell();
   /** Chwila ostatniego odrzucenia, wspólna dla wszystkich kart na liście. */
   const lastDiscard = useRef(Number.NEGATIVE_INFINITY);
+  const selection = useSelection();
+  const cards = useRef(new Map<string, CardHandle>());
+  // Treść wpisana w polu karty żyje w karcie, dopóki autor nie wyjdzie z pola: pasek działań musi się
+  // dowiedzieć, że pusty zapisek właśnie ją dostał, inaczej jego przyciski zostałyby wyłączone.
+  const [, setTextState] = useState(0);
+  const textStateChanged = useCallback(() => setTextState((n) => n + 1), []);
   const captures = useMemo(
     () =>
       Object.values(library.captures)
@@ -154,9 +212,17 @@ export function Inbox() {
             : "Wszystko, co złapiesz w biegu: myśl, zdjęcie kartki, nagranie głosu."
         }
         actions={
-          <Button onClick={shell.capture} className="max-md:hidden">
-            <PenLine data-icon="inline-start" /> Nowy zapisek
-          </Button>
+          <>
+            {/* Jednego zapisku nie ma z czym łączyć: zaznaczanie pojawia się od dwóch. */}
+            {captures.length > 1 && !selection.active && (
+              <Button variant="outline" onClick={() => selection.start()}>
+                <ListChecks data-icon="inline-start" /> Zaznacz
+              </Button>
+            )}
+            <Button onClick={shell.capture} className="max-md:hidden">
+              <PenLine data-icon="inline-start" /> Nowy zapisek
+            </Button>
+          </>
         }
       />
       {captures.length === 0 ? (
@@ -177,11 +243,149 @@ export function Inbox() {
       ) : (
         <div className="flex flex-col gap-4">
           {captures.map((capture) => (
-            <CaptureCard key={capture.id} capture={capture} lastDiscard={lastDiscard} />
+            <CaptureCard key={capture.id} capture={capture} lastDiscard={lastDiscard} selection={selection} cards={cards.current} onTextState={textStateChanged} />
           ))}
+          <BulkBar selection={selection} captures={captures} cards={cards.current} lastDiscard={lastDiscard} />
         </div>
       )}
     </Page>
+  );
+}
+
+/**
+ * Pasek działań na zaznaczonych zapiskach: jeden tekst z kilku, dopisanie ich razem albo odrzucenie.
+ * Każdy zapisek zostaje odłożony do tego samego tekstu, więc jego zdjęcia i nagrania dalej są oryginałem tekstu.
+ */
+function BulkBar({ selection, captures, cards, lastDiscard }: { selection: Selection; captures: Capture[]; cards: Map<string, CardHandle>; lastDiscard: { current: number } }) {
+  // Okno pamięta tylko, które zapiski autor wybrał. Same zapiski czyta przy każdym rysowaniu z biblioteki, jak karta:
+  // propozycja zbioru, która doszła po otwarciu, wypełnia formularz, a zapisek odłożony albo odrzucony w tym czasie
+  // na innym urządzeniu wypada z okna, zamiast trafić do tekstu drugi raz.
+  const [form, setForm] = useState<{ mode: "new" | "append"; ids: string[] } | null>(null);
+  const kept = form ? inCaptureOrder(captures.filter((capture) => form.ids.includes(capture.id))) : [];
+  const emptied = form !== null && kept.length === 0;
+  useEffect(() => {
+    if (!emptied) return;
+    setForm(null);
+    sync().notify("Zaznaczone zapiski zostały w tym czasie odłożone albo odrzucone na innym urządzeniu.");
+  }, [emptied]);
+  // Lista zaznaczonych liczy się tylko, gdy pasek widać: przy otwartym oknie o wyborze mówi ono.
+  if (!selection.active && !form) return null;
+  const chosen = inCaptureOrder(captures.filter((capture) => selection.has(capture.id)));
+  const all = captures.length > 0 && captures.every((capture) => selection.has(capture.id));
+  // Zapisek bez treści albo jeszcze przepisywany nie staje się tekstem, tak samo jak na swojej karcie.
+  const unready = (capture: Capture, text: string) => capture.status === "new" || capture.status === "processing" || !text.trim();
+  const waiting = chosen.filter((capture) => unready(capture, cards.get(capture.id)?.text() ?? capture.text));
+  const blocked = chosen.length === 0 || waiting.length > 0;
+  const lacks = "jeszcze treści albo";
+  const waitingNote =
+    waiting.length === 0
+      ? null
+      : chosen.length === 1
+        ? `Zaznaczony zapisek nie ma ${lacks} czeka na przepisanie.`
+        : waiting.length === 1
+          ? `Jeden z zaznaczonych zapisków nie ma ${lacks} czeka na przepisanie. Odznacz go, żeby odłożyć ${chosen.length === 2 ? "pozostały" : "pozostałe"}.`
+          : `${plural(waiting.length, "zaznaczony zapisek nie ma", "zaznaczone zapiski nie mają", "zaznaczonych zapisków nie ma")} ${lacks} ${pluralForm(waiting.length, "czeka", "czekają", "czeka")} na przepisanie.${waiting.length < chosen.length ? ` Odznacz je, żeby odłożyć ${chosen.length - waiting.length === 1 ? "pozostały" : "pozostałe"}.` : ""}`;
+
+  /**
+   * Poprawki z pól kart idą do biblioteki przed działaniem, więc okno i odrzucenie biorą treść taką, jaką autor
+   * widzi. Fałsz: którejś poprawki biblioteka nie przyjęła (karta pokazała powód) i działanie nie rusza.
+   */
+  const saved = (): boolean => chosen.map((capture) => cards.get(capture.id)?.save() ?? true).every(Boolean);
+  const open = (mode: "new" | "append") => {
+    if (saved()) setForm({ mode, ids: chosen.map((capture) => capture.id) });
+  };
+
+  const discard = () => {
+    // Po odrzuceniu karty wjeżdżają pod palec: drugie dotknięcie nie może trafić w „Odrzuć” na którejś z nich.
+    if (performance.now() - lastDiscard.current < DISCARD_GUARD_MS) return;
+    saved();
+    const done: string[] = [];
+    for (const capture of chosen) if (act("capture.discarded", { captureId: capture.id })) done.push(capture.id);
+    selection.stop();
+    if (done.length === 0) return;
+    lastDiscard.current = performance.now();
+    sync().notify({
+      text: `Odrzucono ${plural(done.length, "zapisek", "zapiski", "zapisków")}.`,
+      action: {
+        label: "Cofnij",
+        run: () => {
+          for (const captureId of done) act("capture.restored", { captureId });
+        },
+      },
+    });
+  };
+
+  const close = () => setForm(null);
+  const text = joinedText(kept);
+  const gone = form ? form.ids.length - kept.length : 0;
+  // Zapisek, który znów jest przepisywany, zatrzymuje całość jak na swojej karcie: przepisana treść doszłaby po
+  // odłożeniu i została w zapisku, którego żaden widok już nie pokazuje. Formularz czeka schowany, z tym, co autor wpisał.
+  const held = kept.filter((capture) => unready(capture, capture.text));
+  return (
+    <>
+      {selection.active && (
+        <div className="sticky bottom-3 z-10 mx-auto flex w-full max-w-2xl flex-col gap-1.5 rounded-xl border bg-popover px-3 py-2 shadow-lg" role="toolbar" aria-label="Zaznaczone zapiski">
+          {/* Na wąskim ekranie dwa wiersze: licznik z zamknięciem, pod nimi działania; na szerokim wszystko staje w jednym. */}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+            <span className="px-1 text-sm font-medium tabular-nums">Zaznaczono: {chosen.length}</span>
+            <Button variant="ghost" size="sm" onClick={() => selection.toggleMany(captures.map((capture) => capture.id))}>
+              {all ? "Odznacz wszystkie" : `Zaznacz wszystkie (${captures.length})`}
+            </Button>
+            <span className="flex-1" />
+            <div className="flex flex-wrap items-center gap-2 max-sm:order-last max-sm:w-full">
+              <Button size="sm" disabled={blocked} onClick={() => open("new")}>
+                <FilePlus2 data-icon="inline-start" /> Nowy tekst
+              </Button>
+              <Button variant="outline" size="sm" disabled={blocked} onClick={() => open("append")} aria-label="Dopisz do tekstu">
+                <TextCursorInput data-icon="inline-start" /> Dopisz<span className="max-sm:hidden"> do tekstu</span>
+              </Button>
+              <Button variant="outline" size="sm" disabled={chosen.length === 0} onClick={discard}>
+                <Trash2 data-icon="inline-start" /> Odrzuć
+              </Button>
+            </div>
+            <Button variant="ghost" size="icon-sm" onClick={selection.stop} aria-label="Zakończ zaznaczanie">
+              <X />
+            </Button>
+          </div>
+          {waitingNote && (
+            <p className="px-1 text-xs text-muted-foreground" data-testid="bulk-waiting">
+              {waitingNote}
+            </p>
+          )}
+        </div>
+      )}
+      {form && kept.length > 0 && (
+        <Modal
+          title={form.mode === "new" ? `Nowy tekst z ${plural(kept.length, "zapisku", "zapisków", "zapisków")}` : `Dopisz ${plural(kept.length, "zapisek", "zapiski", "zapisków")} do tekstu`}
+          description={`Zapiski staną się jedną treścią w kolejności, w jakiej je złapano, każdy osobnym akapitem.${kept.some((capture) => capture.blobs.length > 0) ? " Ich zdjęcia i nagrania zostają oryginałem tekstu." : ""}`}
+          onClose={close}
+        >
+          {gone > 0 && (
+            <p className="text-sm text-muted-foreground" role="status" data-testid="bulk-gone">
+              {`Bez ${plural(gone, "zapisku", "zapisków", "zapisków")}: w tym czasie ${pluralForm(gone, "trafił", "trafiły", "trafiło")} do tekstu albo do kosza na innym urządzeniu.`}
+            </p>
+          )}
+          {/* Odstęp należy do ramki, a nie do obciętego akapitu: inaczej w dolnym odstępie widać górę czwartego wiersza. */}
+          <div className="rounded-lg border bg-background px-3 py-2">
+            <p className="line-clamp-3 text-sm leading-relaxed text-muted-foreground" data-testid="bulk-preview">
+              {excerpt(text, 320)}
+            </p>
+          </div>
+          {held.length > 0 && (
+            <p className="text-sm" role="status" data-testid="bulk-held">
+              {held.length === 1 ? "Jeden z zapisków jest znowu przepisywany albo stracił treść." : `${plural(held.length, "zapisek jest", "zapiski są", "zapisków jest")} znowu ${pluralForm(held.length, "przepisywany", "przepisywane", "przepisywanych")} albo bez treści.`} Formularz wróci, gdy
+              treść będzie gotowa.
+            </p>
+          )}
+          <div hidden={held.length > 0}>{form.mode === "new" ? <NewWorkForm captures={kept} text={text} onCancel={close} /> : <AppendForm captures={kept} text={text} onCancel={close} />}</div>
+          {held.length > 0 && (
+            <button type="button" className="btn" onClick={close}>
+              Anuluj
+            </button>
+          )}
+        </Modal>
+      )}
+    </>
   );
 }
 
@@ -207,7 +411,20 @@ export function redoNote(capture: Pick<Capture, "kind" | "blobs" | "from" | "spl
   return `${sent}${series} Nowa treść stanie pod obecną, więc nic nie zniknie: zostaw lepszą, a drugą usuń. Gdy wynik niczym się nie różni, treść zostaje bez zmian.`;
 }
 
-function CaptureCard({ capture, lastDiscard }: { capture: Capture; lastDiscard: { current: number } }) {
+function CaptureCard({
+  capture,
+  lastDiscard,
+  selection,
+  cards,
+  onTextState,
+}: {
+  capture: Capture;
+  lastDiscard: { current: number };
+  selection: Selection;
+  cards: Map<string, CardHandle>;
+  /** Pole treści stało się puste albo przestało nim być. */
+  onTextState(): void;
+}) {
   const { library, link, info } = useSync();
   const shelves = useMemo(() => shelfViews(library), [library]);
   const suggestion = capture.suggestion;
@@ -259,18 +476,35 @@ function CaptureCard({ capture, lastDiscard }: { capture: Capture; lastDiscard: 
   const shown = transcribing ? "idle" : mode;
   // Formularz otwarty, zanim przepisywanie ruszyło jeszcze raz, na ten czas tylko się chowa: tytuł, zbiór i data,
   // które autor już wpisał, czekają w nim, aż zapisek znów da się odłożyć.
-  const form = mode === "new" ? <NewWorkForm capture={capture} text={text} onCancel={() => setMode("idle")} /> : mode === "append" ? <AppendForm capture={capture} text={text} onCancel={() => setMode("idle")} /> : null;
+  const form = mode === "new" ? <NewWorkForm captures={[capture]} text={text} onCancel={() => setMode("idle")} /> : mode === "append" ? <AppendForm captures={[capture]} text={text} onCancel={() => setMode("idle")} /> : null;
 
-  const saveText = () => {
-    if (text === known.current) return;
+  const saveText = (): boolean => {
+    if (text === known.current) return true;
     // `seen` mówi każdej kopii biblioteki, na jakiej treści autor pracował: co doszło poza nią, zostaje pod jego tekstem.
     const reason = sync().dispatch("capture.text-set", { captureId: capture.id, text, seen: known.current });
     if (!reason) known.current = text;
     else if (reason !== refused.current) sync().notify(reason);
     refused.current = reason;
+    return !reason;
   };
   const save = useRef(saveText);
   save.current = saveText;
+  // Działanie na kilku zapiskach naraz bierze treść z pola tej karty i każe ją najpierw zapisać.
+  const shownText = useRef(text);
+  shownText.current = text;
+  useEffect(() => {
+    const handle: CardHandle = { text: () => shownText.current, save: () => save.current() };
+    cards.set(capture.id, handle);
+    return () => {
+      if (cards.get(capture.id) === handle) cards.delete(capture.id);
+    };
+  }, [cards, capture.id]);
+  const picked = selection.has(capture.id);
+  const blank = !text.trim();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: liczy się sama zmiana „pusty / z treścią”
+  useEffect(() => {
+    if (selection.active) onTextState();
+  }, [blank, selection.active, onTextState]);
   // Naciśnięcie przycisku myszą nie zabiera fokusu polu treści. Wyjście z pola zapisuje poprawkę, a zapis zdejmuje
   // z karty komunikat o nieudanym przepisaniu: przyciski pod nim przesuwały się między naciśnięciem a puszczeniem
   // i kliknięcie trafiało obok. Działania z dolnego rzędu same zaczynają od zapisu, a ponowieniu wystarcza autozapis.
@@ -328,8 +562,9 @@ function CaptureCard({ capture, lastDiscard }: { capture: Capture; lastDiscard: 
   };
 
   return (
-    <article className="card space-y-3 p-4" data-capture={capture.id}>
+    <article className={`card space-y-3 p-4 ${picked ? "ring-2 ring-primary/50" : ""}`} data-capture={capture.id}>
       <header className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
+        {selection.active && <Checkbox checked={picked} onMouseDown={keepFocus} onCheckedChange={() => selection.toggle(capture.id)} aria-label={`Zaznacz zapisek: ${excerpt(text, 60) || kind.label.toLowerCase()}`} />}
         <Chip>
           <kind.icon className="mr-1 size-3.5" aria-hidden /> {kind.label}
         </Chip>
@@ -432,7 +667,7 @@ function CaptureCard({ capture, lastDiscard }: { capture: Capture; lastDiscard: 
               disabled={!text.trim() || transcribing}
               onClick={() => {
                 saveText();
-                fileAsNew(capture, shelves, { text, title: suggestion.title, shelf: suggested.name, date: entryDay(capture) });
+                fileAsNew([capture], shelves, { text, title: suggestion.title, shelf: suggested.name, date: entryDay(capture) });
               }}
             >
               <Sparkles className="size-4" aria-hidden /> Odłóż do: {suggested.name}
@@ -457,15 +692,17 @@ function CaptureCard({ capture, lastDiscard }: { capture: Capture; lastDiscard: 
 const LAST_SHELF_KEY = "skryba.inbox.shelf";
 const FALLBACK_SHELF = "Szkice";
 
-function NewWorkForm({ capture, text, onCancel }: { capture: Capture; text: string; onCancel(): void }) {
+function NewWorkForm({ captures, text, onCancel }: { /** Jeden zapisek albo kilka, od najdawniej złapanego. */ captures: readonly Capture[]; text: string; onCancel(): void }) {
   const { library } = useSync();
   const shelves = useMemo(() => shelfViews(library), [library]);
+  const capture = captures[0] as Capture;
   // Pierwszy nagłówek Markdown z zapisku staje się propozycją tytułu.
   const heading = /^#{1,3}\s+(.+)$/m.exec(text)?.[1]?.trim() ?? "";
   // Propozycja Claude (zbiór, tytuł, data z kartki) wypełnia formularz; autor może wszystko zmienić. Przychodzi
   // chwilę po przepisanej treści, a po ponownym przepisaniu jeszcze raz, więc formularz bywa już wtedy otwarty:
   // pole, którego autor nie ruszył, bierze ją także wtedy, a ruszone zostaje przy tym, co wpisał, choćby je wyczyścił.
-  const suggestion = capture.suggestion;
+  // Kilka zapisków naraz: zbiór i data z pierwszego, a tytuł, który Claude dał jednemu, nie nazywa całości.
+  const suggestion = captures.length > 1 ? (capture.suggestion ? { ...capture.suggestion, title: "" } : undefined) : capture.suggestion;
   const [typedTitle, setTitle] = useState<string | null>(null);
   const [pickedShelf, setShelf] = useState<string | null>(null);
   const [pickedDate, setDate] = useState<string | null>(null);
@@ -488,7 +725,7 @@ function NewWorkForm({ capture, text, onCancel }: { capture: Capture; text: stri
           picked.reportValidity();
           return;
         }
-        fileAsNew(capture, shelves, { text, title, shelf, date });
+        fileAsNew(captures, shelves, { text, title, shelf, date });
       }}
     >
       <label className="block text-sm">
@@ -543,9 +780,22 @@ function NewWorkForm({ capture, text, onCancel }: { capture: Capture; text: stri
   );
 }
 
-function AppendForm({ capture, text, onCancel }: { capture: Capture; text: string; onCancel(): void }) {
+/** Gdzie autor ostatnio dopisywał zapiski: kto prowadzi notatki od najnowszych, wybiera początek za każdym razem. */
+const LAST_PLACE_KEY = "skryba.inbox.place";
+type Where = "end" | "start" | "heading";
+const WHERE: { value: Where; label: string }[] = [
+  { value: "end", label: "na końcu tekstu" },
+  { value: "start", label: "na początku tekstu" },
+  { value: "heading", label: "pod wybranym nagłówkiem" },
+];
+const lastWhere = (): Where => WHERE.find((item) => item.value === localStorage.getItem(LAST_PLACE_KEY))?.value ?? "end";
+
+function AppendForm({ captures, text, onCancel }: { /** Jeden zapisek albo kilka, od najdawniej złapanego. */ captures: readonly Capture[]; text: string; onCancel(): void }) {
   const { library } = useSync();
   const [query, setQuery] = useState("");
+  const [where, setWhere] = useState<Where>(lastWhere);
+  /** Tekst, którego nagłówki są rozwinięte do wyboru. */
+  const [opened, setOpened] = useState<string | null>(null);
   const matches = useMemo(() => {
     const q = fold(query.trim());
     return Object.values(library.works)
@@ -553,38 +803,90 @@ function AppendForm({ capture, text, onCancel }: { capture: Capture; text: strin
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .slice(0, 8);
   }, [library.works, query]);
+  const lead = captures[0] as Capture;
 
-  const appendTo = (workId: string) => {
+  const appendTo = (workId: string, place: AppendPlace) => {
     const work = library.works[workId];
     if (!work) return;
     const s = sync();
-    const joined = work.text.trim() ? `${work.text.replace(/\s+$/, "")}\n\n${text.trim()}\n` : `${text.trim()}\n`;
-    const reason =
-      s.dispatch("work.revised", {
-        workId,
-        revisionId: newId(),
-        baseRevisionId: work.headRevisionId,
-        text: joined,
-        origin: "capture",
-        note: `Dopisano zapisek (${KIND[capture.kind].label.toLowerCase()})`,
-      }) ?? s.dispatch("capture.filed", { captureId: capture.id, workId });
-    if (reason) s.notify(reason);
-    else go({ name: "work", workId });
+    const joined = appendText(work.text, text, place);
+    const reason = s.dispatch("work.revised", {
+      workId,
+      revisionId: newId(),
+      baseRevisionId: work.headRevisionId,
+      text: joined.text,
+      origin: "capture",
+      note: captures.length > 1 ? `Dopisano ${plural(captures.length, "zapisek", "zapiski", "zapisków")}` : `Dopisano zapisek (${KIND[lead.kind].label.toLowerCase()})`,
+    });
+    if (reason) return s.notify(reason);
+    // Dopisek już jest w tekście, więc nic po nim nie zatrzymuje autora w formularzu: ani odmowa przy odkładaniu
+    // zapisku, ani pełna pamięć urządzenia przy zapamiętywaniu miejsca. Drugie dopisanie podwoiłoby treść.
+    // Edytor otwiera się na dopisku, a nie tam, gdzie autor ostatnio pisał.
+    fileAll(captures, workId);
+    remember(LAST_PLACE_KEY, where);
+    go({ name: "work", workId, at: joined.at });
   };
 
   return (
     <div className="space-y-2 rounded-lg bg-muted p-3">
-      {/* biome-ignore lint/a11y/noAutofocus: formularz otwiera się na wyraźne życzenie */}
-      <input className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Szukaj po tytule lub zbiorze" aria-label="Szukaj tekstu" autoFocus />
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+        {/* biome-ignore lint/a11y/noAutofocus: formularz otwiera się na wyraźne życzenie */}
+        <input className="field" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Szukaj po tytule lub zbiorze" aria-label="Szukaj tekstu" autoFocus />
+        <Select
+          value={where}
+          onValueChange={(value) => {
+            setWhere(value as Where);
+            setOpened(null);
+          }}
+        >
+          <SelectTrigger className="w-full bg-background sm:w-60" aria-label="Gdzie dopisać">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {WHERE.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
       <ul className="space-y-0.5">
-        {matches.map((work) => (
-          <li key={work.id}>
-            <button type="button" className="flex w-full items-baseline gap-2 rounded-lg px-3 py-2 text-left hover:bg-paper-3" onClick={() => appendTo(work.id)}>
-              <span className="truncate font-serif text-[16px]">{work.title || "Bez tytułu"}</span>
-              <span className="ml-auto shrink-0 text-xs text-ink-3">{work.shelf}</span>
-            </button>
-          </li>
-        ))}
+        {matches.map((work) => {
+          const headings = opened === work.id ? headingsOf(work.text) : null;
+          return (
+            <li key={work.id}>
+              <button
+                type="button"
+                className="flex w-full items-baseline gap-2 rounded-lg px-3 py-2 text-left hover:bg-paper-3"
+                aria-expanded={where === "heading" ? opened === work.id : undefined}
+                onClick={() => (where === "heading" ? setOpened(opened === work.id ? null : work.id) : appendTo(work.id, where))}
+              >
+                <span className="truncate font-serif text-[16px]">{work.title || "Bez tytułu"}</span>
+                {/* Wpisy dziennika często nie mają tytułu: rozróżnia je data. */}
+                <span className="ml-auto shrink-0 text-xs text-ink-3">{[work.shelf, work.date ? formatShortDate(work.date) : ""].filter(Boolean).join(" · ")}</span>
+              </button>
+              {headings && headings.length === 0 && <p className="px-3 pb-2 text-sm text-muted-foreground">Ten tekst nie ma nagłówków. Wybierz powyżej „na końcu tekstu” albo „na początku tekstu”.</p>}
+              {headings && headings.length > 0 && (
+                <ul className="mb-2 ml-3 space-y-0.5 border-l pl-2" aria-label={`Nagłówki tekstu ${work.title || "bez tytułu"}`}>
+                  {headings.map((heading, index) => (
+                    <li key={heading.from}>
+                      <button
+                        type="button"
+                        className="block w-full truncate rounded-lg py-1.5 pr-3 text-left text-sm hover:bg-paper-3"
+                        style={{ paddingLeft: `${0.5 + (Math.min(heading.level, 4) - 1) * 0.75}rem` }}
+                        title="Dopisek trafi na koniec tego, co jest pod tym nagłówkiem"
+                        onClick={() => appendTo(work.id, { under: index })}
+                      >
+                        {heading.title}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          );
+        })}
       </ul>
       {matches.length === 0 && <Hint>Nie ma tekstu o takim tytule.</Hint>}
       <button type="button" className="btn w-full" onClick={onCancel}>Anuluj</button>

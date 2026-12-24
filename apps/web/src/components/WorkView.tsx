@@ -14,6 +14,7 @@ import {
   Info,
   Maximize2,
   MessageCircleQuestion,
+  Mic,
   Minimize2,
   MoreHorizontal,
   Plus,
@@ -46,6 +47,7 @@ import {
   manuscript,
   matchRanges,
   newId,
+  pieceAt,
   shelfViews,
   sourcesOf,
   tagCounts,
@@ -70,6 +72,7 @@ import { useShell } from "../shell/context.ts";
 import { type Notice, sync, useSync } from "../sync.ts";
 import { CompileDialog } from "../views/Compile.tsx";
 import { AskPanel, CoherencePanel, DictionaryPanel, ProofreadPanel } from "./AiPanels.tsx";
+import { CaptureSheet } from "./Capture.tsx";
 import { Editor, type EditorHandle } from "./Editor.tsx";
 import { FormatBar } from "./FormatBar.tsx";
 import { HistoryPanel, RevisionDiff, useRevisions } from "./HistoryPanel.tsx";
@@ -125,7 +128,7 @@ function pagesOf(chars: number): string {
 }
 
 export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z którego autor przyszedł: jego trafienia są wyróżnione. */ find?: string; /** Położenie trafienia, od którego zacząć. */ at?: number }) {
-  const { library, link, pendingCount } = useSync();
+  const { library, link, pendingCount, info } = useSync();
   const shell = useShell();
   const [dialog, setDialog] = useState<"details" | "move" | "download" | null>(null);
   /** Wersja, której autor właśnie nadaje nazwę. */
@@ -171,6 +174,8 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
   /** Treść wersji, której serwer nie przyjął. */
   const refusedText = useRef<string | null>(null);
   const aiFixes = useRef(0);
+  /** Opis wersji, którą zaraz zapisze treść wstawiona z zapisku; statystyki liczą ją jako słowa z zapisków. */
+  const captureNote = useRef<string | null>(null);
   const idleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const maxTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const workId = work.id;
@@ -191,14 +196,14 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
       if (text.length > MAX_TEXT) return false;
       if (text === refusedText.current && !asked) return false;
       const revisionId = newId();
-      const origin: Origin = aiFixes.current > 0 ? "ai" : "editor";
+      const origin: Origin = captureNote.current ? "capture" : aiFixes.current > 0 ? "ai" : "editor";
       const reason = sync().dispatch("work.revised", {
         workId,
         revisionId,
         baseRevisionId: base.current,
         text,
         origin,
-        ...(aiFixes.current > 0 ? { note: `Korekta: ${plural(aiFixes.current, "poprawka", "poprawki", "poprawek")}` } : {}),
+        ...(captureNote.current ? { note: captureNote.current } : aiFixes.current > 0 ? { note: `Korekta: ${plural(aiFixes.current, "poprawka", "poprawki", "poprawek")}` } : {}),
       });
       if (reason) {
         sync().notify(reason);
@@ -208,6 +213,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
       base.current = revisionId;
       seen.current.add(revisionId);
       aiFixes.current = 0;
+      captureNote.current = null;
       refusedText.current = null;
       setRefused(false);
       setDirty(false);
@@ -254,9 +260,14 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
     // Nie ma czego wyróżnić, a adres wskazuje miejsce: źródło odpowiedzi bez dosłownego cytatu albo
     // trafienie, którego po zmianie tekstu już nie widać. Miejsce podane wprost w adresie wygrywa
     // z zapamiętanym, bo edytor ustawił tamto, zanim doszło do tego wołania.
-    if (!marked && at !== undefined) editor.current?.reveal(at, at);
+    if (!marked && at !== undefined) {
+      editor.current?.reveal(at, at);
+      // Samo miejsce, bez zapytania (dopisek z Zebranych, źródło odpowiedzi): po pokazaniu znika z adresu.
+      // Inaczej przeładowanie strony albo „wstecz” pokazałyby je jeszcze raz zamiast miejsca, w którym autor skończył.
+      if (!find) replaceRoute({ name: "work", workId });
+    }
     return () => clearTimeout(hitsTimer.current);
-  }, [paintHits, at]);
+  }, [paintHits, at, find, workId]);
 
   const stepHit = (delta: 1 | -1) =>
     paintHits((ranges, cursor) => {
@@ -300,6 +311,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
       seen.current.add(revisionId);
       // Poprawki Claude i odmowa serwera dotyczyły treści, której w edytorze już nie ma.
       aiFixes.current = 0;
+      captureNote.current = null;
       refusedText.current = null;
       setRefused(false);
       setTooLong(false);
@@ -352,12 +364,94 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
     sync().notify(notice);
   }, [commit, saveTitle]);
 
-  // „Nazwij wersję” otwiera okno tego widoku: po wyjściu z tekstu komunikat nie miałby czego otworzyć.
+  // „Nazwij wersję” i „Pokaż” działają w tym widoku: po wyjściu z tekstu komunikat nie miałby czego otworzyć.
   useEffect(
     () => () => {
-      if (saveNotice.current && sync().getState().notice === saveNotice.current) sync().clearNotice();
+      const shown = sync().getState().notice;
+      if (shown && (shown === saveNotice.current || shown === dictationNotice.current)) sync().clearNotice();
     },
     [],
+  );
+
+  /**
+   * Dyktowanie do tekstu. Nagranie staje się zwykłym zapiskiem, a ten widok pamięta, gdzie ma stanąć jego
+   * treść: miejsce przesuwa się razem z tym, co autor pisze, czekając. Gdy wyjdzie z tekstu wcześniej,
+   * nic nie ginie: zapisek czeka w Zebranych jak każdy inny.
+   */
+  const [dictating, setDictating] = useState(false);
+  const dictated = useRef<{ captureId: string; pos: number }[]>([]);
+  const [awaiting, setAwaiting] = useState(0);
+  // Przeładowana strona zapomniałaby, gdzie miało stanąć nagranie: dopóki na nie czeka, aplikacja zostaje.
+  useHold(awaiting > 0);
+  /** Ostatnia wstawka z nagrania, dla „Pokaż” w komunikacie. */
+  const placed = useRef<[number, number] | null>(null);
+  const dictationNotice = useRef<Notice | null>(null);
+  useEffect(
+    () =>
+      editor.current?.watch((docChanged, mapPos, change) => {
+        if (!docChanged) return;
+        // Wczytana wersja (przywrócona, z innego urządzenia) wymienia naraz wszystko między wspólnym początkiem
+        // a końcem. Miejsce w środku takiej wymiany przestało istnieć, a przeliczona pozycja wskazywałaby
+        // przypadkowy punkt nowej treści: nagranie zostaje wtedy zwykłym zapiskiem w Zebranych.
+        const kept = change.loaded ? dictated.current.filter((item) => !change.gone(item.pos)) : dictated.current;
+        if (kept.length < dictated.current.length) {
+          dictated.current = kept;
+          setAwaiting(kept.length);
+          sync().notify({
+            text: "Wczytana wersja zmieniła miejsce, w którym miało stanąć nagranie. Przepisana treść będzie czekać w Zebranych.",
+            action: { label: "Zebrane", run: () => go({ name: "inbox" }) },
+          });
+        }
+        // To, co autor dopisze dokładnie w tym miejscu, czekając, zostaje za nagraniem: nagrał je wcześniej.
+        for (const item of dictated.current) item.pos = mapPos(item.pos, -1);
+        if (placed.current) placed.current = [mapPos(placed.current[0], 1), mapPos(placed.current[1], -1)];
+      }),
+    [],
+  );
+
+  /** Wstawia przepisane nagranie tam, gdzie czekało na nie miejsce. Fałsz znaczy: jeszcze nie teraz. */
+  const placeDictation = useCallback(
+    (item: { captureId: string; pos: number }, text: string): boolean => {
+      const handle = editor.current;
+      if (!handle) return false;
+      const doc = latest.current;
+      const at = Math.min(item.pos, doc.length);
+      const piece = pieceAt(doc, at, text);
+      const inbox = { label: "Zebrane", run: () => go({ name: "inbox" }) };
+      if (doc.length + piece.insert.length > MAX_TEXT) {
+        sync().notify({ text: "Ten tekst jest za długi, żeby wstawić do niego nagranie. Przepisana treść czeka w Zebranych.", action: inbox });
+        return true;
+      }
+      // To, co autor napisał sam, zostaje własną wersją; nagranie dostaje następną, z opisem i własnym źródłem.
+      // Gdy tej pierwszej nie da się zapisać, nagranie nie wchodzi do tekstu: inaczej słowa autora poszłyby
+      // do historii jako przepisane, a zapisek zniknąłby z Zebranych przy tekście, którego serwer nie ma.
+      if (!commit()) {
+        sync().notify({ text: "Tego tekstu nie udało się teraz zapisać, więc przepisane nagranie czeka w Zebranych.", action: inbox });
+        return true;
+      }
+      // Drugie nagranie podyktowane w tym samym miejscu staje za pierwszym, a nie przed nim.
+      const order = dictated.current;
+      const later = order.filter((other) => other.pos === at && order.indexOf(other) > order.indexOf(item));
+      handle.insert(at, piece.insert);
+      for (const other of later) other.pos = at + piece.insert.length;
+      placed.current = [piece.from, piece.to];
+      captureNote.current = "Wstawiono nagranie";
+      // Bez zapisanej wersji zapisek zostaje w Zebranych: powód odmowy pokazał już `commit`.
+      if (!commit() || !act("capture.filed", { captureId: item.captureId, workId })) return true;
+      const notice: Notice = {
+        text: "Nagranie przepisane i wstawione w tekst.",
+        action: {
+          label: "Pokaż",
+          run: () => {
+            if (placed.current) editor.current?.reveal(placed.current[0], placed.current[1]);
+          },
+        },
+      };
+      dictationNotice.current = notice;
+      sync().notify(notice);
+      return true;
+    },
+    [commit, workId],
   );
 
   // Ctrl/⌘S w przeglądarce zapisuje stronę do pliku; przy pisaniu autor chce nim zapisać tekst.
@@ -442,6 +536,25 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
     if (latest.current === committed.current) show(work.text, work.headRevisionId);
     else setIncoming(true);
   }, [work.headRevisionId, work.text, show]);
+
+  // Przepisane nagranie staje w tekście. Ten efekt stoi za wczytaniem wersji z innego urządzenia: gdy jedno
+  // i drugie przychodzi w tej samej aktualizacji biblioteki, wstawka trafia już do nowej treści i opiera się na niej.
+  useEffect(() => {
+    if (dictated.current.length === 0) return;
+    const left: { captureId: string; pos: number }[] = [];
+    for (const item of [...dictated.current]) {
+      const capture = entryOf(library.captures, item.captureId);
+      // Zapisek odłożony albo odrzucony gdzie indziej ma już swoje miejsce: tutaj nic się nie wstawia.
+      if (!capture || capture.status === "filed" || capture.status === "discarded") continue;
+      const inbox = { label: "Zebrane", run: () => go({ name: "inbox" }) };
+      if (capture.status === "failed") sync().notify({ text: "Nagrania nie udało się przepisać. Czeka w Zebranych: tam spróbujesz ponownie.", action: inbox });
+      else if (capture.status !== "ready") left.push(item);
+      else if (!capture.text.trim()) sync().notify({ text: "W nagraniu nie było słów do przepisania. Czeka w Zebranych.", action: inbox });
+      else if (!placeDictation(item, capture.text)) left.push(item);
+    }
+    dictated.current = left;
+    setAwaiting(left.length);
+  }, [library.captures, placeDictation]);
 
   // Odświeżanie napisu „zapisano … temu”.
   useEffect(() => {
@@ -663,6 +776,17 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
                     <Save /> Zapisz wersję
                     <DropdownMenuShortcut>{shortcut("S")}</DropdownMenuShortcut>
                   </DropdownMenuItem>
+                  {/* Bez przepisywania na serwerze nagranie nie stałoby się tekstem: zostaje wtedy zwykły zapisek. */}
+                  {info?.transcription.available && (
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        setSelectedRevision(null);
+                        setDictating(true);
+                      }}
+                    >
+                      <Mic /> Dyktuj do tekstu
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem
                     onSelect={() => {
                       // Plik powstaje z tego, co jest w edytorze, więc najpierw staje się to wersją.
@@ -861,7 +985,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
           </span>
           <span className="inline-flex shrink-0 items-center gap-1.5" aria-live="polite">
             {link !== "online" && <CloudOff className="size-3.5" aria-hidden />}
-            {status}
+            {awaiting > 0 ? (link === "online" ? "Przepisuję nagranie…" : "Nagranie czeka na połączenie") : status}
           </span>
         </footer>
       </section>
@@ -910,6 +1034,18 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
       )}
       {panel === "source" && sources.length > 0 && <SourcePanel sources={sources} editor={editor} onClose={() => setPanel(null)} />}
 
+      {dictating && (
+        <CaptureSheet
+          onClose={() => setDictating(false)}
+          dictate={{
+            workId,
+            onAdded: (captureId) => {
+              dictated.current = [...dictated.current, { captureId, pos: editor.current?.cursor() ?? latest.current.length }];
+              setAwaiting(dictated.current.length);
+            },
+          }}
+        />
+      )}
       {dialog === "details" && <DetailsDialog work={work} shelf={shelf} onClose={() => setDialog(null)} />}
       {dialog === "download" && <CompileDialog target={{ kind: "work", work, text: latest.current, ...(shelf?.meta?.author ? { author: shelf.meta.author } : {}) }} onClose={() => setDialog(null)} />}
       {naming && (

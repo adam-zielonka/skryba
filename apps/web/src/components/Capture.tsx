@@ -28,6 +28,13 @@ interface PanelProps {
   onDone(): void;
 }
 
+/** Dyktowanie do otwartego tekstu: nagranie staje się zapiskiem, a jego numer wraca do edytora, który wstawi przepisaną treść. */
+export interface Dictation {
+  /** Tekst, do którego autor dyktuje: zapisek niesie go w `into`, więc serwer nie szuka mu zbioru. */
+  workId: string;
+  onAdded(captureId: string): void;
+}
+
 const RECORDING = "trwające nagranie";
 
 /** „a”, „a i b”, „a, b i c”. */
@@ -44,15 +51,20 @@ async function attach(blob: Blob, name: string): Promise<Attachment> {
   return { ref: { sha, mime: blob.type, size: blob.size, name }, url: URL.createObjectURL(blob) };
 }
 
-function addCapture(kind: CaptureKind, text: string, blobs: BlobRef[], recorded?: { date: string; time: string | null } | null): boolean {
-  const reason = sync().dispatch("capture.added", { captureId: newId(), kind, text, blobs, ...(recorded ? { recorded } : {}) });
+/** Dopisuje zapisek; zwraca jego numer albo null, gdy biblioteka go nie przyjęła (powód idzie do autora). */
+function addCapture(kind: CaptureKind, text: string, blobs: BlobRef[], recorded?: { date: string; time: string | null } | null, into?: string): string | null {
+  const captureId = newId();
+  const reason = sync().dispatch("capture.added", { captureId, kind, text, blobs, ...(recorded ? { recorded } : {}), ...(into ? { into } : {}) });
   if (reason) sync().notify(reason);
-  return !reason;
+  return reason ? null : captureId;
 }
 
-/** Okno szybkiego zapisku: tekst, zdjęcia kartek albo nagranie głosu. */
-export function CaptureSheet({ onClose, stay }: { onClose(): void; /** Zostań przy pisanym tekście zamiast przechodzić do Zebranych. */ stay?: boolean }) {
-  const [tab, setTab] = useState<Tab>("text");
+/**
+ * Okno szybkiego zapisku: tekst, zdjęcia kartek albo nagranie głosu. Z `dictate` jest oknem dyktowania
+ * do otwartego tekstu: zostaje samo nagranie, a zapisek po przepisaniu trafia w miejsce kursora.
+ */
+export function CaptureSheet({ onClose, stay, dictate }: { onClose(): void; /** Zostań przy pisanym tekście zamiast przechodzić do Zebranych. */ stay?: boolean; dictate?: Dictation }) {
+  const [tab, setTab] = useState<Tab>(dictate ? "audio" : "text");
   // Zakładki są zamontowane wszystkie naraz i tylko chowane: przejście do innej nie kasuje
   // wpisanego tekstu, przygotowanych zdjęć ani nagrania, także trwającego.
   const [content, setContent] = useState<Record<Tab, string | null>>({ text: null, photo: null, audio: null });
@@ -76,6 +88,8 @@ export function CaptureSheet({ onClose, stay }: { onClose(): void; /** Zostań p
   }, [waiting.length]);
 
   const done = (from: Tab) => {
+    // Podyktowane do tekstu: o tym, co dalej, mówi edytor, który czeka na przepisaną treść.
+    if (dictate) return onClose();
     const left = TABS.filter((item) => item.name !== from && content[item.name]);
     const next = left[0];
     if (!next) {
@@ -98,8 +112,12 @@ export function CaptureSheet({ onClose, stay }: { onClose(): void; /** Zostań p
 
   return (
     <>
-      <Modal title="Nowy zapisek" description="Złap myśl teraz, miejsce dla niej znajdziesz później — trafi do Zebranych." onClose={requestClose}>
-        <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1" role="tablist" onFocus={remember}>
+      <Modal
+        title={dictate ? "Dyktuj do tekstu" : "Nowy zapisek"}
+        description={dictate ? "Serwer przepisze nagranie, a treść stanie w tekście tam, gdzie jest kursor. Nagranie zostaje przy tekście jako jego oryginał." : "Złap myśl teraz, miejsce dla niej znajdziesz później — trafi do Zebranych."}
+        onClose={requestClose}
+      >
+        <div className="grid grid-cols-3 gap-1 rounded-xl bg-muted p-1" role="tablist" hidden={dictate !== undefined} onFocus={remember}>
           {TABS.map((item) => {
             // Kropka przy zakładce, której autor nie widzi, a w której coś czeka albo trwa nagrywanie.
             const what = tab === item.name ? null : content[item.name];
@@ -119,14 +137,19 @@ export function CaptureSheet({ onClose, stay }: { onClose(): void; /** Zostań p
             );
           })}
         </div>
-        <div role="tabpanel" aria-label="Tekst" hidden={tab !== "text"} onFocus={remember}>
-          <TextCapture key={round.text} active={tab === "text"} onContent={report.text} onDone={() => done("text")} />
-        </div>
-        <div role="tabpanel" aria-label="Zdjęcie" hidden={tab !== "photo"} onFocus={remember}>
-          <PhotoCapture key={round.photo} active={tab === "photo"} onContent={report.photo} onDone={() => done("photo")} />
-        </div>
+        {/* Przy dyktowaniu do tekstu pozostałych zakładek nie ma: wpisany tam szkic zapisku czeka na zwykłe okno. */}
+        {!dictate && (
+          <>
+            <div role="tabpanel" aria-label="Tekst" hidden={tab !== "text"} onFocus={remember}>
+              <TextCapture key={round.text} active={tab === "text"} onContent={report.text} onDone={() => done("text")} />
+            </div>
+            <div role="tabpanel" aria-label="Zdjęcie" hidden={tab !== "photo"} onFocus={remember}>
+              <PhotoCapture key={round.photo} active={tab === "photo"} onContent={report.photo} onDone={() => done("photo")} />
+            </div>
+          </>
+        )}
         <div role="tabpanel" aria-label="Głos" hidden={tab !== "audio"} onFocus={remember}>
-          <AudioCapture key={round.audio} active={tab === "audio"} onContent={report.audio} onDone={() => done("audio")} />
+          <AudioCapture key={round.audio} active={tab === "audio"} onContent={report.audio} onDone={() => done("audio")} dictate={dictate} />
         </div>
       </Modal>
       <AlertDialog open={asking && waiting.length > 0} onOpenChange={setAsking}>
@@ -138,7 +161,7 @@ export function CaptureSheet({ onClose, stay }: { onClose(): void; /** Zostań p
           }}
         >
           <AlertDialogHeader>
-            <AlertDialogTitle>Porzucić ten zapisek?</AlertDialogTitle>
+            <AlertDialogTitle>{dictate ? "Porzucić to nagranie?" : "Porzucić ten zapisek?"}</AlertDialogTitle>
             <AlertDialogDescription>Niezapisane w tym oknie: {listed(waiting)}. Po porzuceniu nie da się tego odzyskać.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -146,7 +169,8 @@ export function CaptureSheet({ onClose, stay }: { onClose(): void; /** Zostań p
             <AlertDialogAction
               variant="destructive"
               onClick={() => {
-                clearCaptureDraft();
+                // Szkic zapisku pisanego należy do zwykłego okna: okno dyktowania go nie rusza.
+                if (!dictate) clearCaptureDraft();
                 onClose();
               }}
             >
@@ -213,7 +237,7 @@ interface Clip extends Attachment {
   recorded: Stamp | null;
 }
 
-function AudioCapture({ onContent, onDone }: PanelProps) {
+function AudioCapture({ onContent, onDone, dictate }: PanelProps & { dictate?: Dictation }) {
   const { info } = useSync();
   const [phase, setPhase] = useState<"idle" | "starting" | "recording">("idle");
   const [seconds, setSeconds] = useState(0);
@@ -380,10 +404,12 @@ function AudioCapture({ onContent, onDone }: PanelProps) {
   };
 
   const send = () => {
-    if (!clip || !addCapture("audio", "", [clip.ref], clip.recorded)) return;
+    const captureId = clip ? addCapture("audio", "", [clip.ref], clip.recorded, dictate?.workId) : null;
+    if (!clip || !captureId) return;
     // Zapisek poszedł: jego plik czeka na urządzeniu na wysyłkę, sprzątamy tylko adres podglądu.
     URL.revokeObjectURL(clip.url);
     held.current = null;
+    dictate?.onAdded(captureId);
     onDone();
   };
 
@@ -391,12 +417,16 @@ function AudioCapture({ onContent, onDone }: PanelProps) {
   const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
   return (
     <div className="space-y-3">
-      <Hint>
-        Nagraj myśl albo całą scenę. Nagranie zostaje przy zapisku.{" "}
-        {info?.transcription.available
-          ? "Serwer przepisze je na tekst w tle."
-          : "Automatyczne przepisywanie nie jest jeszcze włączone na serwerze — do tego czasu tekst dopiszesz ręcznie albo podyktujesz mikrofonem z klawiatury w zakładce Tekst."}
-      </Hint>
+      {dictate ? (
+        <Hint>Nagraj to, co ma trafić do tekstu. Potem możesz pisać dalej: przepisana treść wróci w to samo miejsce. Gdy wyjdziesz z tekstu wcześniej, nagranie poczeka w Zebranych.</Hint>
+      ) : (
+        <Hint>
+          Nagraj myśl albo całą scenę. Nagranie zostaje przy zapisku.{" "}
+          {info?.transcription.available
+            ? "Serwer przepisze je na tekst w tle."
+            : "Automatyczne przepisywanie nie jest jeszcze włączone na serwerze — do tego czasu tekst dopiszesz ręcznie albo podyktujesz mikrofonem z klawiatury w zakładce Tekst."}
+        </Hint>
+      )}
       {note && (
         <p className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn" role="alert">
           {note}
@@ -444,14 +474,14 @@ function AudioCapture({ onContent, onDone }: PanelProps) {
         <>
           {/* biome-ignore lint/a11y/useMediaCaption: nagranie własnego głosu autora, tekst powstaje z transkrypcji */}
           <audio controls src={clip.url} className="w-full" />
-          {clip.recorded && (
+          {clip.recorded && !dictate && (
             <Hint>
               Nagrane: {formatDay(`${clip.recorded.date}T12:00:00`)}, {clip.recorded.time}. Ta data i godzina będą propozycją przy odkładaniu zapisku.
             </Hint>
           )}
           {/* Dopóki wczytuje się plik, który ma zastąpić to nagranie, nie da się zapisać poprzedniego zamiast niego. */}
           <button type="button" className="btn-primary w-full" onClick={send} disabled={reading}>
-            Zapisz w Zebranych
+            {dictate ? "Przepisz i wstaw w tekst" : "Zapisz w Zebranych"}
           </button>
         </>
       )}

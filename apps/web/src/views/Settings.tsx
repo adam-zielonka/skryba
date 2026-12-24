@@ -957,7 +957,7 @@ function About() {
         />
         <Row
           title="Zdjęcia i nagrania"
-          hint="Zdjęcie z zapisku idzie do Claude do przepisania. Nagranie przepisuje program na serwerze, a jego zapis trafia do Claude, który porządkuje interpunkcję i akapity. „Przepisz ponownie” wysyła je jeszcze raz. Za każdym razem Claude proponuje potem zbiór i tytuł: dostaje do tego nazwy i opisy zbiorów, ich ostatnie tytuły oraz początki wcześniej odłożonych zapisków. Dodanie zapisku pisanego niczego nie wysyła."
+          hint="Zdjęcie z zapisku idzie do Claude do przepisania. Nagranie przepisuje program na serwerze, a jego zapis trafia do Claude, który porządkuje interpunkcję i akapity. „Przepisz ponownie” wysyła je jeszcze raz. Za każdym razem Claude proponuje potem zbiór i tytuł: dostaje do tego nazwy i opisy zbiorów, ich ostatnie tytuły oraz początki wcześniej odłożonych zapisków. „Dyktuj do tekstu” w edytorze to takie samo nagranie i idzie tą samą drogą, tylko bez propozycji zbioru: ma już swoje miejsce. Dodanie zapisku pisanego niczego nie wysyła."
         />
         <Row
           title="Wyszukiwanie"

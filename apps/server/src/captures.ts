@@ -37,6 +37,8 @@ export function filingContext(library: Library): { shelves: ShelfBrief[]; exampl
   for (const capture of Object.values(library.captures).sort((a, b) => b.at.localeCompare(a.at))) {
     const work = capture.status === "filed" && capture.workId ? library.works[capture.workId] : undefined;
     if (!work || work.trashed || !capture.text.trim()) continue;
+    // Nagranie podyktowane do otwartego tekstu trafiło tam samo: autor niczego nie wybierał, więc to nie przykład.
+    if (capture.into === work.id) continue;
     examples.push({ excerpt: excerpt(capture.text, 240), shelf: work.shelf, title: work.title, ...(capture.suggestion ? { suggested: capture.suggestion.shelf } : {}) });
     if (examples.length === EXAMPLES) break;
   }
@@ -177,8 +179,9 @@ export class CaptureProcessor {
       }
       text = this.withOwnText(captureId, text);
       this.engine.emit("capture.transcribed", { captureId, text, engine: engineName });
-      // Data i godzina z metadanych pliku stają się propozycją, tak jak data zapisana na kartce.
-      await this.suggest(captureId, text, capture.recorded?.date ?? null, capture.recorded?.time ?? null, "nagranie");
+      // Data i godzina z metadanych pliku stają się propozycją, tak jak data zapisana na kartce. Nagranie
+      // podyktowane do tekstu ma już swoje miejsce: Claude nie dobiera mu zbioru ani tytułu.
+      await this.suggest(captureId, text, capture.recorded?.date ?? null, capture.recorded?.time ?? null, "nagranie", capture.into === undefined);
     } catch (error) {
       const message = error instanceof AiError ? error.message : "Przepisywanie nie powiodło się. Spróbuj ponownie.";
       if (!(error instanceof AiError)) console.error("Błąd przepisywania zapisku:", error);
@@ -195,9 +198,9 @@ export class CaptureProcessor {
    * Dokłada do zapisku propozycję: datę i godzinę z kartki albo z pliku nagrania oraz zbiór i tytuł dobrane
    * do treści. Nieudana podpowiedź niczego nie psuje — zapisek jest już przepisany.
    */
-  private async suggest(captureId: string, text: string, date: string | null, time: string | null, source: "kartka" | "nagranie"): Promise<void> {
+  private async suggest(captureId: string, text: string, date: string | null, time: string | null, source: "kartka" | "nagranie", place = true): Promise<void> {
     let filing = { shelf: null as string | null, title: "", reason: "" };
-    if (text.trim() && this.ai.available) {
+    if (place && text.trim() && this.ai.available) {
       try {
         const { shelves, examples } = filingContext(this.engine.state);
         filing = await this.ai.suggestFiling(text, shelves, examples, { date, source });

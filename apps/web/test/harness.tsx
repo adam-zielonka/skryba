@@ -21,7 +21,7 @@ export const created = (workId: string, title: string, text: string, extra: obje
  * Serwer na niby, który zachowuje się jak prawdziwy: sprawdza zmiany i rozsyła przyjęte kanałem na żywo.
  * `hold` wstrzymuje odpowiedzi na wysyłkę, a `link` zmienia stan połączenia, jak przy utracie sieci.
  */
-export function fakeServer(options: { /** Serwer ma Claude: czyta kartki. */ claude?: boolean; /** Serwer umie przepisywać nagrania. */ transcription?: boolean } = {}) {
+export function fakeServer(options: { /** Serwer ma Claude: czyta kartki. */ claude?: boolean; /** Serwer umie przepisywać nagrania: aplikacja pokazuje wtedy dyktowanie do tekstu. */ transcription?: boolean } = {}) {
   let library: Library = emptyLibrary();
   const log: StoredEvent[] = [];
   const posted: AnyDraftEvent[] = [];
@@ -66,6 +66,11 @@ export function fakeServer(options: { /** Serwer ma Claude: czyta kartki. */ cla
         ai: { available: options.claude === true, model: options.claude ? "próbny" : "" },
         transcription: { available: options.transcription === true, engine: options.transcription ? "próba" : "" },
       };
+    },
+    // Załącznik zapisku: serwer przyjmuje go i oddaje jego opis, zanim przyjdzie samo zdarzenie.
+    uploadBlob: async (blob: Blob, name: string) => {
+      const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+      return { sha: [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join(""), mime: blob.type, size: blob.size, name };
     },
     snapshot: async () => ({ library, seq: log.length }),
     postEvents: async (events: AnyDraftEvent[]) => {

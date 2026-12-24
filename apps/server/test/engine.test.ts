@@ -228,6 +228,66 @@ test("nagranie z pliku: data i godzina z metadanych stają się propozycją po p
   store.close();
 });
 
+test("nagranie podyktowane do tekstu: serwer nie pyta Claude o zbiór, a jego odłożenie nie jest przykładem decyzji autora", async () => {
+  const dir = tempDir("test");
+  const store = new Store(dir);
+  const engine = new Engine(store);
+  const blob = store.putBlob(Buffer.from("dźwięk"), "audio/mp4", "scena.m4a");
+  let asked = 0;
+  const ai = {
+    available: true,
+    model: "próbny",
+    choice: () => ({ model: "próbny", effort: "low" }),
+    tidyDictation: async (raw: string) => `${raw}.`,
+    suggestFiling: async () => {
+      asked += 1;
+      return { shelf: "Pomysły", title: "Kuter", reason: "" };
+    },
+  } as unknown as Ai;
+  new CaptureProcessor(engine, store, ai, "echo Podyktowane zdanie {file}");
+  const settled = async (id: string) => {
+    for (let i = 0; i < 400 && engine.state.captures[id]?.status !== "ready"; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    return engine.state.captures[id];
+  };
+  engine.dispatch(
+    [
+      ev("shelf.set", { shelf: "Pomysły", kind: "collection" }),
+      ev("work.created", { workId: "w1", revisionId: "r1", title: "Scena", shelf: "Pomysły", date: null, text: "Początek sceny.", origin: "editor" }),
+      ev("work.created", { workId: "w2", revisionId: "r2", title: "Inna scena", shelf: "Pomysły", date: null, text: "Coś innego.", origin: "editor" }),
+    ],
+    false,
+  );
+
+  // Dyktowanie do otwartego tekstu: przepisane, ale bez pytania o zbiór i bez propozycji.
+  assert.deepEqual(engine.dispatch([ev("capture.added", { captureId: "d1", kind: "audio", text: "", blobs: [blob], into: "w1" })], true).rejected, []);
+  const dictated = await settled("d1");
+  assert.equal(dictated?.engine, "Whisper + Claude");
+  assert.match(dictated?.text ?? "", /Podyktowane zdanie/);
+  assert.equal(dictated?.suggestion, undefined);
+  assert.equal(asked, 0);
+  // Aplikacja odkłada je do tego samego tekstu: przykładów dla Claude od tego nie przybywa.
+  engine.dispatch([ev("capture.filed", { captureId: "d1", workId: "w1" })], true);
+  assert.deepEqual(filingContext(engine.state).examples, []);
+
+  // Data z pliku dyktowanego nagrania zostaje propozycją daty, dalej bez pytania o zbiór.
+  engine.dispatch([ev("capture.added", { captureId: "d2", kind: "audio", text: "", blobs: [blob], into: "w1", recorded: { date: "2026-10-21", time: "02:56" } })], true);
+  assert.deepEqual((await settled("d2"))?.suggestion, { shelf: null, title: "", reason: "", date: "2026-10-21", time: "02:56" });
+  assert.equal(asked, 0);
+  // Autor wyszedł z tekstu, a zapisek odłożył sam, gdzie indziej: to już jego decyzja i przykład.
+  engine.dispatch([ev("capture.filed", { captureId: "d2", workId: "w2" })], true);
+  assert.deepEqual(
+    filingContext(engine.state).examples.map((example) => [example.shelf, example.title]),
+    [["Pomysły", "Inna scena"]],
+  );
+
+  // Zwykłe nagranie dalej dostaje propozycję zbioru.
+  engine.dispatch([ev("capture.added", { captureId: "n1", kind: "audio", text: "", blobs: [blob] })], true);
+  assert.deepEqual((await settled("n1"))?.suggestion, { shelf: "Pomysły", title: "Kuter", reason: "", date: null, time: null });
+  assert.equal(asked, 1);
+  store.close();
+});
+
 test("podłączone urządzenie dostaje zdarzenia zapisku ze zdjęciem po kolei, a błąd jednego słuchacza nie zatrzymuje reszty", async () => {
   const store = new Store(tempDir("test"));
   const engine = new Engine(store);

@@ -108,6 +108,21 @@ test("nagranie z pliku pamięta, kiedy powstało; zła data jest odrzucana", () 
   assert.equal("recorded" in (apply(lib, ev("capture.added", { captureId: "n4", kind: "audio", text: "", blobs: [blob] })).captures.n4 ?? {}), false);
 });
 
+test("nagranie podyktowane do tekstu pamięta, do którego, a zapisek bez tego pola składa się jak dotąd", () => {
+  const blob = { sha: "c".repeat(64), mime: "audio/mp4", size: 10, name: "scena.m4a" };
+  const dictated = ev("capture.added", { captureId: "d1", kind: "audio", text: "", blobs: [blob], into: "w1" });
+  // Tekst nie musi istnieć w chwili sprawdzania: mógł trafić do kosza albo czeka w kolejce innego urządzenia.
+  assert.equal(validate(emptyLibrary(), dictated, true), null);
+  const lib = apply(emptyLibrary(), dictated);
+  assert.equal(lib.captures.d1?.into, "w1");
+  assert.equal(lib.captures.d1?.status, "new");
+  for (const into of ["", 7, null, "__proto__", "x".repeat(300)]) {
+    const bad = ev("capture.added", { captureId: "d2", kind: "audio", text: "", blobs: [blob], into } as never);
+    assert.match(validate(lib, bad, true) ?? "", /do którego dyktowano/, JSON.stringify(into));
+  }
+  assert.equal("into" in (apply(lib, ev("capture.added", { captureId: "d3", kind: "audio", text: "", blobs: [blob] })).captures.d3 ?? {}), false);
+});
+
 test("zapisek ze zdjęcia przechodzi przez przepisanie do odłożenia na półkę", () => {
   let lib = apply(
     emptyLibrary(),

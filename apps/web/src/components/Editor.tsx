@@ -1,6 +1,6 @@
 import { defaultKeymap, history, historyKeymap, isolateHistory, redo, undo } from "@codemirror/commands";
 import { openSearchPanel, search, searchKeymap, searchPanelOpen } from "@codemirror/search";
-import { Compartment, EditorState, type Extension, Prec, type Range, StateEffect, StateField, Transaction } from "@codemirror/state";
+import { Compartment, EditorState, type Extension, MapMode, Prec, type Range, StateEffect, StateField, Transaction } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, keymap, placeholder } from "@codemirror/view";
 import { SCENE_BREAK, emphasisSpans, smartInput } from "@skryba/core";
 import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
@@ -31,10 +31,16 @@ export interface EditorHandle {
   /** Zamienia fragment treści; pozycje spoza tekstu (policzone dla starszej treści) nic nie zmieniają. */
   replace(from: number, to: number, insert: string): void;
   /**
+   * Wstawia treść, która przyszła spoza klawiatury (przepisane nagranie), i nie zabiera autorowi kursora:
+   * pisze on dalej tam, gdzie pisał. Tylko gdy kursor stoi dokładnie w miejscu wstawki, staje za nią.
+   */
+  insert(at: number, text: string): void;
+  /**
    * Woła `listener` po każdej zmianie treści albo zaznaczenia, także po treści wczytanej z biblioteki.
    * `docChanged` mówi, czy zmieniła się treść, a `mapPos` przelicza pozycję sprzed zmiany na pozycję
    * po niej (`assoc` jak w CodeMirror: po której stronie zostaje pozycja, gdy tekst wstawiono dokładnie
-   * w niej). Zwraca funkcję, która kończy nasłuch.
+   * w niej). `change` mówi, skąd zmiana i czy miejsce, które pozycja oznaczała, jeszcze istnieje.
+   * Zwraca funkcję, która kończy nasłuch.
    */
   watch(listener: Watcher): () => void;
   reveal(from: number, to: number): void;
@@ -59,7 +65,18 @@ export interface EditorHandle {
   focus(): void;
 }
 
-export type Watcher = (docChanged: boolean, mapPos: (pos: number, assoc?: number) => number) => void;
+/** Co słuchacz wie o zmianie treści poza przeliczeniem pozycji. */
+export interface WatchedChange {
+  /** Treść podmieniona na wersję z biblioteki (`setText`), a nie pisanie autora. */
+  loaded: boolean;
+  /**
+   * Zmiana wymieniła tekst po obu stronach tej pozycji, więc miejsca, które oznaczała, już nie ma.
+   * `mapPos` oddaje wtedy początek wymienionego fragmentu: przy wczytanej wersji to przypadkowe miejsce.
+   */
+  gone(pos: number): boolean;
+}
+
+export type Watcher = (docChanged: boolean, mapPos: (pos: number, assoc?: number) => number, change: WatchedChange) => void;
 
 const setMarks = StateEffect.define<Mark[]>();
 
@@ -410,8 +427,10 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText, in
             if (update.selectionSet || update.docChanged) {
               spotSoon();
               // Pozycja spoza treści sprzed zmiany (nie powinna się zdarzyć) trafia na jej koniec, zamiast rzucać błędem.
-              const mapPos = (pos: number, assoc?: number) => update.changes.mapPos(Math.min(Math.max(0, pos), update.changes.length), assoc);
-              for (const watcher of [...watchers.current]) watcher(update.docChanged, mapPos);
+              const within = (pos: number) => Math.min(Math.max(0, pos), update.changes.length);
+              const mapPos = (pos: number, assoc?: number) => update.changes.mapPos(within(pos), assoc);
+              const change: WatchedChange = { loaded: silent.current, gone: (pos) => update.changes.mapPos(within(pos), 1, MapMode.TrackDel) === null };
+              for (const watcher of [...watchers.current]) watcher(update.docChanged, mapPos, change);
             }
           }),
         ],
@@ -505,6 +524,18 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText, in
         const editor = view.current;
         if (!editor || from < 0 || to < from || to > editor.state.doc.length) return;
         editor.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length } });
+      },
+      insert(at, text) {
+        const editor = view.current;
+        if (!editor || !text || at < 0 || at > editor.state.doc.length) return;
+        const { main } = editor.state.selection;
+        // Osobny krok cofania: inaczej jedno Ctrl+Z zabrałoby wstawkę razem z tym, co autor pisał tuż przed nią,
+        // a zapisek, z którego przyszła, jest już odłożony do tekstu.
+        editor.dispatch({
+          changes: { from: at, insert: text },
+          annotations: isolateHistory.of("full"),
+          ...(main.empty && main.head === at ? { selection: { anchor: at + text.length } } : {}),
+        });
       },
       watch(listener) {
         watchers.current.add(listener);

@@ -14,6 +14,69 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.18.0 — 2026-12-24
+
+Zebrane: dopisek w wybranym miejscu tekstu, kilka zapisków naraz i dyktowanie wprost do otwartego
+tekstu.
+
+### Nowe
+
+Zebrane:
+
+- **„Dopisz do tekstu” pyta, gdzie.** Dopisek staje na końcu tekstu, na jego początku albo pod
+  wybranym nagłówkiem: po naciśnięciu tekstu rozwijają się jego nagłówki, a dopisek trafia na
+  koniec tego, co pod nagłówkiem stoi, razem z podrozdziałami. Wybór miejsca zostaje na urządzeniu
+  do następnego razu. Po dopisaniu edytor otwiera się na dopisku, a nie tam, gdzie ostatnio
+  skończyłeś pisać. Wpisy dziennika bez tytułu mają na liście tekstów datę, żeby dało się je
+  rozróżnić.
+- **Zaznaczanie zapisków.** „Zaznacz” w nagłówku Zebranych (gdy zapisków jest więcej niż jeden)
+  dodaje pola wyboru i pasek działań: jeden nowy tekst z zaznaczonych, dopisanie ich razem do
+  istniejącego tekstu albo odrzucenie. Treści łączą się w kolejności łapania, każda osobnym
+  akapitem, razem z poprawkami wpisanymi przed chwilą na kartach; kartki z jednej sesji zdjęć
+  zostają w kolejności, w jakiej je zrobiono. Wszystkie zapiski są odkładane do tego samego
+  tekstu, więc ich zdjęcia i nagrania zostają jego oryginałem (panel „Źródło”). Odrzucenie kilku
+  naraz cofa jedno „Cofnij”. Zapisek bez treści albo jeszcze przepisywany wstrzymuje odkładanie,
+  a pasek mówi o tym wprost. Okno czyta zapiski na bieżąco: propozycja zbioru, która doszła po
+  jego otwarciu, wypełnia formularz, zapisek odłożony albo odrzucony w tym czasie na innym
+  urządzeniu wypada z okna, a przepisywany ponownie chowa formularz do końca przepisywania.
+
+Edytor:
+
+- **„Dyktuj do tekstu”** w menu tekstu, gdy serwer przepisuje nagrania. Nagrywasz, a przepisana
+  treść staje tam, gdzie był kursor: w środku zdania jako jego dalszy ciąg, w pustym wierszu
+  jako osobny akapit, a w wierszu z samym znakiem listy, nagłówka albo cytatu jako jego treść.
+  Czekając, możesz pisać dalej; miejsce przesuwa się razem z tekstem. Wstawka jest osobną wersją
+  w historii („Wstawiono nagranie”) i osobnym krokiem „cofnij”, w statystykach liczy się jako
+  słowa z zapisków, a nagranie zostaje przy tekście jako oryginał. Gdy wyjdziesz z tekstu, zanim
+  treść wróci, przepisanie się nie uda albo wersja z innego urządzenia wymieni fragment, w którym
+  miało stanąć nagranie, czeka ono w Zebranych jak każdy zapisek.
+
+### Poprawione
+
+- Gdy tekst z zapisku już powstał, a samego zapisku biblioteka na urządzeniu nie pozwoliła
+  odłożyć, aplikacja otwiera ten tekst i mówi, że zapisek został w Zebranych. Dotąd zostawała
+  w formularzu, a drugie naciśnięcie robiło drugi taki sam tekst albo dopisywało tę samą treść
+  jeszcze raz.
+- Po „Dopisz do tekstu” adres tekstu nie trzyma już miejsca dopisku: odświeżenie strony
+  i „wstecz” otwierają tekst tam, gdzie ostatnio w nim byłeś, a nie na dawnym dopisku.
+- Nagłówek zapisany z zamykającymi krzyżykami (`# Tytuł #`) ma na liście miejsc dopisku samą
+  nazwę.
+
+### Dla prowadzących serwer
+
+- Jedno nowe pole opcjonalne: `capture.added` niesie `into`, czyli tekst, do którego podyktowano
+  nagranie. Nowych zdarzeń nie ma. Starszy serwer przyjmuje takie zdarzenie i pomija pole, więc
+  powrót do 0.17.0 jest bezpieczny (dyktowane nagrania dostaną wtedy propozycję zbioru jak
+  każde inne). Każde urządzenie pobiera przy pierwszym połączeniu po aktualizacji świeżą kopię
+  biblioteki z serwera: starsza aplikacja nie zapisywała tego pola w swojej kopii. Zmiany, które
+  czekają na urządzeniu na wysłanie, zostają w kolejce.
+- Dyktowanie do tekstu jest dla serwera zapiskiem z nagraniem: przepisanie i uporządkowanie
+  zapisu przez Claude, jak zawsze z zapisem zużycia (`ai.used`). Dzięki `into` serwer nie pyta
+  Claude o zbiór i tytuł dla takiego nagrania, a jego odłożenie do tekstu nie trafia do
+  przykładów decyzji autora, z których Claude uczy się odkładania. Datę i godzinę z pliku
+  nagrania serwer proponuje dalej. Notka o prywatności w Ustawieniach → O projekcie mówi
+  o dyktowaniu.
+
 ## 0.17.0 — 2026-12-24
 
 Sześć mniejszych rzeczy, do których podstawa już była: szukanie po etapie pracy i etykietach,

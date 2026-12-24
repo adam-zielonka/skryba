@@ -116,3 +116,126 @@ export function joinTranscript(own: string, transcript: string): string {
   if (!read || mine.includes(read)) return own;
   return `${mine}\n\n${read}`;
 }
+
+/** Nagłówek w treści: wiersz zaczynający się od `#`, poza blokiem kodu. */
+export interface TextHeading {
+  level: number;
+  title: string;
+  /** Początek wiersza nagłówka w treści. */
+  from: number;
+  /** Koniec tego, co pod nagłówkiem: początek następnego nagłówka tego samego albo wyższego poziomu, albo koniec treści. */
+  end: number;
+}
+
+const HEADING_LINE = /^(#{1,6})[ \t]+(\S.*)$/;
+const CODE_FENCE = /^ {0,3}(?:`{3,}|~{3,})/;
+
+/**
+ * Tytuł nagłówka bez krzyżyków, którymi Markdown pozwala go zamknąć (`# Tytuł #`). Pisane ręcznie, od końca:
+ * wyrażenie z odstępami i krzyżykami na końcu liczyłoby długi wiersz odstępów w czasie kwadratowym.
+ */
+function headingTitle(raw: string): string {
+  let end = raw.length;
+  while (end > 0 && (raw[end - 1] === " " || raw[end - 1] === "\t")) end--;
+  let hashes = end;
+  while (hashes > 0 && raw[hashes - 1] === "#") hashes--;
+  // Zamknięciem są tylko krzyżyki po odstępie; „C#” zostaje tytułem.
+  if (hashes < end && hashes > 0 && (raw[hashes - 1] === " " || raw[hashes - 1] === "\t")) end = hashes;
+  while (end > 0 && (raw[end - 1] === " " || raw[end - 1] === "\t")) end--;
+  return raw.slice(0, end) || raw.trim();
+}
+
+/** Nagłówki treści w kolejności, z zakresem, który każdy obejmuje. */
+export function headingsOf(text: string): TextHeading[] {
+  const found: TextHeading[] = [];
+  /** Nagłówki, pod którymi wciąż jesteśmy; każdy następny tego samego albo wyższego poziomu je zamyka. */
+  const open: TextHeading[] = [];
+  let fenced = false;
+  for (let from = 0; from <= text.length; ) {
+    const stop = text.indexOf("\n", from);
+    const end = stop < 0 ? text.length : stop;
+    const line = text.slice(from, end).replace(/\r$/, "");
+    if (CODE_FENCE.test(line)) fenced = !fenced;
+    else if (!fenced) {
+      const match = HEADING_LINE.exec(line);
+      if (match) {
+        const heading: TextHeading = { level: (match[1] as string).length, title: headingTitle(match[2] as string), from, end: text.length };
+        while (open.length > 0 && (open[open.length - 1] as TextHeading).level >= heading.level) (open.pop() as TextHeading).end = from;
+        open.push(heading);
+        found.push(heading);
+      }
+    }
+    from = end + 1;
+  }
+  return found;
+}
+
+/** Gdzie w tekście staje dopisek: na końcu, na początku albo na końcu tego, co pod nagłówkiem o tym numerze z `headingsOf`. */
+export type AppendPlace = "end" | "start" | { under: number };
+
+/**
+ * Dopisuje zapisek do treści jako osobny akapit. Zwraca nową treść i miejsce, od którego dopisek się
+ * zaczyna, żeby edytor mógł je pokazać. Nagłówek, którego w treści już nie ma, znaczy „na końcu”.
+ */
+export function appendText(text: string, addition: string, place: AppendPlace): { text: string; at: number } {
+  const added = addition.trim();
+  if (!added) return { text, at: text.length };
+  if (place === "start") {
+    // Puste wiersze z początku znikają, wcięcie pierwszego wiersza zostaje.
+    let first = 0;
+    for (let stop = text.indexOf("\n"); stop >= 0 && !text.slice(first, stop).trim(); stop = text.indexOf("\n", first)) first = stop + 1;
+    const rest = text.slice(first);
+    return { text: rest.trim() ? `${added}\n\n${rest}` : `${added}\n`, at: 0 };
+  }
+  const heading = place === "end" ? undefined : headingsOf(text)[place.under];
+  const cut = heading ? heading.end : text.length;
+  const before = text.slice(0, cut).trimEnd();
+  const after = text.slice(cut);
+  const at = before ? before.length + 2 : 0;
+  return { text: `${before ? `${before}\n\n` : ""}${added}${after.trim() ? `\n\n${after}` : "\n"}`, at };
+}
+
+const INLINE_SPACE = new Set([" ", "\t"]);
+/** Po tych znakach wstawka nie dostaje odstępu: otwierają cudzysłów albo nawias. */
+const OPENING = new Set(["„", "«", "(", "["]);
+/** Przed kursorem stoi w wierszu sam znacznik listy, nagłówka albo cytatu: to, co autor dyktuje, jest jego treścią. */
+const MARKER_ONLY = /^[ \t]{0,3}(?:[-*+]|\d{1,9}[.)]|#{1,6}|>(?:[ \t]?>){0,8})$/;
+
+/**
+ * Wstawka w miejscu kursora: treść podyktowana do otwartego tekstu. W środku wiersza zostaje w zdaniu,
+ * oddzielona odstępami; na pustym wierszu, na końcu i na początku akapitu staje jako osobny akapit.
+ * `from` i `to` to miejsce samej wstawki w treści po wstawieniu `insert` w `at`.
+ */
+export function pieceAt(text: string, at: number, addition: string): { insert: string; from: number; to: number } {
+  const added = addition.trim();
+  const pos = Math.min(Math.max(0, Math.trunc(at) || 0), text.length);
+  if (!added) return { insert: "", from: pos, to: pos };
+  // Odstępy tuż przy kursorze nie decydują o tym, czy po tej stronie wiersza coś jest.
+  let left = pos;
+  while (left > 0 && INLINE_SPACE.has(text[left - 1] as string)) left--;
+  let right = pos;
+  while (right < text.length && INLINE_SPACE.has(text[right] as string)) right++;
+  const textBefore = left > 0 && text[left - 1] !== "\n";
+  const textAfter = right < text.length && text[right] !== "\n";
+  const opened = textBefore && left === pos && OPENING.has(text[pos - 1] as string);
+  let prefix: string;
+  let suffix: string;
+  if (textBefore && textAfter) {
+    prefix = left < pos || opened ? "" : " ";
+    suffix = right > pos || /^[.,;:!?…)\]”»]/.test(text.slice(pos, pos + 1)) ? "" : " ";
+  } else if (textBefore && (opened || MARKER_ONLY.test(text.slice(text.lastIndexOf("\n", left - 1) + 1, left)))) {
+    // Koniec wiersza zaczętego znacznikiem („- ”, „> ”, „## ”) albo otwartym cudzysłowem: wstawka zostaje w tym wierszu.
+    prefix = left < pos || opened ? "" : " ";
+    suffix = "";
+  } else {
+    // Osobny akapit: pusty wiersz z każdej strony, po której jest jakaś treść.
+    let before = 0;
+    while (before < 2 && text[left - 1 - before] === "\n") before++;
+    let after = 0;
+    while (after < 2 && text[right + after] === "\n") after++;
+    prefix = left === 0 ? "" : "\n".repeat(2 - before);
+    suffix = right >= text.length ? "" : "\n".repeat(2 - after);
+  }
+  const from = pos + prefix.length;
+  return { insert: `${prefix}${added}${suffix}`, from, to: from + added.length };
+}

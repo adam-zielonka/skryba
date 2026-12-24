@@ -97,6 +97,15 @@ another tab already holds; the script recreates that state and both tabs send
 the same changes. In every variant the entry must end with both sentences, the
 capture must exist exactly once, and writing must go on.
 
+Since 0.15.0 a page the author is looking at does not reload itself when the
+new version takes over: it shows "Jest nowa wersja Skryby." with "Przeładuj"
+and reloads on its own only once it is hidden and nothing is in progress
+(`apps/web/src/lib/update.ts`). The script presses that button the way the
+author would (`arrive`) and each line about the new version says whether the
+press was needed. A trial that stops at "nowa wersja aplikacji" with that
+notice in the screenshot means the notice or its button changed, not that the
+upgrade failed.
+
 ## Limits to state in the report
 
 One Chromium on one machine: Safari, Firefox, a phone's installed app, touch

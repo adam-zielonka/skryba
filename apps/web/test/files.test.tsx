@@ -431,10 +431,10 @@ test("bez połączenia wgrywanie staje przy pełnej kolejce, niczego nie gubi i 
   await menu(document.querySelector('main button[aria-label="Więcej działań"]'), "Wgraj pliki");
   const count = 340;
   await give(Array.from({ length: count }, (_, index) => md(`${index + 1} Szkic.md`, `Szkic numer ${index + 1}.`)));
-  await reviewed();
+  await until(() => summary() !== "", "lista przeczytanych plików", 60_000);
   await server.link("offline");
   await click(button(`Wgraj ${count} plików`));
-  await finished();
+  await until(() => result() !== "", "koniec wgrywania", 90_000);
   expect(dialog().textContent).toContain("Serwer nie odbiera teraz zmian");
   const waiting = sync.getState().pendingCount;
   expect(waiting).toBe(300);
@@ -443,12 +443,14 @@ test("bez połączenia wgrywanie staje przy pełnej kolejce, niczego nie gubi i 
 
   await server.link("online");
   await click(button("Wznów"));
-  await until(() => result().startsWith(`Wgrano: ${count} nowych tekstów`), "koniec wznowionego wgrywania", 30_000);
+  await until(() => result().startsWith(`Wgrano: ${count} nowych tekstów`), "koniec wznowionego wgrywania", 90_000);
   await settled();
   const works = Object.values(server.library().works).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   expect(works).toHaveLength(count);
   expect(works.map((work) => work.title)).toEqual(Array.from({ length: count }, (_, index) => `${index + 1} Szkic`));
-}, 60_000);
+  // Najcięższy test pakietu (340 plików przez pełną kolejkę): na zajętej maszynie trwa ponad minutę, a przerwany
+  // w połowie zostawia aplikację, która psuje następne testy tego pliku. Stąd duży zapas czasu.
+}, 180_000);
 
 test("przerwane wgrywanie zostawia to, co już weszło, i daje się dokończyć", async () => {
   const server = fakeServer();

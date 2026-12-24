@@ -128,6 +128,11 @@ export interface EventPayloads {
     from?: string;
     /** Kiedy powstało nagranie wybrane z pliku: z jego metadanych, w czasie urządzenia autora. */
     recorded?: { date: string; time: string | null };
+    /**
+     * Nagranie podyktowane wprost do tego tekstu („Dyktuj do tekstu”). Miejsce wybrał już autor, więc serwer
+     * nie pyta Claude o zbiór, a odłożenie takiego zapisku do tego tekstu nie jest przykładem decyzji autora.
+     */
+    into?: string;
   };
   "capture.text-set": {
     captureId: string;

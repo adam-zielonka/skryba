@@ -201,6 +201,40 @@ await scene("zebrane-dopisz", "#/zebrane", async (s) => {
   await s.page.getByRole("textbox", { name: /Szukaj tekstu/ }).fill("la");
   await s.check("wyniki szukania tekstu", { end: true });
 });
+await scene("zebrane-dopisz-miejsce", "#/zebrane", async (s) => {
+  await s.tap("button", "Dopisz do tekstu");
+  await s.tap("combobox", "Gdzie dopisać");
+  await s.check("lista miejsc dopisku");
+  await s.tap("option", "pod wybranym nagłówkiem");
+  await s.page.getByRole("textbox", { name: /Szukaj tekstu/ }).fill("Postacie");
+  await s.tap("button", /^Postacie/);
+  await s.check("nagłówki tekstu do wyboru", { end: true });
+  await s.tap("button", "Witold");
+  await s.wait(600);
+  await s.check("tekst otwarty na dopisku", { end: true });
+});
+await scene("zebrane-zaznaczone", "#/zebrane", async (s) => {
+  const bar = () => s.page.getByRole("toolbar", { name: "Zaznaczone zapiski" });
+  const inBar = async (name) => {
+    await bar().getByRole("button", { name, exact: true }).tap({ timeout: 4000 });
+    await settle(s.page, 350);
+  };
+  await s.tap("button", "Zaznacz");
+  await s.check("zaznaczanie: nic nie wybrane", { end: true });
+  await s.tap("checkbox", /^Zaznacz zapisek/, 0);
+  await s.tap("checkbox", /^Zaznacz zapisek/, 1);
+  await s.check("dwa zapiski zaznaczone", { end: true });
+  await inBar("Nowy tekst");
+  await s.check("nowy tekst z dwóch zapisków", { end: true });
+  await s.page.getByPlaceholder("Można nadać później").fill(LONG_TITLE);
+  await s.check("długi tytuł w oknie");
+  await s.tap("button", "Anuluj");
+  await inBar("Dopisz do tekstu");
+  await s.check("dopisz dwa zapiski do tekstu", { end: true });
+  await s.tap("button", "Anuluj");
+  await inBar("Odrzuć");
+  await s.check("odrzucone razem, komunikat z Cofnij");
+});
 await scene("zebrane-odrzuc", "#/zebrane", async (s) => {
   await s.tap("button", "Odrzuć");
   await s.check("pusto i komunikat z Cofnij");
@@ -356,6 +390,24 @@ await scene("tekst-styl", "#/w/latarnik", async (s) => {
   await settle(s.page, 400);
   await s.check("najczęstsze słowo wyróżnione w tekście");
 });
+await scene("tekst-dyktuj", "#/w/latarnik", async (s) => {
+  await s.page.locator(".cm-content").tap();
+  await s.page.keyboard.press("Control+End");
+  await s.tap("button", "Więcej działań");
+  await s.check("menu tekstu z dyktowaniem", { end: true });
+  await s.tap("menuitem", /Dyktuj do tekstu/);
+  await s.check("okno dyktowania");
+  await s.tap("button", "Nagraj");
+  await s.wait(1600);
+  await s.check("trwa nagrywanie");
+  await s.tap("button", /Zakończ nagranie/);
+  await s.wait(800);
+  await s.check("nagranie gotowe", { end: true });
+  await s.tap("button", "Przepisz i wstaw w tekst");
+  await s.check("tekst czeka na przepisanie");
+  await s.wait(3600);
+  await s.check("przepisana treść w tekście", { end: true });
+}, { permissions: ["microphone"] });
 await scene("tekst-pobierz", "#/w/pod1", async (s) => {
   await s.tap("button", "Więcej działań");
   await s.tap("menuitem", /Pobierz jako plik/);

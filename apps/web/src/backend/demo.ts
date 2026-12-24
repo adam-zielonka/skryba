@@ -186,6 +186,8 @@ function sheetImage(): string {
 
 const ZAPISEK = `Zdanie na początek rozdziału: „Najtrudniej jest zgasić światło, które samemu się zapaliło.”`;
 
+const ZAPISEK_DRUGI = "Sprawdzić, o której zapalano latarnię w grudniu. Latarnik mówił, że zimą dzień kończy się przed obiadem.";
+
 const PRZEPISANE = `Schody w latarni skrzypią tylko wtedy, gdy ktoś schodzi. W górę idzie się po cichu.
 
 Sprawdzić, czy to prawda [?] — zapytać w Rozewiu.`;
@@ -415,6 +417,8 @@ function seed(): AnyDraftEvent[] {
   }
 
   events.push(event(ago(50), "iPhone", "capture.added", { captureId: "c1", kind: "text", text: ZAPISEK, blobs: [] }));
+  // Drugi, starszy zapisek, żeby w Zebranych było co zaznaczyć i połączyć.
+  events.push(event(ago(DAY + 95), "iPhone", "capture.added", { captureId: "c2", kind: "text", text: ZAPISEK_DRUGI, blobs: [] }));
   // Etykieta dochodzi minutę po powstaniu tekstu, więc kolejność ostatnio zmienianych tekstów zostaje ta sama.
   for (const [workId, tags] of Object.entries(ETYKIETY)) {
     const made = events.find((found) => found.type === "work.created" && found.payload.workId === workId);

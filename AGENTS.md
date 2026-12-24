@@ -71,6 +71,33 @@ Interfejs i komunikaty są po polsku.
   przyjmuje `CaptureProcessor.request`: zapisek od razu dostaje `capture.processing`, więc prośba
   w kolejce przeżywa restart, a gdy serwer jeszcze pracuje przy tym zapisku (czeka na propozycję
   zbioru), przepisanie rusza po niej (`again`), zamiast przepaść.
+- „Dopisz do tekstu” (`AppendForm` w `components/Inbox.tsx`) pyta o miejsce: koniec, początek albo nagłówek
+  (`appendText`, `headingsOf` w `packages/core/src/text.ts`; nagłówek obejmuje swoje podrozdziały), a potem
+  otwiera tekst na dopisku (`go` z `at`). Miejsce z adresu bez zapytania schodzi z niego, gdy edytor je pokaże
+  (`replaceRoute` w `WorkView.tsx`): inaczej wracałoby przy odświeżeniu i przy „wstecz”, choć tekst już jest inny.
+  Zaznaczone zapiski (`BulkBar`) stają się jedną treścią w kolejności łapania (`joinedText`, `inCaptureOrder`)
+  i wszystkie są odkładane do tego samego tekstu, więc każdy zostaje jego oryginałem. Zapiski z tej samej chwili
+  (kartki jednej sesji zdjęć, wpisy wydzielone z serii) zostają w kolejności, w jakiej weszły do biblioteki:
+  rozstrzyganie identyfikatorem ustawiałoby strony losowo. Karta trzyma poprawkę w swoim polu do wyjścia z niego,
+  dlatego pasek bierze treść z kart (`CardHandle`), każe ją najpierw zapisać, a karta zgłasza, że jej pole
+  przestało być puste (`onTextState`). Okno działania pamięta tylko identyfikatory wybranych zapisków i czyta je
+  z biblioteki przy każdym rysowaniu, jak karta: propozycja, która doszła po otwarciu, wypełnia formularz, zapisek
+  odłożony albo odrzucony na innym urządzeniu wypada (`bulk-gone`), a przepisywany ponownie chowa formularz
+  (`bulk-held`). Gdy tekst już powstał albo dostał dopisek, odmowa przy odkładaniu zapisku nie zatrzymuje autora
+  w formularzu (`fileAll`): drugie naciśnięcie podwoiłoby treść. Z tego samego powodu pamięć urządzenia zapisuje
+  ostatni wybór dopiero potem i nie może przerwać działania (`remember`).
+- „Dyktuj do tekstu” (`WorkView.tsx`, `CaptureSheet` z `dictate`) to zapisek z nagraniem, który niesie tekst,
+  do którego go podyktowano (`into` w `capture.added`). Edytor trzyma tylko w pamięci, gdzie ma stanąć przepisana
+  treść (`dictated`; miejsce przesuwa `mapPos`), a gdy zapisek jest gotowy, wstawia ją (`pieceAt` w `text.ts`:
+  w środku wiersza zostaje w zdaniu, w pustym wierszu jest akapitem, po samym znaku listy, nagłówka albo cytatu
+  jest treścią tego wiersza), zapisuje osobną wersją o pochodzeniu `capture` (`captureNote`) i odkłada zapisek
+  do tekstu. Wstawka jest osobnym krokiem „cofnij” (`isolateHistory` w `insert`). Wyjście z tekstu, przeładowanie
+  strony, nieudane albo puste przepisanie zostawiają zapisek w Zebranych; tak samo wczytana wersja (przywrócona,
+  z innego urządzenia), która wymieniła fragment z miejscem czekającym na nagranie (`WatchedChange.gone`):
+  przeliczona pozycja wskazywałaby przypadkowy punkt nowej treści. Serwer nie pyta Claude o zbiór dla zapisku
+  z `into`, a jego odłożenie do tego tekstu nie jest przykładem decyzji autora (`filingContext`); datę i godzinę
+  z pliku nagrania proponuje dalej. W testach serwer, który przepisuje nagrania, to
+  `fakeServer({ transcription: true })` z `test/harness.tsx`.
 - Statystyki powstają ze śladu pisania (`Library.activity`): `apply` dopisuje do niego
   zmianę liczby słów przy każdym zapisie, w podziale na godzinę (czas uniwersalny), tekst,
   urządzenie i źródło. Liczy je `packages/core/src/stats.ts`; dni i godziny przelicza na

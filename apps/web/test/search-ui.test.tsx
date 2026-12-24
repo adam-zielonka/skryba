@@ -173,6 +173,8 @@ test("tekst otwarty z miejscem w adresie: bez trafień do wyróżnienia kursor s
   await visit("#/w/latarnik?m=300");
   await until(() => cursor() === 300, "miejsce z adresu");
   expect(host.querySelector('[data-testid="find-bar"]')).toBeNull();
+  // pokazane miejsce nie zostaje w adresie: odświeżenie strony nie wraca do niego, gdy autor pisze już gdzie indziej
+  await until(() => location.hash === "#/w/latarnik", "adres bez miejsca po pokazaniu");
 
   // zapytanie, którego w treści nie ma: pasek mówi to wprost, ale tekst i tak otwiera się we wskazanym miejscu
   await visit("#/");
@@ -196,8 +198,10 @@ test("pytanie do Claude: źródło bez dosłownego cytatu otwiera tekst w miejsc
   const reply = () => document.querySelector('[data-testid="search-answer"]');
   await until(() => reply()?.textContent?.includes("nie słowo w słowo") ?? false, "odpowiedź");
   await click(reply()?.querySelector("ol button"));
-  await until(() => location.hash === "#/w/latarnik?m=310", "adres z miejscem fragmentu");
+  // Miejsce przychodzi w adresie i wygrywa z zapamiętanym; gdy edytor je pokaże, schodzi z adresu.
   await until(() => cursor() === 310, "tekst otwarty w miejscu fragmentu");
+  await until(() => location.hash === "#/w/latarnik", "adres bez miejsca po pokazaniu");
+  expect(cursor()).toBe(310);
   expect(host.querySelector('[data-testid="find-bar"]')).toBeNull();
 });
 

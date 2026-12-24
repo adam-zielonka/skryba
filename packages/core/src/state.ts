@@ -56,6 +56,8 @@ export interface Capture {
   from?: string;
   /** Kiedy powstało nagranie (RRRR-MM-DD i GG:MM), jeśli plik to mówi; propozycja daty wpisu. */
   recorded?: { date: string; time: string | null };
+  /** Tekst, do którego autor dyktował to nagranie. Zapisek zostaje zwykłym zapiskiem, gdy treść tam nie trafi. */
+  into?: string;
   at: string;
   device: string;
 }
@@ -347,6 +349,8 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
         const r = p.recorded as { date?: unknown; time?: unknown } | null;
         if (!r || typeof r.date !== "string" || !isIsoDate(r.date) || (r.time !== null && (typeof r.time !== "string" || !isClockTime(r.time)))) return "Zła data nagrania.";
       }
+      // Sam identyfikator: tekst mógł tymczasem trafić do kosza albo dopiero czeka w kolejce innego urządzenia.
+      if (p.into !== undefined && !isId(p.into)) return "Zły identyfikator tekstu, do którego dyktowano nagranie.";
       return null;
     }
     case "capture.filed":
@@ -514,6 +518,7 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         ...(p.split ? { split: true } : {}),
         ...(p.from ? { from: p.from } : {}),
         ...(p.recorded ? { recorded: { date: p.recorded.date, time: p.recorded.time } } : {}),
+        ...(p.into ? { into: p.into } : {}),
         at: event.at,
         // Wydzielony zapisek pochodzi z tego samego urządzenia co seria, nie „z serwera”.
         device: (p.from && entryOf(lib.captures, p.from)?.device) || event.device,

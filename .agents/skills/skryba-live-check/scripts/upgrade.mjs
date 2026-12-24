@@ -12,6 +12,9 @@
  * nowego serwera, a nowa wersja przychodzi po odświeżeniu. „dwie”: jak „zamknieta”, ale aplikacja
  * otwiera się potem w dwóch kartach naraz, a stara wersja zapisuje swoją kolejkę jeszcze raz już po
  * przejęciu, więc te same zmiany wysyłają obie karty.
+ * Wydania do 0.14 przeładowywały stronę same, gdy tylko nowa wersja przejęła kartę. Od 0.15.0 strona, na którą
+ * autor patrzy, pokazuje komunikat „Jest nowa wersja Skryby.” i czeka na „Przeładuj”; próba naciska ten
+ * przycisk tak jak autor (`arrive`) i mówi w wyniku, czy było to potrzebne.
  * Serwery ruszają kolejno na tym samym wolnym porcie 127.0.0.1 i tym samym tymczasowym katalogu
  * danych; skrypt sam je zatrzymuje i sprząta po sobie. Niczego produkcyjnego nie dotyka.
  * SKRYBA_BROWSER=firefox albo webkit wybiera inną przeglądarkę niż Chromium.
@@ -110,6 +113,29 @@ const mainScript = async (root) => (await readFile(path.join(root, "apps/web/dis
 const launch = () => browserType.launchPersistentContext(profile, { viewport: { width: 1280, height: 800 }, locale: "pl-PL", timezoneId: "Europe/Warsaw" });
 const ready = (page) => page.getByRole("button", { name: "Nowy zapisek", exact: true }).first().waitFor({ timeout: 20000 });
 const running = (page) => page.evaluate(() => document.querySelector('script[type="module"][src*="/assets/index-"]')?.getAttribute("src") ?? "?");
+/**
+ * Czeka, aż karta zacznie działać na nowej wersji. Strona poprzedniego wydania robi to sama (do 0.14 zawsze,
+ * od 0.15.0 tylko wtedy, gdy jej nie widać); inaczej pokazuje komunikat z „Przeładuj”, który próba naciska.
+ * Oddaje prawdę, gdy naciśnięcie było potrzebne.
+ */
+async function arrive(page, target, what) {
+  let pressed = false;
+  await until(
+    what,
+    async () => {
+      if ((await running(page).catch(() => "?")) === target) return true;
+      const reload = page.locator("[data-notice] button", { hasText: "Przeładuj" }).first();
+      if (await reload.isVisible().catch(() => false)) {
+        pressed = true;
+        await reload.click({ timeout: 2000 }).catch(() => {});
+      }
+      return false;
+    },
+    60000,
+  );
+  return pressed;
+}
+const how = (pressed) => (pressed ? "po „Przeładuj” z komunikatu o nowej wersji" : "sama, bez pytania");
 async function goto(page, hash) {
   await page.evaluate((target) => {
     location.hash = target;
@@ -201,9 +227,9 @@ try {
     page = context.pages()[0] ?? (await context.newPage());
     const second = await context.newPage();
     await Promise.all([page.goto(app), second.goto(app)]);
-    await until("nowa wersja aplikacji w obu kartach", async () => (await running(page).catch(() => "?")) === newScript && (await running(second).catch(() => "?")) === newScript, 60000);
+    const pressedBoth = [await arrive(page, newScript, "nowa wersja aplikacji w pierwszej karcie"), await arrive(second, newScript, "nowa wersja aplikacji w drugiej karcie")];
     await Promise.all([ready(page), ready(second)]);
-    note("obie karty same przechodzą na nową wersję", true, `wstrzymane próby wysyłki: ${blocked}`);
+    note("obie karty przechodzą na nową wersję", true, `karta 1: ${how(pressedBoth[0])}; karta 2: ${how(pressedBoth[1])}; wstrzymane próby wysyłki: ${blocked}`);
     // Przejęcie kolejki kończy się zapisem u siebie i usunięciem starego klucza: chwila, zanim obie karty pokażą stan.
     await sleep(1500);
     const one = await deviceState(page);
@@ -265,9 +291,9 @@ try {
     });
     page = context.pages()[0] ?? (await context.newPage());
     await page.goto(app);
-    await until("nowa wersja aplikacji", async () => (await running(page).catch(() => "?")) === newScript, 60000);
+    const pressed = await arrive(page, newScript, "nowa wersja aplikacji");
     await ready(page);
-    note("po otwarciu aplikacja sama przechodzi na nową wersję", true, `wstrzymane próby wysyłki starej wersji: ${blocked}`);
+    note("po otwarciu aplikacja przechodzi na nową wersję", true, `${how(pressed)}; wstrzymane próby wysyłki starej wersji: ${blocked}`);
     const adopted = await deviceState(page);
     const after = await storage(page);
     note("nowa wersja widzi zmiany z kolejki starej wersji", waitingCount(adopted) >= 2, `${adopted.waiting}; klucze magazynu: ${after.keys.join(", ")}`);
@@ -281,9 +307,9 @@ try {
     await until("wysyłka zmian przez starą wersję do nowego serwera", async () => Object.values((await snapshot()).library.captures).some((capture) => capture.text.includes(CAPTURE)), 60000);
     note("otwarta karta starej wersji wysyła zmiany do nowego serwera", true, `karta działa na: ${await running(page).catch(() => "?")}`);
     await page.reload();
-    await until("nowa wersja aplikacji", async () => (await running(page).catch(() => "?")) === newScript, 60000);
+    const pressed = await arrive(page, newScript, "nowa wersja aplikacji");
     await ready(page);
-    note("po odświeżeniu aplikacja przechodzi na nową wersję", true);
+    note("po odświeżeniu aplikacja przechodzi na nową wersję", true, how(pressed));
   }
 
   const done = await until(
