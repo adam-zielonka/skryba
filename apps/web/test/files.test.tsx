@@ -1,7 +1,7 @@
 import { strFromU8, unzipSync } from "fflate";
 import { act } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { type AnyDraftEvent, type Library, MANIFEST_NAME, apply, emptyLibrary, libraryFiles, manuscript, parseManifest, shelfViews, validate } from "@skryba/core";
+import { type AnyDraftEvent, type Library, MANIFEST_NAME, apply, castOf, emptyLibrary, entryOf, libraryFiles, manuscript, parseManifest, shelfViews, timelineView, validate } from "@skryba/core";
 import { ImportRun, libraryArchive, readFiles, reviewItems, zip } from "../src/lib/files.ts";
 import { button, choose, click, created, draft, fakeServer, hasButton, launch, menu, page, settled, shutdown, sync, type, until, visit } from "./harness.tsx";
 
@@ -612,6 +612,165 @@ test("konspekt książki wraca dopiero po ostatnim pliku, także gdy wgrywanie p
   expect(await act(() => idle.go({ progress: () => {}, stopped: () => false }))).toBe("done");
   await settled();
   expect(manuscript(server.library(), "Latarnia").chapters.map((work) => work.title)).toEqual(["Mgła", "Cisza", "Sztorm"]);
+});
+
+test("karty postaci i miejsc wracają z kopii jako karty z innymi nazwami, a w dzienniku plik z takim nagłówkiem jest zwykłym wpisem", async () => {
+  const source = libraryOf([
+    draft("shelf.set", { shelf: "Latarnia", kind: "book" }),
+    created("w1", "Mgła", "Witek wyszedł przed świtem na przystań.", { shelf: "Latarnia" }, "2026-03-01T10:00:00.000Z"),
+    created("k1", "Witold", "Mówi powoli.", { shelf: "Latarnia", role: "note", card: "character", aliases: ["Witek", "pan Kowalski"] }, "2026-03-01T11:00:00.000Z"),
+    // Karta z samą nazwą i karta, która ma tylko inną nazwę: w żadnej nie ma treści.
+    created("k2", "Dworzec", "", { shelf: "Latarnia", role: "note", card: "place" }, "2026-03-01T12:00:00.000Z"),
+    created("k3", "", "", { shelf: "Latarnia", role: "note", card: "place", aliases: ["przystań"] }, "2026-03-01T13:00:00.000Z"),
+    // Notatka, która była kiedyś kartą, i karta odłożona na bok: jedno i drugie wraca tak, jak było,
+    // żeby po zmianie zdania autor nie musiał niczego wpisywać drugi raz.
+    created("n1", "Zasady", "Kurs ustala się rano.", { shelf: "Latarnia", role: "note", aliases: ["regulamin"] }, "2026-03-01T14:00:00.000Z"),
+    created("c1", "Latarnik", "Wypadł z książki.", { shelf: "Latarnia", role: "cut", card: "character" }, "2026-03-01T15:00:00.000Z"),
+    draft("shelf.set", { shelf: "Sennik", kind: "journal" }),
+    created("d1", "Morze", "Śniło mi się morze.", { shelf: "Sennik", date: "2024-05-12" }, "2026-03-02T10:00:00.000Z"),
+  ]);
+  const { files } = libraryFiles(source, { exportedAt: "2026-12-23T12:00:00.000Z" });
+  expect(files.find((entry) => entry.path === "Latarnia/Witold.md")?.content).toContain('card: "character"\naliases: ["Witek", "pan Kowalski"]');
+
+  const server = fakeServer();
+  await launch(server.backend, "#/ustawienia/biblioteka");
+  // Cudze pliki: w dzienniku nie ma kart, a `aliases` bez karty (zwykły klucz notatek z innych programów) niczego nie dopisuje.
+  const extra = {
+    "Sennik/Sąsiad.md": '---\ncard: postać\naliases: [Staszek]\n---\nMieszka naprzeciwko.',
+    "Latarnia/Port.md": '---\nrole: notatka\naliases: [przystań, keja]\n---\nStoją tam trzy kutry.',
+    "Latarnia/Kapitan.md": '---\nrole: notatka\ncard: postać\naliases: [Stary]\n---\nNie schodzi na ląd.',
+  };
+  const batch = await readFiles([file("kopia.zip", zip({ ...Object.fromEntries(files.map((entry) => [entry.path, entry.content])), ...extra }))]);
+  expect(batch.rows.map((row) => [row.name, row.state])).toEqual([
+    ["Latarnia/Dworzec.md", "new"],
+    // Karta bez tytułu i bez treści, z samą inną nazwą, też jest czymś, co autor wpisał.
+    ["Latarnia/k3.md", "new"],
+    ["Latarnia/Kapitan.md", "new"],
+    ["Latarnia/Latarnik.md", "new"],
+    ["Latarnia/Mgła.md", "new"],
+    ["Latarnia/Port.md", "new"],
+    ["Latarnia/Witold.md", "new"],
+    ["Latarnia/Zasady.md", "new"],
+    ["Sennik/2024-05-12 Morze.md", "new"],
+    ["Sennik/Sąsiad.md", "new"],
+  ]);
+  const run = new ImportRun(batch.rows, { target: { mode: "files" }, manifest: batch.manifest, fileDates: true, seen: batch.seen, matched: batch.matched });
+  expect(await act(() => run.go({ progress: () => {}, stopped: () => false }))).toBe("done");
+  expect(run.failed).toEqual([]);
+  await settled();
+
+  const got = Object.values(server.library().works)
+    .map((work) => [work.shelf, work.title, work.role, work.card, work.aliases])
+    .sort((a, b) => String(a[1]).localeCompare(String(b[1]), "pl"));
+  expect(got).toEqual([
+    ["Latarnia", "", "note", "place", ["przystań"]],
+    ["Latarnia", "Dworzec", "note", "place", undefined],
+    ["Latarnia", "Kapitan", "note", "character", ["Stary"]],
+    ["Latarnia", "Latarnik", "cut", "character", undefined],
+    ["Latarnia", "Mgła", undefined, undefined, undefined],
+    ["Sennik", "Morze", undefined, undefined, undefined],
+    ["Latarnia", "Port", "note", undefined, undefined],
+    ["Sennik", "Sąsiad", undefined, undefined, undefined],
+    ["Latarnia", "Witold", "note", "character", ["Witek", "pan Kowalski"]],
+    ["Latarnia", "Zasady", "note", undefined, ["regulamin"]],
+  ]);
+  // Karty liczą po wgraniu to samo co przed nim.
+  const count = (lib: Library) => {
+    const cast = castOf(manuscript(lib, "Latarnia"));
+    return [...cast.characters, ...cast.places].map((view) => [view.work.title, view.total]);
+  };
+  expect(count(source)).toEqual([
+    ["Witold", 1],
+    ["", 1],
+    ["Dworzec", 0],
+  ]);
+  expect(count(server.library())).toEqual([["Kapitan", 0], ["Witold", 1], ["", 1], ["Dworzec", 0]]);
+});
+
+test("oś czasu książki wraca z kopii na nowych identyfikatorach i nie zastępuje osi, którą autor ułożył sam", async () => {
+  const chapters = [
+    draft("shelf.set", { shelf: "Latarnia", kind: "book" }),
+    created("w1", "Sztorm", "Wiało od północy.", { shelf: "Latarnia" }, "2026-03-01T10:00:00.000Z"),
+    created("w2", "Cisza", "Po sztormie nikt nie mówił.", { shelf: "Latarnia" }, "2026-03-01T11:00:00.000Z"),
+    created("w3", "Mgła", "Rano była mgła, dawno temu.", { shelf: "Latarnia" }, "2026-03-01T12:00:00.000Z"),
+    created("w4", "Wyrzucony", "Tego rozdziału już nie ma.", { shelf: "Latarnia" }, "2026-03-01T13:00:00.000Z"),
+    draft("shelf.set", { shelf: "Latarnia", outline: [{ work: "w1" }, { part: "Część druga", id: "p2" }, { work: "w2" }, { work: "w3" }] }),
+  ];
+  const source = libraryOf([
+    ...chapters,
+    // „Mgła” dzieje się najwcześniej, a książka opowiada ją na końcu; rozdział z kosza zostaje na zapisanej osi.
+    draft("shelf.set", { shelf: "Latarnia", timeline: [{ work: "w3", when: "zima 1981" }, { work: "w4", when: "nigdy" }, { work: "w1" }, { work: "w2", when: "rok później" }] }),
+    draft("work.trashed", { workId: "w4" }),
+  ]);
+  const archive = (lib: Library) => {
+    const { files } = libraryFiles(lib, { exportedAt: "2026-12-23T12:00:00.000Z" });
+    return file("kopia.zip", zip(Object.fromEntries(files.map((entry) => [entry.path, entry.content]))));
+  };
+  const axis = (lib: Library) => timelineView(manuscript(lib, "Latarnia"), entryOf(lib.shelves, "Latarnia")?.timeline);
+  const rows = (lib: Library) => axis(lib).placed.map((row) => [row.work.title, row.when, row.number, row.told]);
+  const told = (lib: Library) => manuscript(lib, "Latarnia").items.map((item) => (item.type === "part" ? `[${item.title}]` : item.work.title));
+  const wanted = [
+    ["Mgła", "zima 1981", 3, "later"],
+    ["Sztorm", "", 1, "inline"],
+    ["Cisza", "rok później", 2, "inline"],
+  ];
+  expect(rows(source)).toEqual(wanted);
+  const plan = (from: Awaited<ReturnType<typeof readFiles>>) => ({ target: { mode: "files" as const }, manifest: from.manifest, fileDates: true, seen: from.seen, matched: from.matched });
+  const load = async (copy: File, pick: (state: string) => boolean = (state) => state === "new") => {
+    const batch = await readFiles([copy]);
+    const run = new ImportRun(batch.rows.filter((row) => pick(row.state)), plan(batch));
+    expect(await act(() => run.go({ progress: () => {}, stopped: () => false }))).toBe("done");
+    expect(run.failed).toEqual([]);
+    await settled();
+    return run;
+  };
+
+  // Pusta biblioteka: oś wraca w tej samej kolejności, z „kiedy”, na nowych identyfikatorach.
+  const server = fakeServer();
+  await launch(server.backend, "#/ustawienia/biblioteka");
+  expect((await load(archive(source))).created).toBe(3);
+  expect(rows(server.library())).toEqual(wanted);
+  expect(told(server.library())).toEqual(["Sztorm", "[Część druga]", "Cisza", "Mgła"]);
+  const stored = entryOf(server.library().shelves, "Latarnia")?.timeline ?? [];
+  // Rozdział z kosza nie ma pliku, więc jego pozycja nie ma dokąd wrócić; nic z osi nie wskazuje starych identyfikatorów.
+  expect(stored).toHaveLength(3);
+  expect(stored.every((entry) => entryOf(server.library().works, entry.work)?.shelf === "Latarnia" && !(entry.work in source.works))).toBe(true);
+  // Oś i konspekt wracają osobnymi zmianami: żadna nie niesie drugiego pola.
+  const settings = server.log.filter((event) => event.type === "shelf.set");
+  expect(settings.filter((event) => event.payload.timeline !== undefined)).toHaveLength(1);
+  expect(settings.some((event) => event.payload.timeline !== undefined && event.payload.outline !== undefined)).toBe(false);
+
+  // Autor przestawia oś u siebie; ta sama kopia wgrana jeszcze raz jej nie rusza.
+  const mine = [...stored].reverse();
+  await act(async () => void sync.dispatch("shelf.set", { shelf: "Latarnia", timeline: mine }));
+  await load(archive(source));
+  expect(entryOf(server.library().shelves, "Latarnia")?.timeline).toEqual(mine);
+  await shutdown();
+
+  // Książka wgrana z dawnej kopii, jeszcze bez osi: nowsza kopia tych samych tekstów dokłada oś, a konspektu,
+  // który autor ma już u siebie, nie zmienia.
+  disk.clear();
+  const old = fakeServer();
+  await launch(old.backend, "#/ustawienia/biblioteka");
+  await load(archive(libraryOf([...chapters, draft("work.trashed", { workId: "w4" })])));
+  expect(entryOf(old.library().shelves, "Latarnia")?.timeline).toBeUndefined();
+  const order = manuscript(old.library(), "Latarnia").chapters.map((work) => ({ work: work.id })).reverse();
+  await act(async () => void sync.dispatch("shelf.set", { shelf: "Latarnia", outline: order }));
+  await settled();
+  const again = await load(archive(source));
+  expect(again.created).toBe(0);
+  expect(told(old.library())).toEqual(["Mgła", "Cisza", "Sztorm"]);
+  expect(axis(old.library()).placed.map((row) => [row.work.title, row.when])).toEqual([
+    ["Mgła", "zima 1981"],
+    ["Sztorm", ""],
+    ["Cisza", "rok później"],
+  ]);
+
+  // Książka, w której autor ma też rozdział spoza kopii, nie dostaje cudzej osi.
+  await act(async () => void sync.dispatch("shelf.set", { shelf: "Latarnia", timeline: [] }));
+  await act(async () => void sync.dispatch("work.created", { workId: "własny", revisionId: "r-własny", title: "Dopisany", shelf: "Latarnia", date: null, text: "Tego w kopii nie ma.", origin: "editor" }));
+  await load(archive(source));
+  expect(entryOf(old.library().shelves, "Latarnia")?.timeline).toBeUndefined();
 });
 
 test("kopia oddaje też pusty zbiór, chwilę złapania zapisku, kolejność powstania i tekst z samymi etykietami", async () => {

@@ -203,6 +203,39 @@ test("spis niesie kolejność rozdziałów, którą autor widzi, także tych dod
   assert.deepEqual(parseManifest(JSON.stringify({ format: 1, shelves: [{ name: "K", kind: "book", outline: [{ work: "w".repeat(201) }, { part: "Część", id: "p".repeat(201) }, { work: "ok" }] }] }))?.shelves[0]?.outline, [{ work: "ok" }]);
 });
 
+test("spis niesie oś czasu książki taką, jaka leży przy zbiorze, i czyta ją z powrotem", () => {
+  const lib = library([
+    ev("shelf.set", { shelf: "Latarnia", kind: "book" }),
+    ev("work.created", { workId: "w1", revisionId: "r1", title: "Pierwszy", shelf: "Latarnia", date: null, text: "Raz.", origin: "editor" }, "2026-12-01T08:00:00.000Z"),
+    ev("work.created", { workId: "w2", revisionId: "r2", title: "Drugi", shelf: "Latarnia", date: null, text: "Dwa.", origin: "editor" }, "2026-12-01T09:00:00.000Z"),
+    ev("work.created", { workId: "w3", revisionId: "r3", title: "Trzeci", shelf: "Latarnia", date: null, text: "Trzy.", origin: "editor" }, "2026-12-01T10:00:00.000Z"),
+    ev("shelf.set", { shelf: "Latarnia", timeline: [{ work: "w3", when: "zima 1981" }, { work: "w2" }, { work: "w1", when: "rok później" }] }),
+    // Rozdział w koszu nie ma pliku, ale jego miejsce na osi zostaje w spisie, tak jak zostaje przy zbiorze.
+    ev("work.trashed", { workId: "w2" }),
+    ev("shelf.set", { shelf: "Bez osi", kind: "book" }),
+  ]);
+  const { files, manifest } = libraryFiles(lib, { exportedAt: "2026-12-23T12:00:00.000Z" });
+  const listed = manifest.shelves.find((shelf) => shelf.name === "Latarnia");
+  assert.deepEqual(listed?.timeline, [{ work: "w3", when: "zima 1981" }, { work: "w2" }, { work: "w1", when: "rok później" }]);
+  // Konspekt i oś to dwa osobne pola spisu.
+  assert.deepEqual(listed?.outline, [{ work: "w1" }, { work: "w3" }]);
+  assert.equal(Object.hasOwn(manifest.shelves.find((shelf) => shelf.name === "Bez osi") ?? {}, "timeline"), false);
+  assert.deepEqual(parseManifest(files.at(-1)?.content ?? ""), manifest);
+
+  // Spis poprawiony ręcznie albo zepsuty: zła pozycja znika, powtórzony rozdział liczy się raz, „kiedy” wraca oczyszczone.
+  const odd = (timeline: unknown) => parseManifest(JSON.stringify({ format: 1, shelves: [{ name: "K", kind: "book", timeline }] }))?.shelves[0];
+  assert.deepEqual(
+    odd([null, "w1", {}, { work: 7 }, { work: "" }, { work: "w".repeat(201) }, { work: "a", when: "  wiosna \n 1984 " }, { work: "b", when: 1984 }, { work: "a", when: "drugi raz" }, { work: "c", when: "x".repeat(1000) }, { work: "d", when: " " }])?.timeline,
+    [{ work: "a", when: "wiosna 1984" }, { work: "b" }, { work: "c", when: "x".repeat(300) }, { work: "d" }],
+  );
+  for (const bad of [undefined, null, "w1", 7, {}, [], [null, 5, "x"]]) assert.equal(Object.hasOwn(odd(bad) ?? {}, "timeline"), false, JSON.stringify(bad));
+  // Lista dłuższa, niż przyjmie dziennik, jest przycinana, a długi ciąg odstępów w „kiedy” nie zawiesza czytania.
+  assert.equal(odd(Array.from({ length: 6000 }, (_, index) => ({ work: `w${index}` })))?.timeline?.length, 5000);
+  const started = Date.now();
+  assert.deepEqual(odd([{ work: "a", when: `przed${" ".repeat(600_000)}wojną${"\t ".repeat(300_000)}` }])?.timeline, [{ work: "a", when: "przed wojną" }]);
+  assert.ok(Date.now() - started < 2000, `czytanie trwało ${Date.now() - started} ms`);
+});
+
 test("spis archiwum wraca taki, jaki został zapisany, a zepsuty jest brakiem spisu", () => {
   const { files, manifest } = libraryFiles(sample(), { exportedAt: "2026-12-23T12:00:00.000Z", version: "0.16.0" });
   assert.deepEqual(parseManifest(files.at(-1)?.content ?? ""), manifest);
@@ -322,6 +355,50 @@ test("dziwny plik nie zatrzymuje czytania: długie ciągi odstępów i krzyżyk�
     assert.equal(parseTextFile("c.md", `Treść${spaces}.${spaces}`).text, `Treść${spaces}.`);
   });
   assert.ok(spent < 2000, `czytanie zajęło ${Math.round(spent)} ms procesora`);
+});
+
+test("karta postaci albo miejsca wraca z pliku z rodzajem i innymi nazwami", () => {
+  const names = ["kasjerka", 'Lena "Mroźna"', "pani Lena, ta z kantoru", "Lena: druga", "ostatnia\u2028nazwa"];
+  const lib = library([
+    ev("shelf.set", { shelf: "Kantor", kind: "book" }),
+    ev("work.created", { workId: "lena", revisionId: "lena-r1", title: "Lena", shelf: "Kantor", date: null, text: "Kasjerka w kantorze.", origin: "editor", role: "note", card: "character", aliases: names }),
+    ev("work.created", { workId: "tory", revisionId: "tory-r1", title: "Za torami", shelf: "Kantor", date: null, text: "Dzielnica.", origin: "editor", role: "note", card: "place" }),
+    ev("work.created", { workId: "zasady", revisionId: "zasady-r1", title: "Zasady", shelf: "Kantor", date: null, text: "Notatka.", origin: "editor", role: "note" }),
+  ]);
+  const file = workFile(lib.works.lena!);
+  // Rzadki znak końca wiersza w nazwie biblioteka zamieniła na odstęp, zanim nazwa trafiła do pliku.
+  const kept = [...names.slice(0, 4), "ostatnia nazwa"];
+  assert.match(file, /\nrole: "note"\ncard: "character"\naliases: \["kasjerka", "Lena \\"Mroźna\\"", "pani Lena, ta z kantoru", "Lena: druga", "ostatnia nazwa"\]\n/);
+  const lena = parseTextFile("lena.md", file);
+  assert.deepEqual([lena.role, lena.card, lena.aliases], ["note", "character", kept]);
+  assert.equal(lena.text, "Kasjerka w kantorze.");
+  const tory = parseTextFile("tory.md", workFile(lib.works.tory!));
+  assert.deepEqual([tory.card, tory.aliases], ["place", undefined]);
+  const plain = workFile(lib.works.zasady!);
+  assert.doesNotMatch(plain, /\n(card|aliases):/, "zwykła notatka nie ma w pliku nowych pól");
+  assert.deepEqual([parseTextFile("zasady.md", plain).card, parseTextFile("zasady.md", plain).aliases], [undefined, undefined]);
+  // To, co wróciło z pliku, dziennik przyjmuje bez poprawek.
+  assert.equal(validate(lib, ev("work.created", { workId: "nowa", revisionId: "nowa-r1", title: lena.title, shelf: "Kantor", date: null, text: lena.text, origin: "import", role: "note", card: lena.card, aliases: lena.aliases }), true), null);
+
+  // Plik pisany ręcznie: polskie nazwy rodzaju, lista w wierszach albo po przecinku, granice dziennika.
+  const read = (header: string) => parseTextFile("plik.md", `---\ntitle: Karta\n${header}\n---\nTreść.`);
+  assert.equal(read("card: Postać").card, "character");
+  assert.equal(read("card: postac").card, "character");
+  assert.equal(read("card: miejsce").card, "place");
+  assert.equal(read("card: Place").card, "place");
+  for (const unknown of ["zwierzę", "constructor", "__proto__", "toString", ""]) assert.equal(read(`card: ${unknown}`).card, undefined, unknown);
+  assert.deepEqual(read("aliases:\n  - Lenka\n  - pani Lena\n  - Lenka").aliases, ["Lenka", "pani Lena"]);
+  assert.deepEqual(read("aliases: Lenka,  pani   Lena , ").aliases, ["Lenka", "pani Lena"]);
+  assert.equal(read("aliases: []").aliases, undefined);
+  const many = read(`aliases: [${Array.from({ length: 40 }, (_, index) => `n${index}`).join(", ")}, ${"x".repeat(300)}]`).aliases ?? [];
+  assert.equal(many.length, 20);
+  assert.equal(read(`aliases: [${"x".repeat(300)}]`).aliases?.[0]?.length, 100);
+  assert.equal(validate(lib, ev("work.updated", { workId: "lena", aliases: many }), true), null);
+
+  // Sam wiersz „card:” nie robi z początku tekstu nagłówka: to może być treść autora.
+  const scene = "---\ncard: joker\n---\nReszta sceny.";
+  assert.equal(parseTextFile("scena.md", scene).text, scene);
+  assert.equal(parseTextFile("scena.md", scene).card, undefined);
 });
 
 test("początek tekstu, który tylko wygląda jak nagłówek pliku, zostaje treścią", () => {

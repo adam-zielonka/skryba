@@ -1,8 +1,11 @@
 import type { AnyDraftEvent, BlobRef, BookCover, CaptureKind, EventType, Origin, OutlineItem, ShelfGoal, ShelfKind, WorkLimit, WorkRole, WorkStatus } from "./events.ts";
+import type { CardKind, TimelineItem } from "./events.ts";
 import { type AiPrefs, aiPrefsError, cleanAiPrefs } from "./assistant.ts";
+import { CARD_KINDS, MAX_ALIAS, MAX_ALIASES, cleanAliases, isAliasList } from "./cards.ts";
 import { CLIENT_EVENT_TYPES, COVER_MIMES } from "./events.ts";
 import { BOOK_PAGES, BOOK_PAGE_LIMIT, BOOK_PAGE_NAME, type BookPages } from "./pages.ts";
 import { countWords, isBlankWork, isClockTime, isIsoDate, isIsoInstant, limitError, rememberWords, wordsOf } from "./text.ts";
+import { MAX_TIMELINE, MAX_WHEN, cleanTimeline, onTimeline } from "./timeline.ts";
 
 export interface Work {
   id: string;
@@ -28,6 +31,10 @@ export interface Work {
   place?: string;
   /** Limit długości, do którego autor chce się zmieścić. */
   limit?: WorkLimit;
+  /** Karta postaci albo miejsca. Kartą jest tylko notatka książki (`cardKindOf`); w innym miejscu pole czeka. */
+  card?: CardKind;
+  /** Inne nazwy z karty; zostają przy tekście także wtedy, gdy przestaje być kartą. */
+  aliases?: string[];
   /** Ustawione, gdy dwa urządzenia zapisały różne wersje z tej samej podstawy. */
   conflict?: { revisionId: string; otherRevisionId: string };
 }
@@ -82,6 +89,8 @@ export interface Shelf extends BookPages {
   description?: string;
   color?: string;
   outline?: OutlineItem[];
+  /** Oś czasu fabuły: rozdziały w kolejności, w jakiej się dzieją; nie ma jej, dopóki autor niczego na niej nie postawił. */
+  timeline?: TimelineItem[];
   goal?: ShelfGoal;
   author?: string;
   subtitle?: string;
@@ -214,6 +223,7 @@ const KINDS: readonly string[] = ["book", "journal", "collection"];
 const STATUSES: readonly string[] = ["idea", "draft", "revision", "done"];
 const ROLES: readonly string[] = ["manuscript", "note", "cut"];
 const ORIGINS: readonly string[] = ["editor", "import", "capture", "ai", "restore", "move"];
+const BAD_ALIASES = `Inne nazwy: najwyżej ${MAX_ALIASES}, każda do ${MAX_ALIAS} znaków.`;
 
 function shelfExists(lib: Library, name: string): boolean {
   return Boolean(entryOf(lib.shelves, name)) || Object.values(lib.works).some((w) => w.shelf === name);
@@ -297,6 +307,8 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       if (p.role !== undefined && !ROLES.includes(p.role)) return "Nieznane miejsce w książce.";
       if (p.time !== undefined && !isClockTime(p.time)) return "Godzina ma postać GG:MM.";
       if (p.place !== undefined && (typeof p.place !== "string" || p.place.length > MAX_TITLE)) return "Za długa nazwa miejsca.";
+      if (p.card !== undefined && !CARD_KINDS.includes(p.card)) return "Nieznany rodzaj karty.";
+      if (p.aliases !== undefined && !isAliasList(p.aliases)) return BAD_ALIASES;
       return null;
     }
     case "work.revised": {
@@ -331,6 +343,8 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       if (p.time !== undefined && p.time !== null && !isClockTime(p.time)) return "Godzina ma postać GG:MM.";
       if (p.place !== undefined && p.place !== null && (typeof p.place !== "string" || p.place.length > MAX_TITLE)) return "Za długa nazwa miejsca.";
       if (p.limit !== undefined && p.limit !== null) return limitError(p.limit);
+      if (p.card !== undefined && p.card !== null && !CARD_KINDS.includes(p.card)) return "Nieznany rodzaj karty.";
+      if (p.aliases !== undefined && !isAliasList(p.aliases)) return BAD_ALIASES;
       return null;
     }
     case "shelf.set": {
@@ -356,6 +370,13 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
               ? isString(item.work, MAX_ID)
               : typeof item.part === "string" && item.part.length <= MAX_TITLE && isString(item.id, MAX_ID));
           if (!ok) return "Zły konspekt.";
+        }
+      }
+      if (p.timeline !== undefined) {
+        if (!Array.isArray(p.timeline) || p.timeline.length > MAX_TIMELINE) return "Zła oś czasu.";
+        for (const item of p.timeline) {
+          const ok = item !== null && typeof item === "object" && isId(item.work) && isOptionalString(item.when, MAX_WHEN);
+          if (!ok) return "Zła oś czasu.";
         }
       }
       if (p.goal !== undefined && p.goal !== null) {
@@ -495,6 +516,8 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         ...(p.role && p.role !== "manuscript" ? { role: p.role } : {}),
         ...(p.time ? { time: p.time } : {}),
         ...(p.place?.trim() ? { place: p.place.trim() } : {}),
+        ...(p.card ? { card: p.card } : {}),
+        ...(p.aliases && cleanAliases(p.aliases).length > 0 ? { aliases: cleanAliases(p.aliases) } : {}),
       };
       const count = countWords(p.text);
       rememberWords(work, count);
@@ -536,6 +559,8 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         ...(p.time !== undefined ? { time: p.time ?? undefined } : {}),
         ...(p.place !== undefined ? { place: p.place?.trim() || undefined } : {}),
         ...(p.limit !== undefined ? { limit: p.limit ? { count: p.limit.count, unit: p.limit.unit } : undefined } : {}),
+        ...(p.card !== undefined ? { card: p.card ?? undefined } : {}),
+        ...(p.aliases !== undefined ? { aliases: cleanAliases(p.aliases).length > 0 ? cleanAliases(p.aliases) : undefined } : {}),
       }));
     }
     case "shelf.set": {
@@ -554,6 +579,11 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         else delete next[page];
       }
       if (patch.outline !== undefined) next.outline = patch.outline;
+      if (patch.timeline !== undefined) {
+        const timeline = cleanTimeline(patch.timeline);
+        if (timeline.length > 0) next.timeline = timeline;
+        else delete next.timeline;
+      }
       if (patch.color !== undefined) {
         if (patch.color === null) delete next.color;
         else next.color = patch.color;
@@ -581,8 +611,9 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
       return { ...lib, shelves: rest };
     }
     case "work.trashed":
-      // Sprzątanie pustego tekstu nie rusza tego, w którym tymczasem coś powstało.
-      return patchWork(lib, event.payload.workId, (w) => (event.payload.ifBlank === true && !isBlankWork(w) ? w : { ...w, trashed: true }));
+      // Sprzątanie pustego tekstu nie rusza tego, w którym tymczasem coś powstało, ani rozdziału, który autor
+      // postawił tymczasem na osi czasu: jego „kiedy” leży przy zbiorze, więc sam tekst dalej wygląda na pusty.
+      return patchWork(lib, event.payload.workId, (w) => (event.payload.ifBlank === true && (!isBlankWork(w) || onTimeline(lib, w)) ? w : { ...w, trashed: true }));
     case "work.untrashed":
       return patchWork(lib, event.payload.workId, (w) => ({ ...w, trashed: false }));
     case "work.diverged": {

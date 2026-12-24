@@ -1,9 +1,10 @@
 import { DndContext, type DragEndEvent, KeyboardSensor, type Modifier, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, type SortingStrategy, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { ArrowDown, ArrowUp, BookOpenText, FileDown, FolderInput, GripVertical, LayoutGrid, List, MoreHorizontal, NotebookPen, Plus, Scissors, ScrollText, Trash2, Undo2 } from "lucide-react";
+import { ArrowDown, ArrowUp, BookOpenText, FileDown, FolderInput, GripVertical, Hourglass, LayoutGrid, List, MoreHorizontal, NotebookPen, Plus, Scissors, ScrollText, Trash2, Undo2 } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
+  type Cast,
   type Library,
   type Manuscript,
   type ManuscriptItem,
@@ -12,6 +13,7 @@ import {
   type ShelfView,
   type Work,
   type WorkRole,
+  castOf,
   countChars,
   entryOf,
   excerpt,
@@ -40,10 +42,12 @@ import { formatRelative, plural } from "../lib/history.ts";
 import { STATUS_META, formatFullDate, formatNumber } from "../lib/meta.ts";
 import { go, href } from "../lib/router.ts";
 import { sync } from "../sync.ts";
+import { BookNotes, ChapterCast } from "./BookNotes.tsx";
+import { BookTimeline } from "./BookTimeline.tsx";
 import { CompileDialog } from "./Compile.tsx";
 import { ShelfActions } from "./ShelfActions.tsx";
 
-type View = "outline" | "cards" | "read";
+type View = "outline" | "cards" | "read" | "timeline";
 type Tab = "manuscript" | "notes" | "cut";
 
 const VIEW_KEY = "skryba.book.view";
@@ -59,14 +63,14 @@ export function reordered<T>(items: T[], from: number, to: number): T[] | null {
   return from >= 0 && from < items.length && to >= 0 && to < items.length && from !== to ? arrayMove(items, from, to) : null;
 }
 
-function trash(work: Work): void {
+export function trash(work: Work): void {
   if (!act("work.trashed", { workId: work.id })) return;
   // Kosz nie pokazuje tekstu, w którym nic nie powstało, więc komunikat nie obiecuje jego przywrócenia.
   sync().notify(isBlankWork(work) ? "Pusty tekst został usunięty." : `„${work.title || "Bez tytułu"}” jest w koszu. Przywrócisz go w Ustawieniach.`);
 }
 
 /** Tekst, który po kliknięciu zamienia się w pole edycji. */
-function InlineEdit({ value, placeholder, label, multiline, className, onSave }: { value: string; placeholder: string; label: string; multiline?: boolean; className?: string; onSave(value: string): void }) {
+export function InlineEdit({ value, placeholder, label, multiline, className, maxLength, onSave }: { value: string; placeholder: string; label: string; multiline?: boolean; className?: string; maxLength?: number; onSave(value: string): void }) {
   const [draft, setDraft] = useState<string | null>(null);
   // Wyjście „wstecz” nie zdejmuje fokusu z pola: to, co autor wpisał, zapisuje się, gdy pole znika.
   // Zamykana karta i aplikacja schowana w telefonie też go nie zdejmują, więc zapis idzie i wtedy;
@@ -119,6 +123,7 @@ function InlineEdit({ value, placeholder, label, multiline, className, onSave }:
     value: draft,
     "aria-label": label,
     placeholder,
+    maxLength,
     autoFocus: true,
     onBlur: () => commit(),
     className: cn("-mx-1.5 block w-[calc(100%+0.75rem)] resize-none rounded-md border border-ring bg-background px-1.5 py-0.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/40", className, "pointer-coarse:text-base"),
@@ -147,7 +152,7 @@ function InlineEdit({ value, placeholder, label, multiline, className, onSave }:
   );
 }
 
-function Handle({ id, label, children, className }: { id: string; label: string; children(handle: ReactNode): ReactNode; className?: string }) {
+export function Handle({ id, label, children, className }: { id: string; label: string; children(handle: ReactNode): ReactNode; className?: string }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, attributes: { roleDescription: "pozycja do przestawiania" } });
   const handle = (
     <button
@@ -168,15 +173,13 @@ function Handle({ id, label, children, className }: { id: string; label: string;
   );
 }
 
-/** Kolejność pozycji konspektu i jej zmiana przeciąganiem: to samo dla listy i dla fiszek. */
-function useOutlineOrder(shelf: ShelfView, book: Manuscript) {
+/**
+ * Kolejność pozycji listy i jej zmiana przeciąganiem (mysz, palec, klawiatura) albo z menu: to samo dla
+ * konspektu, fiszek i osi czasu. `save` dostaje listę po przestawieniu i sam wie, gdzie ją zapisać.
+ */
+export function useListOrder<T>(items: T[], idOf: (item: T) => string, save: (next: T[]) => unknown) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
-  const items = book.items;
-  const ids = items.map(itemId);
-  // Konspekt zapisuje się w całości, więc pozycje, których ta lista nie pokazuje (rozdział odłożony albo
-  // w koszu, część dopisana tymczasem gdzie indziej), przechodzą do zapisu z bieżącego konspektu.
-  const save = (next: ManuscriptItem[]) =>
-    act("shelf.set", { shelf: shelf.name, outline: outlineOf(next, { items, outline: entryOf(sync().getState().library.shelves, shelf.name)?.outline ?? [] }) });
+  const ids = items.map(idOf);
   const move = (from: number, to: number) => {
     const next = reordered(items, from, to);
     if (next) save(next);
@@ -193,10 +196,20 @@ function useOutlineOrder(shelf: ShelfView, book: Manuscript) {
       onDragCancel: () => "Anulowano przestawianie.",
     },
   };
-  return { sensors, items, ids, save, move, onDragEnd, accessibility };
+  return { sensors, ids, move, onDragEnd, accessibility };
 }
 
-function Outline({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
+/** Kolejność pozycji konspektu: to samo dla listy i dla fiszek. */
+function useOutlineOrder(shelf: ShelfView, book: Manuscript) {
+  const items = book.items;
+  // Konspekt zapisuje się w całości, więc pozycje, których ta lista nie pokazuje (rozdział odłożony albo
+  // w koszu, część dopisana tymczasem gdzie indziej), przechodzą do zapisu z bieżącego konspektu.
+  const save = (next: ManuscriptItem[]) =>
+    act("shelf.set", { shelf: shelf.name, outline: outlineOf(next, { items, outline: entryOf(sync().getState().library.shelves, shelf.name)?.outline ?? [] }) });
+  return { items, save, ...useListOrder(items, itemId, save) };
+}
+
+function Outline({ shelf, book, cast }: { shelf: ShelfView; book: Manuscript; cast: Cast }) {
   const [moving, setMoving] = useState<Work | null>(null);
   const [title, setTitle] = useState("");
   const { sensors, items, ids, save, move, onDragEnd, accessibility } = useOutlineOrder(shelf, book);
@@ -226,7 +239,7 @@ function Outline({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
           Konspekt jest pusty. Wpisz poniżej tytuły rozdziałów — choćby robocze. Kolejność zmienisz przeciąganiem, a każdy rozdział dostanie własną historię zmian.
         </p>
       ) : (
-        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd} accessibility={accessibility}>
+        <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd} accessibility={accessibility} modifiers={[withinList]} autoScroll={CALM_SCROLL}>
           <SortableContext items={ids} strategy={verticalListSortingStrategy}>
             <ol className="flex flex-col divide-y rounded-xl border bg-card">
               {items.map((item, index) =>
@@ -309,15 +322,18 @@ function Outline({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
                             </DropdownMenuContent>
                           </DropdownMenu>
                         </div>
-                        <div className="pr-2 pl-[4.125rem]">
-                          <InlineEdit
-                            multiline
-                            value={item.work.synopsis ?? ""}
-                            placeholder="Dodaj streszczenie: co się dzieje w tym rozdziale?"
-                            label="Streszczenie rozdziału"
-                            className="text-sm leading-relaxed text-muted-foreground"
-                            onSave={(synopsis) => act("work.updated", { workId: item.work.id, synopsis })}
-                          />
+                        <div className="flex items-start gap-2 pr-2 pl-[4.125rem]">
+                          <div className="min-w-0 flex-1">
+                            <InlineEdit
+                              multiline
+                              value={item.work.synopsis ?? ""}
+                              placeholder="Dodaj streszczenie: co się dzieje w tym rozdziale?"
+                              label="Streszczenie rozdziału"
+                              className="text-sm leading-relaxed text-muted-foreground"
+                              onSave={(synopsis) => act("work.updated", { workId: item.work.id, synopsis })}
+                            />
+                          </div>
+                          <ChapterCast chapter={item.work} cards={cast.byChapter.get(item.work.id)} className="-mr-2" />
                         </div>
                       </div>
                     )}
@@ -364,9 +380,10 @@ const stayPut: SortingStrategy = () => null;
 
 /**
  * Fiszka w locie nie wychodzi poza listę. Bez tego, przeciągana palcem przy dolnej krawędzi ekranu, sama
- * wydłużała stronę, a przewijanie, które ma pomóc dojść do dalszych fiszek, nie miało końca.
+ * wydłużała stronę, a przewijanie, które ma pomóc dojść do dalszych fiszek, nie miało końca. To samo dotyczy
+ * wiersza konspektu i wiersza osi czasu, więc wszystkie trzy listy mają ten modyfikator.
  */
-const withinList: Modifier = ({ transform, draggingNodeRect, containerNodeRect }) => {
+export const withinList: Modifier = ({ transform, draggingNodeRect, containerNodeRect }) => {
   if (!draggingNodeRect || !containerNodeRect) return transform;
   const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, Math.min(low, high)), Math.max(low, high));
   return {
@@ -376,8 +393,8 @@ const withinList: Modifier = ({ transform, draggingNodeRect, containerNodeRect }
   };
 };
 
-/** Lista przewija się dopiero przy samej krawędzi i spokojnie: fiszka jest wysoka, więc łatwo o nią zahaczyć. */
-const CALM_SCROLL = { threshold: { x: 0, y: 0.1 }, acceleration: 6 };
+/** Lista przewija się dopiero przy samej krawędzi i spokojnie: pozycja w ręku jest wysoka, więc łatwo nią o krawędź zahaczyć. */
+export const CALM_SCROLL = { threshold: { x: 0, y: 0.1 }, acceleration: 6 };
 
 /** Nagłówek części wśród fiszek: sam się nie przesuwa, ale fiszkę można na niego upuścić (początek albo koniec części). */
 function CardPart({ id, title }: { id: string; title: string }) {
@@ -389,7 +406,7 @@ function CardPart({ id, title }: { id: string; title: string }) {
   );
 }
 
-function Card({ item }: { item: Extract<ManuscriptItem, { type: "chapter" }> }) {
+function Card({ item, cast }: { item: Extract<ManuscriptItem, { type: "chapter" }>; cast: Cast }) {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, isDragging, isOver } = useSortable({ id: item.work.id, attributes: { roleDescription: "fiszka do przestawiania" } });
   return (
     <li
@@ -419,13 +436,15 @@ function Card({ item }: { item: Extract<ManuscriptItem, { type: "chapter" }> }) 
       <p className={cn("line-clamp-4 flex-1 text-sm leading-relaxed", item.work.synopsis ? "text-foreground/85" : "text-ink-3 italic")}>{item.work.synopsis || excerpt(item.work.text, 160) || "Jeszcze nic tu nie ma."}</p>
       <p className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
         <StatusBadge status={item.work.status} />
-        <span className="ml-auto tabular-nums">{formatNumber(wordsOf(item.work))} sł.</span>
+        {/* Licznik leży nad odnośnikiem rozciągniętym na całą fiszkę, tak jak uchwyt. */}
+        <ChapterCast chapter={item.work} cards={cast.byChapter.get(item.work.id)} className="relative z-10 -my-1.5 ml-auto" />
+        <span className={cn("tabular-nums", !cast.byChapter.has(item.work.id) && "ml-auto")}>{formatNumber(wordsOf(item.work))} sł.</span>
       </p>
     </li>
   );
 }
 
-function Cards({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
+function Cards({ shelf, book, cast }: { shelf: ShelfView; book: Manuscript; cast: Cast }) {
   const { sensors, ids, onDragEnd, accessibility } = useOutlineOrder(shelf, book);
   if (book.items.length === 0) return <p className="rounded-xl border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">Fiszki pojawią się, gdy dodasz rozdziały w konspekcie.</p>;
   return (
@@ -435,7 +454,7 @@ function Cards({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
             Przeglądarka, która trzyma wtedy w miejscu pierwszą widoczną fiszkę (kotwica przewijania), przesuwa
             widok o wysokość jednej, a upuszczona ląduje poza ekranem zamiast tam, gdzie była ramka. */}
         <ol className="grid grid-cols-1 gap-3 [overflow-anchor:none] sm:grid-cols-2 lg:grid-cols-3">
-          {book.items.map((item) => (item.type === "part" ? <CardPart key={itemId(item)} id={itemId(item)} title={item.title} /> : <Card key={itemId(item)} item={item} />))}
+          {book.items.map((item) => (item.type === "part" ? <CardPart key={itemId(item)} id={itemId(item)} title={item.title} /> : <Card key={itemId(item)} item={item} cast={cast} />))}
         </ol>
       </SortableContext>
     </DndContext>
@@ -468,11 +487,11 @@ function Reading({ book }: { book: Manuscript }) {
 }
 
 const SIDE: Record<Exclude<WorkRole, "manuscript">, { empty: string; add: string | null }> = {
-  note: { empty: "Notatki to wszystko, co nie jest tekstem książki: postacie, miejsca, oś czasu, research. Nie trafiają do złożonego pliku.", add: "Tytuł notatki, np. Postacie" },
+  note: { empty: "Pozostałe notatki to wszystko, co nie jest tekstem książki ani kartą: zasady świata, research, luźne pomysły. Nie trafiają do złożonego pliku.", add: "Tytuł notatki, np. Zasady świata" },
   cut: { empty: "Tu lądują rozdziały i sceny, które wypadły z rękopisu, a szkoda je wyrzucić. W każdej chwili możesz je przywrócić.", add: null },
 };
 
-function SideList({ shelf, works, role }: { shelf: ShelfView; works: Work[]; role: "note" | "cut" }) {
+export function SideList({ shelf, works, role }: { shelf: ShelfView; works: Work[]; role: "note" | "cut" }) {
   const narrow = useNarrow();
   const [title, setTitle] = useState("");
   const add = (event: FormEvent) => {
@@ -585,10 +604,12 @@ function Stats({ shelf, book }: { shelf: ShelfView; book: Manuscript }) {
 
 export function BookView({ shelf, library }: { shelf: ShelfView; library: Library }) {
   const book = useMemo(() => manuscript(library, shelf.name), [library, shelf.name]);
+  // Karty postaci i miejsc oraz to, gdzie ich nazwy padają w rękopisie: liczone raz dla wszystkich widoków książki.
+  const cast = useMemo(() => castOf(book), [book]);
   const [tab, setTab] = useState<Tab>("manuscript");
   const [view, setViewState] = useState<View>(() => {
     const stored = localStorage.getItem(VIEW_KEY);
-    return stored === "cards" || stored === "read" ? stored : "outline";
+    return stored === "cards" || stored === "read" || stored === "timeline" ? stored : "outline";
   });
   const [compiling, setCompiling] = useState(false);
   const setView = (next: View) => {
@@ -648,16 +669,20 @@ export function BookView({ shelf, library }: { shelf: ShelfView; library: Librar
               <ToggleGroupItem value="read" aria-label="Całość">
                 <ScrollText /> <span className="max-sm:hidden">Całość</span>
               </ToggleGroupItem>
+              <ToggleGroupItem value="timeline" aria-label="Oś czasu">
+                <Hourglass /> <span className="max-sm:hidden">Oś czasu</span>
+              </ToggleGroupItem>
             </ToggleGroup>
           )}
         </div>
         <TabsContent value="manuscript">
-          {view === "outline" && <Outline shelf={shelf} book={book} />}
-          {view === "cards" && <Cards shelf={shelf} book={book} />}
+          {view === "outline" && <Outline shelf={shelf} book={book} cast={cast} />}
+          {view === "cards" && <Cards shelf={shelf} book={book} cast={cast} />}
           {view === "read" && <Reading book={book} />}
+          {view === "timeline" && <BookTimeline shelf={shelf} book={book} cast={cast} />}
         </TabsContent>
         <TabsContent value="notes">
-          <SideList shelf={shelf} works={book.notes} role="note" />
+          <BookNotes shelf={shelf} cast={cast} />
         </TabsContent>
         <TabsContent value="cut">
           <SideList shelf={shelf} works={book.cut} role="cut" />

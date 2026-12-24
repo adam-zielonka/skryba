@@ -245,7 +245,7 @@ function midSentence(line: string, from: number): boolean {
  * „stół – stołu”), a spółgłoskę zmiękcza tylko na końcu tematu („stół – stole”, „koń – konia”): tych różnic
  * tu nie ma, każda inna znaczy inne słowo. Końcówka („mgła – mgłą”) też się nie liczy.
  */
-function marksOf(word: string, stemLength: number): string {
+export function marksOf(word: string, stemLength: number): string {
   const lower = word.toLowerCase();
   const zone = Math.min(lower.length, stemLength);
   let marks = "";

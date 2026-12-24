@@ -4,11 +4,14 @@
  * w przeglądarce, w wersji pokazowej i w skryptach serwera.
  */
 import type { OutlineItem, ShelfGoal, ShelfKind, WorkRole, WorkStatus } from "./events.ts";
+import type { CardKind, TimelineItem } from "./events.ts";
+import { boundedAliases } from "./cards.ts";
 import { SCENE_BREAK } from "./manuscript.ts";
 import { BOOK_PAGES, BOOK_PAGE_LIMIT, type BookPages, bookPages } from "./pages.ts";
 import { manuscript, outlineOf as bookOutline, resolveKind } from "./shelves.ts";
 import { type Capture, entryOf, type Library, type Work } from "./state.ts";
 import { excerpt, isBlankWork, isClockTime, isIsoDate } from "./text.ts";
+import { MAX_TIMELINE, cleanTimeline } from "./timeline.ts";
 
 /** Nazwa pliku albo katalogu z tytułu: bez znaków, których nie przyjmie któryś z systemów plików. */
 export function safeName(name: string): string {
@@ -44,6 +47,8 @@ export function workFile(work: Work): string {
     ...(work.place ? [`place: ${quoted(work.place)}`] : []),
     ...(work.tags.length > 0 ? [`tags: [${work.tags.map(quoted).join(", ")}]`] : []),
     ...(work.role ? [`role: ${quoted(work.role)}`] : []),
+    ...(work.card ? [`card: ${quoted(work.card)}`] : []),
+    ...(work.aliases?.length ? [`aliases: [${work.aliases.map(quoted).join(", ")}]`] : []),
     ...(work.status ? [`status: ${quoted(work.status)}`] : []),
     ...(work.synopsis ? [`synopsis: ${quoted(work.synopsis)}`] : []),
     `revisions: ${work.revisionCount}`,
@@ -86,6 +91,8 @@ export interface PortableShelf extends BookPages {
   subtitle?: string;
   goal?: ShelfGoal;
   outline?: OutlineItem[];
+  /** Oś czasu książki: rozdziały w kolejności, w jakiej się dzieją, z „kiedy” autora. */
+  timeline?: TimelineItem[];
 }
 
 /** Spis archiwum (`skryba.json`). */
@@ -161,6 +168,8 @@ export function libraryFiles(lib: Library, info: { exportedAt: string; version?:
         ...bookPages(meta),
         ...(meta?.goal ? { goal: meta.goal } : {}),
         ...(outline.length > 0 ? { outline } : {}),
+        // Oś idzie taka, jaka leży przy zbiorze: razem z pozycjami, których autor akurat nie widzi.
+        ...(meta?.timeline?.length ? { timeline: meta.timeline } : {}),
       };
     });
   const manifest: PortableManifest = {
@@ -196,6 +205,19 @@ function outlineOf(value: unknown): OutlineItem[] {
     else if (typeof item.part === "string" && typeof item.id === "string" && item.id && item.id.length <= MAX_ID) items.push({ part: item.part.slice(0, MAX_NAME), id: item.id });
   }
   return items;
+}
+
+function timelineFrom(value: unknown): TimelineItem[] {
+  if (!Array.isArray(value)) return [];
+  const items: TimelineItem[] = [];
+  for (const entry of value.slice(0, MAX_TIMELINE)) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const item = entry as { work?: unknown; when?: unknown };
+    if (typeof item.work !== "string" || !item.work || item.work.length > MAX_ID) continue;
+    items.push(typeof item.when === "string" ? { work: item.work, when: item.when } : { work: item.work });
+  }
+  // Powtórzony rozdział liczy się raz, a „kiedy” wraca w jednym wierszu, przycięte do granicy dziennika.
+  return cleanTimeline(items);
 }
 
 function goalOf(value: unknown): ShelfGoal | undefined {
@@ -240,6 +262,7 @@ export function parseManifest(content: string): PortableManifest | null {
       const text = shelf[page];
       if (typeof text === "string" && text.trim()) pages[page] = text.slice(0, BOOK_PAGE_LIMIT[page]);
     }
+    const timeline = timelineFrom(shelf.timeline);
     shelves.push({
       name,
       folder: filled(shelf.folder, MAX_NAME) ?? safeName(name),
@@ -252,6 +275,7 @@ export function parseManifest(content: string): PortableManifest | null {
       ...pages,
       ...(goal ? { goal } : {}),
       ...(outline.length > 0 ? { outline } : {}),
+      ...(timeline.length > 0 ? { timeline } : {}),
     });
   }
   const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0);
@@ -277,6 +301,9 @@ export interface ImportedText {
   tags: string[];
   status?: WorkStatus;
   role?: WorkRole;
+  /** Karta postaci albo miejsca i inne nazwy z tej karty. */
+  card?: CardKind;
+  aliases?: string[];
   synopsis?: string;
   /** Zbiór zapisany w nagłówku pliku (np. w archiwum ze Skryby); pusty napis to tekst bez zbioru. */
   shelf?: string;
@@ -411,6 +438,11 @@ const one = (value: string | string[] | undefined): string | undefined => (typeo
 
 const STATUS_NAMES: Record<string, WorkStatus> = { idea: "idea", pomysł: "idea", pomysl: "idea", draft: "draft", szkic: "draft", revision: "revision", redakcja: "revision", done: "done", gotowe: "done" };
 const ROLE_NAMES: Record<string, WorkRole> = { manuscript: "manuscript", rękopis: "manuscript", rekopis: "manuscript", note: "note", notatka: "note", notatki: "note", cut: "cut", odłożone: "cut", odlozone: "cut" };
+/**
+ * Rodzaj karty (`card`). Tego klucza nie ma wśród `KNOWN_KEYS`: plik ze Skryby i tak poznajemy po innych,
+ * a sam wiersz „card: …” na początku cudzego tekstu nie robi z niego nagłówka.
+ */
+const CARD_NAMES: Record<string, CardKind> = { character: "character", postać: "character", postac: "character", place: "place", miejsce: "place" };
 
 const MAX_TITLE = 300;
 const MAX_SYNOPSIS = 4000;
@@ -511,6 +543,10 @@ export function parseTextFile(name: string, content: string): ImportedText {
   const tags = [...new Set((Array.isArray(tagSource) ? tagSource : (tagSource ?? "").split(",")).map((tag) => tag.trim().replace(/^#/, "").slice(0, MAX_TITLE)).filter(Boolean))].slice(0, MAX_TAGS);
   const status = STATUS_NAMES[(one(meta?.status) ?? "").trim().toLowerCase()];
   const role = ROLE_NAMES[(one(meta?.role) ?? "").trim().toLowerCase()];
+  const cardName = (one(meta?.card) ?? "").trim().toLowerCase();
+  const card = Object.hasOwn(CARD_NAMES, cardName) ? CARD_NAMES[cardName] : undefined;
+  const aliasSource = meta?.aliases;
+  const aliases = boundedAliases(Array.isArray(aliasSource) ? aliasSource : (aliasSource ?? "").split(","));
   const synopsis = (one(meta?.synopsis) ?? one(meta?.summary))?.trim().slice(0, MAX_SYNOPSIS);
   const shelf = one(meta?.shelf)?.trim().slice(0, MAX_TITLE);
   const id = one(meta?.id)?.trim();
@@ -527,6 +563,8 @@ export function parseTextFile(name: string, content: string): ImportedText {
     tags,
     ...(status ? { status } : {}),
     ...(role ? { role } : {}),
+    ...(card ? { card } : {}),
+    ...(aliases.length > 0 ? { aliases } : {}),
     ...(synopsis ? { synopsis } : {}),
     ...(shelf !== undefined ? { shelf } : {}),
     ...(id ? { id } : {}),

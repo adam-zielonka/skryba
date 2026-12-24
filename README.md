@@ -5,8 +5,10 @@ papierze, głosem i na klawiaturze, w jedno miejsce — i pamięta każdą wersj
 
 - **Książki, dzienniki, teczki.** Książka trzyma rozdziały w kolejności:
   konspekt z częściami, streszczeniami i etapami pracy, fiszki, czytanie całości,
-  notatki obok rękopisu, cel słów z terminem i składanie do EPUB, DOCX, PDF
-  lub Markdown. Dziennik porządkuje wpisy w czasie — oś miesięcy, kalendarz,
+  oś czasu fabuły (rozdziały w kolejności, w jakiej się dzieją), karty postaci
+  i miejsc, które mówią, w których rozdziałach ich nazwy padają, notatki obok
+  rękopisu, cel słów z terminem i składanie do EPUB, DOCX, PDF lub Markdown.
+  Dziennik porządkuje wpisy w czasie — oś miesięcy, kalendarz,
   „tego dnia” — i można prowadzić ich kilka; wpis pamięta też godzinę i miejsce
   pisania. Teczka zbiera luźne teksty.
 - **Wyszukiwanie.** Słowa w dowolnej odmianie („droga” znajdzie „w drodze”, „sen” — „snu”),

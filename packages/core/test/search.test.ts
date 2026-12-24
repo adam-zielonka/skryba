@@ -453,6 +453,19 @@ test("szukanie: słowa bez liter i same końcówki nie pasują do siebie nawzaje
   assert.deepEqual(matchRanges(`Stary ${decomposed} spał.`, turtle.highlighter("żółw")), [[6, 6 + decomposed.length]]);
 });
 
+test("szukanie: kartę postaci znajduje także inna nazwa z karty", () => {
+  const card = work("lena", "Kantor", "Lena", "Trzydzieści cztery lata, mówi mało.", { role: "note", card: "character", aliases: ["kasjerka", "pani Mroz"] });
+  const index = indexOf(library([LATARNIA, card]));
+  assert.deepEqual(ids(index, "kasjerka"), ["lena"]);
+  assert.deepEqual(ids(index, "kasjerki"), ["lena"], "w odmianie, jak każde słowo");
+  assert.deepEqual(ids(index, '"pani mroz"'), ["lena"]);
+  assert.deepEqual(ids(index, "bibliotekarka"), []);
+  // Karta zamieniona z powrotem w zwykłą notatkę zachowuje inne nazwy, ale autor ich już nie widzi: nie szukają.
+  const plain = work("lena", "Kantor", "Lena", "Trzydzieści cztery lata, mówi mało.", { role: "note", aliases: ["kasjerka"] });
+  assert.deepEqual(ids(indexOf(library([LATARNIA, plain])), "kasjerka"), []);
+  assert.deepEqual(ids(indexOf(library([LATARNIA, { ...card, role: "manuscript" }])), "kasjerka"), [], "rozdział rękopisu nie jest kartą");
+});
+
 test("szukanie: wszystkie słowa muszą pasować, tytuł waży więcej, bliskość podbija wynik", () => {
   const index = indexOf(base);
   assert.deepEqual(ids(index, "statek wyspa"), ["rozdzial", "list"]);

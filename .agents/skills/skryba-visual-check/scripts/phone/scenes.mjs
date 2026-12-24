@@ -90,6 +90,38 @@ async function scene(name, hash, run, { storage = null, permissions = [] } = {})
   }
 }
 
+/**
+ * Palec bierze uchwyt i jedzie z nim do dolnej krawędzi przewijanego widoku, gdzie zostaje, aż lista przestanie
+ * się przewijać. Playwright sam palcem nie ciągnie, więc dotyk idzie przez CDP. Zwraca wysokość przewijanej
+ * treści przed i w trakcie oraz funkcję, która palec puszcza: między jednym a drugim scena mierzy stronę.
+ */
+async function fingerToBottom(page, handle, hold = 2500) {
+  const scroller = "main .overflow-y-auto";
+  const height = () => page.evaluate((selector) => document.querySelector(selector).scrollHeight, scroller);
+  await handle.scrollIntoViewIfNeeded();
+  await settle(page, 250);
+  const before = await height();
+  const box = await handle.boundingBox();
+  const edge = await page.evaluate((selector) => document.querySelector(selector).getBoundingClientRect().bottom, scroller);
+  const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ ...from, id: 1 }] });
+  for (let step = 1; step <= 20; step++) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: from.x, y: from.y + ((edge - 12 - from.y) * step) / 20, id: 1 }] });
+    await page.waitForTimeout(25);
+  }
+  await page.waitForTimeout(hold);
+  return {
+    before,
+    held: await height(),
+    release: async () => {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await cdp.detach();
+      await settle(page, 400);
+    },
+  };
+}
+
 /** Zdjęcie „kartki”: strona z odręcznie wyglądającym tekstem, zrzucona do PNG. */
 async function sheetPhoto(text, width = 900, height = 1200) {
   const page = await browser.newPage({ viewport: { width, height } });
@@ -1041,6 +1073,153 @@ await scene("ksiazka-nowy-rozdzial", book, async (s) => {
   await s.check("po dodaniu rozdziału", { end: true });
   await s.tap("radio", "Fiszki");
   await s.check("fiszki z długim tytułem rozdziału", { end: true });
+});
+// Karty postaci i miejsc: zakładka „Notatki”, licznik przy rozdziale, blok karty w szczegółach tekstu.
+await scene("ksiazka-karty", book, async (s) => {
+  await s.tap("button", /^W rozdziale „Kurs dnia”/);
+  await s.check("konspekt: postaci i miejsca rozdziału");
+  await s.page.keyboard.press("Escape");
+  await s.tap("radio", "Fiszki");
+  await s.tap("button", /^W rozdziale „Biedni budzą się od nowa”/);
+  await s.check("fiszki: postaci i miejsca rozdziału");
+  await s.page.keyboard.press("Escape");
+  await s.tap("tab", /^Notatki/);
+  await s.check("postaci, miejsca i pozostałe notatki", { end: true });
+  await s.tap("button", "Rozdziały, w których pada „Lena”");
+  await s.check("rozdziały, w których pada nazwa");
+  await s.page.keyboard.press("Escape");
+  await s.tap("button", "Działania: Lena");
+  await s.check("działania karty");
+  await s.page.keyboard.press("Escape");
+  await s.tap("button", "Opis postaci");
+  await s.page.keyboard.press("Control+End");
+  await s.type(" Uważa, że każdy ma w pamięci taką samą dziurę jak ona, i dlatego nikogo o nic nie pyta.");
+  await s.check("opis karty w polu");
+  await s.page.keyboard.press("Enter");
+  await s.tap("button", "Inne nazwy");
+  await s.type(`Lenka, pani Lena, ${LONG_WORD}`);
+  await s.check("inne nazwy w polu");
+  await s.page.keyboard.press("Enter");
+  await s.check("długie inne nazwy na karcie");
+  await s.fill("textbox", "Nazwa nowej postaci", LONG_TITLE);
+  await s.check("długa nazwa nowej postaci");
+  await s.page.keyboard.press("Enter");
+  await s.check("karta z długą nazwą", { end: true });
+  // Słowo, które w rozdziałach stoi i na początku zdania, i małą literą w jego środku.
+  await s.fill("textbox", "Nazwa nowego miejsca", "Wspomnienie");
+  await s.page.keyboard.press("Enter");
+  await s.page.getByRole("button", { name: "Licz także „wspomnienie” pisane małą literą" }).scrollIntoViewIfNeeded();
+  await s.check("nazwa, która w rękopisie stoi też małą literą");
+  await s.tap("button", "Licz także „wspomnienie” pisane małą literą");
+  await s.page.getByRole("button", { name: "Rozdziały, w których pada „Wspomnienie”" }).scrollIntoViewIfNeeded();
+  await s.check("po doliczeniu nazwy małą literą");
+  await s.tap("button", "Rozdziały, w których pada „Wspomnienie”");
+  await s.check("lista rozdziałów z liczbami");
+  await s.page.keyboard.press("Escape");
+  await s.tap("button", "Nowa postać");
+  await s.check("pusta karta otwarta w edytorze");
+});
+await scene("ksiazka-bez-kart", "#/pisanie", async (s) => {
+  await s.tap("button", "Nowa książka");
+  await s.page.locator("#new-shelf-name").fill("Bez kart");
+  await s.page.getByRole("button", { name: /Utwórz|Załóż|Dodaj/ }).last().tap();
+  await settle(s.page, 800);
+  await s.tap("tab", /^Notatki/);
+  await s.check("książka bez kart i bez notatek", { end: true });
+});
+await scene("tekst-szczegoly-karta", "#/w/kp-witold", async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Szczegóły tekstu");
+  await s.check("karta postaci", { end: true });
+  await s.page.locator("#work-aliases").fill(Array.from({ length: 21 }, (_, index) => `Imię ${index + 1}`).join(", "));
+  await s.check("za dużo innych nazw", { end: true });
+  await s.page.locator("#work-aliases").fill("");
+  await s.check("puste inne nazwy: podpowiedź", { end: true });
+  await s.page.locator("#work-card").tap();
+  await settle(s.page, 300);
+  await s.check("rodzaj notatki: lista");
+});
+// Oś czasu fabuły: czwarty widok rękopisu. Przykładowa książka ma na osi sześć rozdziałów, jeden poza nią.
+await scene("ksiazka-os-czasu", book, async (s) => {
+  await s.tap("radio", "Oś czasu");
+  await s.check("oś czasu", { end: true });
+  await s.tap("button", "Działania na osi czasu: Człowiek bez wtorków");
+  await s.check("działania rozdziału na osi");
+  await s.page.keyboard.press("Escape");
+  await s.tap("button", /^W rozdziale „Kurs dnia”/);
+  await s.check("postaci i miejsca rozdziału na osi");
+  await s.page.keyboard.press("Escape");
+  await s.tap("button", "Kiedy dzieje się „Księga główna”");
+  await s.type(`${"we wtorek, zaraz po zamknięciu kantoru, kiedy na ulicy nie było już nikogo, "}${"a potem jeszcze raz, ".repeat(12)}${LONG_WORD}`);
+  await s.check("„kiedy” w polu");
+  await s.page.keyboard.press("Enter");
+  await s.page.getByRole("button", { name: "Kiedy dzieje się „Księga główna”" }).scrollIntoViewIfNeeded();
+  await s.check("bardzo długie „kiedy” na osi");
+  // Przestawianie klawiaturą: rozdział zaczyna słuchać strzałek chwilę po Spacji.
+  await s.page.getByRole("button", { name: "Przestaw na osi czasu rozdział 2" }).focus();
+  await s.page.keyboard.press("Space");
+  await settle(s.page, 250);
+  await s.page.keyboard.press("ArrowDown");
+  await settle(s.page, 300);
+  await s.page.keyboard.press("ArrowDown");
+  await settle(s.page, 300);
+  await s.check("rozdział podniesiony klawiaturą");
+  await s.page.keyboard.press("Space");
+  await settle(s.page, 300);
+  await s.check("oś po przestawieniu: rozdział drugi dzieje się po trzecim");
+  await s.tap("button", "Postaw na osi czasu: Kurs zamknięcia");
+  await s.check("wszystkie rozdziały na osi", { end: true });
+  await s.tap("button", "Działania na osi czasu: Szuflada");
+  await s.tap("menuitem", "Zdejmij z osi czasu");
+  await s.check("rozdział zdjęty z osi: komunikat z cofnięciem", { end: true });
+});
+// Przeciąganie palcem. Wiersz w ręku nie może sam wydłużać strony: przewijanie przy krawędzi nie miałoby wtedy
+// końca i lista uciekałaby spod palca (konspekt tak robił, zanim dostał te same ustawienia co fiszki).
+await scene("ksiazka-os-czasu-palcem", book, async (s) => {
+  await s.tap("radio", "Oś czasu");
+  const drag = await fingerToBottom(s.page, s.page.getByRole("button", { name: "Przestaw na osi czasu rozdział 2" }));
+  await s.check("rozdział w palcach przy dolnej krawędzi");
+  await drag.release();
+  if (drag.held > drag.before + 2) throw new Error(`rozdział w palcach wydłużył stronę o ${drag.held - drag.before} px`);
+  const order = await s.page.evaluate(() => [...document.querySelectorAll('section[aria-label="Oś czasu"] ol > li a')].map((a) => a.textContent.trim()));
+  if (order.at(-1) !== "Człowiek bez wtorków") throw new Error(`rozdział przeciągnięty do końca stoi na miejscu ${order.indexOf("Człowiek bez wtorków") + 1} z ${order.length}`);
+  await s.check("oś po przeciągnięciu palcem: rozdział drugi dzieje się na końcu");
+});
+await scene("ksiazka-konspekt-palcem", book, async (s) => {
+  const drag = await fingerToBottom(s.page, s.page.getByRole("button", { name: "Przestaw rozdział 1" }));
+  await s.check("rozdział konspektu w palcach przy dolnej krawędzi");
+  await drag.release();
+  if (drag.held > drag.before + 2) throw new Error(`rozdział w palcach wydłużył stronę o ${drag.held - drag.before} px`);
+  const order = await s.page.evaluate(() => [...document.querySelectorAll("main ol > li a")].map((a) => a.textContent.trim()));
+  if (order.at(-1) !== "Kurs dnia") throw new Error(`rozdział przeciągnięty do końca stoi na miejscu ${order.indexOf("Kurs dnia") + 1} z ${order.length}`);
+  await s.check("konspekt po przeciągnięciu palcem: rozdział pierwszy na końcu");
+});
+await scene("ksiazka-os-czasu-dlugi-tytul", book, async (s) => {
+  await s.page.getByRole("textbox", { name: /Tytuł nowego rozdziału/ }).fill(LONG_TITLE);
+  await s.page.keyboard.press("Enter");
+  await s.page.getByRole("textbox", { name: /Tytuł nowego rozdziału/ }).fill(LONG_WORD);
+  await s.page.keyboard.press("Enter");
+  await s.tap("radio", "Oś czasu");
+  await s.check("długie tytuły poza osią", { end: true });
+  await s.tap("button", "Postaw wszystkie");
+  await s.check("długie tytuły na osi", { end: true });
+});
+await scene("ksiazka-os-czasu-pusta", "#/pisanie", async (s) => {
+  await s.tap("button", "Nowa książka");
+  await s.page.locator("#new-shelf-name").fill("Bez osi");
+  await s.page.getByRole("button", { name: /Utwórz|Załóż|Dodaj/ }).last().tap();
+  await settle(s.page, 800);
+  await s.tap("radio", "Oś czasu");
+  await s.check("książka bez rozdziałów");
+  await s.tap("radio", "Konspekt");
+  for (const title of ["Pierwszy", "Drugi", "Trzeci"]) {
+    await s.page.getByRole("textbox", { name: /Tytuł nowego rozdziału/ }).fill(title);
+    await s.page.keyboard.press("Enter");
+  }
+  await s.tap("radio", "Oś czasu");
+  await s.check("pusta oś: wyjaśnienie i rozdziały poza osią", { end: true });
+  await s.tap("button", "Postaw wszystkie rozdziały");
+  await s.check("oś ustawiona jak książka", { end: true });
 });
 await scene("dziennik", "#/dziennik", async (s) => {
   await s.check("oś czasu", { end: true });

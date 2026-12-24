@@ -37,8 +37,17 @@ export interface WorkLimit {
   unit: LimitUnit;
 }
 
+/** Karta w notatkach książki: o kim albo o czym jest notatka. Brak oznacza zwykłą notatkę. */
+export type CardKind = "character" | "place";
+
 /** Pozycja konspektu książki: rozdział (utwór) albo nagłówek części. */
 export type OutlineItem = { work: string } | { part: string; id: string };
+
+/** Pozycja osi czasu książki: rozdział i to, kiedy się dzieje, słowami autora. */
+export interface TimelineItem {
+  work: string;
+  when?: string;
+}
 
 export interface ShelfGoal {
   words: number;
@@ -84,6 +93,10 @@ export interface EventPayloads {
     time?: string;
     /** Miejsce pisania, własnymi słowami autora (np. „Kraków, Planty”). */
     place?: string;
+    /** Karta postaci albo miejsca (notatka książki). */
+    card?: CardKind;
+    /** Inne nazwy tego, o kim albo o czym jest karta: przezwisko, nazwisko, „pan Kowalski”. */
+    aliases?: string[];
   };
   "work.revised": {
     workId: string;
@@ -116,6 +129,10 @@ export interface EventPayloads {
     place?: string | null;
     /** Limit długości tekstu; null go znosi. Niczego nie blokuje: edytor tylko pokazuje, ile zostało. */
     limit?: WorkLimit | null;
+    /** Karta postaci albo miejsca; null robi z karty z powrotem zwykłą notatkę. */
+    card?: CardKind | null;
+    /** Inne nazwy z karty. Lista zastępuje poprzednią w całości; pusta je usuwa. */
+    aliases?: string[];
   };
   "work.trashed": {
     workId: string;
@@ -140,6 +157,11 @@ export interface EventPayloads {
     color?: string | null;
     /** Kolejność rozdziałów i nagłówki części (książka). */
     outline?: OutlineItem[];
+    /**
+     * Oś czasu fabuły (książka): rozdziały w kolejności, w jakiej się dzieją. Zapisuje się w całości,
+     * jak konspekt, i od niego nie zależy; pusta lista zdejmuje oś.
+     */
+    timeline?: TimelineItem[];
     goal?: ShelfGoal | null;
     /** Autor i podtytuł na stronie tytułowej składanej książki. */
     author?: string;

@@ -168,6 +168,43 @@ const NOTATKA_ZASADY = `- Wspomnienia nie da się skopiować: sprzedane znika u 
 
 const ODLOZONE = `Tramwaj numer sześć jeździł tylko we wspomnieniach. Kto chciał nim pojechać, musiał najpierw kupić cudzą podróż.`;
 
+/** Karty postaci i miejsc: notatki, których nazwy padają w rozdziałach, więc przy każdej widać, gdzie. */
+const KARTY: { id: string; card: "character" | "place"; title: string; aliases?: string[]; synopsis: string; text: string }[] = [
+  {
+    id: "kp-lena",
+    card: "character",
+    title: "Lena",
+    synopsis: "Kasjerka w kantorze. Nie pamięta niczego sprzed dziesiątego roku życia.",
+    text: `Trzydzieści cztery lata, od dwunastu za ladą. Uważa, że każdy ma w pamięci taką samą dziurę jak ona.
+
+- Zawsze pyta „Na pewno?”, bo tak każe regulamin.
+- Imienia z dzieciństwa nie używa od lat.`,
+  },
+  {
+    id: "kp-witold",
+    card: "character",
+    title: "Witold",
+    aliases: ["pan Witold"],
+    synopsis: "Stały klient: sprzedał wszystkie swoje wtorki i chce odkupić jeden.",
+    text: `Mówi powoli, bo w zdaniach też brakuje mu słów. Do kantoru przychodzi w płaszczu zapiętym pod szyję, nawet latem.`,
+  },
+  {
+    id: "kp-kantor",
+    card: "place",
+    title: "Kantor",
+    synopsis: "Skup i sprzedaż wspomnień. Otwierany o siódmej, kurs dnia wisi na drzwiach.",
+    text: `- Lada, księga główna, szuflada na towar.
+- Regulamin wisi przy kasie: towaru nie wolno oglądać.`,
+  },
+  {
+    id: "kp-za-torami",
+    card: "place",
+    title: "Za torami",
+    synopsis: "Dzielnica tych, którzy sprzedali wszystko.",
+    text: `Co rano mieszkańcy wychodzą przed domy i przedstawiają się sobie nawzajem. Nikt tu niczego nie zamyka na klucz: nie pamiętają, co mieliby stracić.`,
+  },
+];
+
 /** Etykiety przykładowych tekstów: żeby przegląd etykiet w wyszukiwaniu i podpowiedzi w szczegółach miały co pokazać. */
 const ETYKIETY: Record<string, string[]> = {
   latarnik: ["morze", "latarnia"],
@@ -405,6 +442,21 @@ function seed(): AnyDraftEvent[] {
     event(ago(DAY * 35), "Mac", "work.created", { workId: "kp-postacie", revisionId: "kpn1", title: "Postacie", shelf: BOOK, date: null, text: NOTATKA_POSTACIE, origin: "editor", role: "note" }),
     event(ago(DAY * 34), "Mac", "work.created", { workId: "kp-zasady", revisionId: "kpn2", title: "Zasady świata", shelf: BOOK, date: null, text: NOTATKA_ZASADY, origin: "editor", role: "note" }),
     event(ago(DAY * 18), "Mac", "work.created", { workId: "kp-tramwaj", revisionId: "kpc1", title: "Tramwaj numer sześć", shelf: BOOK, date: null, text: ODLOZONE, origin: "editor", role: "cut" }),
+    ...KARTY.flatMap((karta, index) => [
+      event(ago(DAY * 33 - index * 7), "Mac", "work.created", {
+        workId: karta.id,
+        revisionId: `${karta.id}-1`,
+        title: karta.title,
+        shelf: BOOK,
+        date: null,
+        text: karta.text,
+        origin: "editor",
+        role: "note",
+        card: karta.card,
+        ...(karta.aliases ? { aliases: karta.aliases } : {}),
+      }),
+      event(ago(DAY * 33 - index * 7 - 2), "Mac", "work.updated", { workId: karta.id, synopsis: karta.synopsis }),
+    ]),
     event(ago(DAY * 17), "Mac", "shelf.set", {
       shelf: BOOK,
       outline: [
@@ -430,6 +482,19 @@ function seed(): AnyDraftEvent[] {
       aboutAuthor: "Autor Pokazowy jest postacią przykładową: istnieje po to, żeby było widać, gdzie w złożonej książce staje nota o autorze.",
       // Okładka do pliku EPUB: w wersji pokazowej narysowana na miejscu (`coverImage`).
       cover: COVER,
+    }),
+    // Oś czasu: spotkanie z Witoldem dzieje się tydzień przed otwarciem książki, a opowiada je rozdział drugi.
+    // Ostatni rozdział czeka poza osią, a „Księga główna” nie ma jeszcze swojego „kiedy”.
+    event(ago(DAY * 16), "Mac", "shelf.set", {
+      shelf: BOOK,
+      timeline: [
+        { work: "kp2", when: "wtorek, tydzień wcześniej" },
+        { work: "kp1", when: "poniedziałek, siódma rano" },
+        { work: "kp3", when: "ten sam poniedziałek, po zamknięciu" },
+        { work: "kp4", when: "wtorek rano" },
+        { work: "kp5" },
+        { work: "kp6", when: "środa" },
+      ],
     }),
   );
 

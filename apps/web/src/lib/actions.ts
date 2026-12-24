@@ -1,4 +1,4 @@
-import { type EventPayloads, type EventType, type ShelfKind, type WorkRole, entryOf, isBlankWork, newId } from "@skryba/core";
+import { type CardKind, type EventPayloads, type EventType, type ShelfKind, type WorkRole, entryOf, isBlankWork, newId, onTimeline } from "@skryba/core";
 import { sync } from "../sync.ts";
 import { currentRoute, isOverlay } from "./router.ts";
 
@@ -40,6 +40,8 @@ export interface NewWork {
   /** Wpis dziennika dostaje datę; rozdział książki i luźny tekst jej nie potrzebują. */
   date?: string | null;
   role?: WorkRole;
+  /** Karta postaci albo miejsca: notatka książki, która mówi, o kim albo o czym jest. */
+  card?: CardKind;
 }
 
 /**
@@ -57,9 +59,11 @@ export function dropIfUntouched(workId: string): void {
   const route = currentRoute();
   if (isOverlay(route) || (route.name === "work" && route.workId === workId)) return;
   untouched.delete(workId);
-  const work = entryOf(sync().getState().library.works, workId);
+  const library = sync().getState().library;
+  const work = entryOf(library.works, workId);
   // Warunek idzie ze zdarzeniem: jeśli tekst dostał tymczasem treść na innym urządzeniu, zostaje.
-  if (work && !work.trashed && isBlankWork(work)) sync().dispatch("work.trashed", { workId, ifBlank: true });
+  // Rozdział postawiony na osi czasu też zostaje: autor coś już o nim powiedział, choć sam tekst jest pusty.
+  if (work && !work.trashed && isBlankWork(work) && !onTimeline(library, work)) sync().dispatch("work.trashed", { workId, ifBlank: true });
 }
 
 export function createWork(shelf: string, options: NewWork = {}): string | null {
@@ -73,6 +77,7 @@ export function createWork(shelf: string, options: NewWork = {}): string | null 
     text: options.text ?? "",
     origin: "editor",
     ...(options.role && options.role !== "manuscript" ? { role: options.role } : {}),
+    ...(options.card ? { card: options.card } : {}),
   });
   if (ok && !options.title?.trim() && !options.text?.trim()) untouched.add(workId);
   return ok ? workId : null;

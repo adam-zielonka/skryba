@@ -99,6 +99,10 @@ node .agents/skills/skryba-visual-check/scripts/phone/sheet.mjs <out>/scenes <ou
   notice shown while a dialog or the search window is open lies outside that
   layer, so Radix hides it from the accessibility tree: `getByRole` does not
   find its buttons there. Locate them with `[data-notice] button` instead.
+  Dragging with a finger is a scene too (`fingerToBottom`): Playwright's `tap`
+  cannot hold and move, so the touch goes through CDP. Those scenes fail when
+  the row in hand lengthens the page, which is how a list runs away from under
+  the finger; a screenshot taken after the drop does not show it.
 - `empty.mjs` covers what the demo cannot show, because the demo is never
   empty and always has Claude: empty views, a first collection and a first
   text, tools and captures without Claude or dictation, work without network

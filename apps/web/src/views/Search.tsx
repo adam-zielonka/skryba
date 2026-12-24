@@ -1,6 +1,6 @@
 import { ArrowUpRight, ChevronDown, ChevronUp, CircleQuestionMark, CornerDownLeft, FileText, Inbox as InboxIcon, Search, Sparkles, X } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { type Highlighter, type Library, type Range, type SearchHit, type SearchSort, type ShelfKind, type ShelfView, excerpt, matchRanges, replaceWord, tagCounts } from "@skryba/core";
+import { type Highlighter, type Library, type Range, type SearchHit, type SearchSort, type ShelfKind, type ShelfView, cardKindOf, excerpt, matchRanges, replaceWord, tagCounts } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { Kbd } from "@/components/ui/kbd";
@@ -196,6 +196,7 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
             ["Miejsce", work.place ?? ""],
             ["Etykiety", work.tags.join(", ")],
             ["Streszczenie", work.synopsis ?? ""],
+            ["Inne nazwy", (cardKindOf(work) ? (work.aliases ?? []) : []).join(", ")],
           ] as const
         )
           .map(([label, text]) => ({ label, text, marks: text ? matchRanges(text, out.highlighter) : [] }))

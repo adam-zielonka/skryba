@@ -116,8 +116,10 @@ export function isIsoInstant(value: unknown): value is string {
 
 /**
  * Tekst, w którym nigdy niczego nie było: bez tytułu, bez treści, bez wcześniejszych wersji
- * i bez niczego, co autor wpisał o nim sam (etykiety, streszczenie, godzina, miejsce, etap, limit).
- * Taki wpis powstaje od samego kliknięcia „nowy”; nie ma w nim nic do odzyskania.
+ * i bez niczego, co autor wpisał o nim sam (etykiety, streszczenie, godzina, miejsce, etap, limit, inne
+ * nazwy na karcie). Taki wpis powstaje od samego kliknięcia „nowy”; nie ma w nim nic do odzyskania.
+ * Rodzaj karty (postać, miejsce) to miejsce tekstu w książce, tak jak rola, a nie jego treść: pusta
+ * karta jest tak samo pusta jak pusta notatka.
  */
 export function isBlankWork(work: {
   title: string;
@@ -129,6 +131,7 @@ export function isBlankWork(work: {
   place?: string;
   status?: string;
   limit?: object;
+  aliases?: readonly string[];
 }): boolean {
   return (
     !work.text.trim() &&
@@ -139,7 +142,8 @@ export function isBlankWork(work: {
     !work.time &&
     !work.place?.trim() &&
     !work.status &&
-    !work.limit
+    !work.limit &&
+    !work.aliases?.length
   );
 }
 

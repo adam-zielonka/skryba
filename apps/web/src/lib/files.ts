@@ -15,6 +15,7 @@ import {
   type OutlineItem,
   type PortableManifest,
   type ShelfKind,
+  type TimelineItem,
   bookPages,
   entryOf,
   libraryFiles,
@@ -272,7 +273,7 @@ function plainText(bytes: Uint8Array): Content {
  */
 function isEmpty(parsed: ImportedText): boolean {
   if (parsed.text.trim()) return false;
-  const kept = parsed.title || parsed.synopsis || parsed.tags.length > 0 || parsed.status || parsed.time || parsed.place;
+  const kept = parsed.title || parsed.synopsis || parsed.tags.length > 0 || parsed.status || parsed.time || parsed.place || parsed.aliases?.length;
   return !(parsed.id && !parsed.capture && kept);
 }
 
@@ -902,6 +903,10 @@ export class ImportRun {
       ...(parsed.status ? { status: parsed.status } : {}),
       // Notatki i odłożone fragmenty istnieją tylko w książce; gdzie indziej plik jest zwykłym tekstem.
       ...(parsed.role && parsed.role !== "manuscript" && kind === "book" ? { role: parsed.role } : {}),
+      // Karta postaci albo miejsca istnieje tylko w książce. Inne nazwy wchodzą z kartą albo z pliku samej Skryby
+      // (notatka, która kartą była); w cudzym pliku `aliases` znaczy co innego i autor nigdzie by ich nie zobaczył.
+      ...(parsed.card && kind === "book" ? { card: parsed.card } : {}),
+      ...(parsed.aliases?.length && kind === "book" && (parsed.card || parsed.id) ? { aliases: parsed.aliases } : {}),
       ...(time ? { time } : {}),
       ...(parsed.place ? { place: parsed.place } : {}),
     });
@@ -916,10 +921,10 @@ export class ImportRun {
   }
 
   /**
-   * Kolejność rozdziałów i części książek ze spisu, przepisana na identyfikatory, pod którymi teksty są
-   * w tej bibliotece. Dostaje ją książka założona przez ten import, a także taka, która nie ma jeszcze
-   * własnego konspektu i składa się wyłącznie z tekstów tej kopii (wgrywanie przerwane i podjęte od nowa).
-   * Książki, którą autor układał sam albo w której ma inne teksty, import nie przestawia.
+   * Kolejność rozdziałów i części książek ze spisu oraz ich oś czasu, przepisane na identyfikatory, pod którymi
+   * teksty są w tej bibliotece. Dostaje je książka założona przez ten import, a także taka, która nie ma jeszcze
+   * własnego konspektu (albo własnej osi) i składa się wyłącznie z tekstów tej kopii (wgrywanie przerwane
+   * i podjęte od nowa). Książki, którą autor układał sam albo w której ma inne teksty, import nie przestawia.
    */
   private restoreOutlines(): void {
     if (this.plan.target.mode !== "files") return;
@@ -928,21 +933,33 @@ export class ImportRun {
     if (known.size === 0) return;
     const ours = new Set(known.values());
     for (const listed of this.plan.manifest?.shelves ?? []) {
-      if (!listed.outline || listed.kind !== "book") continue;
-      if (!this.fresh.has(listed.name)) {
-        const stored = entryOf(library.shelves, listed.name)?.outline ?? [];
+      if ((!listed.outline && !listed.timeline) || listed.kind !== "book") continue;
+      const fresh = this.fresh.has(listed.name);
+      const meta = entryOf(library.shelves, listed.name);
+      if (!fresh) {
         const chapters = manuscript(library, listed.name).chapters;
-        if (stored.length > 0 || chapters.length === 0 || chapters.some((work) => !ours.has(work.id))) continue;
+        if (chapters.length === 0 || chapters.some((work) => !ours.has(work.id))) continue;
       }
-      const outline: OutlineItem[] = [];
-      for (const item of listed.outline) {
-        if (!("work" in item)) outline.push(item);
-        else {
-          const work = known.get(item.work);
-          if (work) outline.push({ work });
+      if (listed.outline && (fresh || !meta?.outline?.length)) {
+        const outline: OutlineItem[] = [];
+        for (const item of listed.outline) {
+          if (!("work" in item)) outline.push(item);
+          else {
+            const work = known.get(item.work);
+            if (work) outline.push({ work });
+          }
         }
+        if (outline.some((item) => "work" in item)) this.send(`konspekt zbioru „${listed.name}”`, "shelf.set", { shelf: listed.name, outline });
       }
-      if (outline.some((item) => "work" in item)) this.send(`konspekt zbioru „${listed.name}”`, "shelf.set", { shelf: listed.name, outline });
+      // Oś czasu wraca na tych samych zasadach, osobno od konspektu: książka, która ma już własną oś, zostaje przy niej.
+      if (listed.timeline && (fresh || !meta?.timeline?.length)) {
+        const timeline: TimelineItem[] = [];
+        for (const item of listed.timeline) {
+          const work = known.get(item.work);
+          if (work) timeline.push(item.when ? { work, when: item.when } : { work });
+        }
+        if (timeline.length > 0) this.send(`oś czasu zbioru „${listed.name}”`, "shelf.set", { shelf: listed.name, timeline });
+      }
     }
   }
 

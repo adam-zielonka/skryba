@@ -1,3 +1,4 @@
+import { cardKindOf } from "../cards.ts";
 import type { WorkRole, WorkStatus } from "../events.ts";
 import type { Capture, Library, Work } from "../state.ts";
 import { dayKey } from "../stats.ts";
@@ -259,7 +260,9 @@ export class SearchIndex {
         known.seen = generation;
         continue;
       }
-      const extra = [work.tags.join(" "), work.place ?? "", work.synopsis ?? ""].join(" ").trim();
+      // Inne nazwy z karty postaci albo miejsca: kartę da się znaleźć także po przezwisku. Liczą się, dopóki
+      // tekst jest kartą: nazwy, których autor nigdzie nie widzi, nie mogą po cichu decydować o wynikach.
+      const extra = [work.tags.join(" "), work.place ?? "", work.synopsis ?? "", (cardKindOf(work) ? (work.aliases ?? []) : []).join(" ")].join(" ").trim();
       const doc = this.put(key, work.id, "work", work, work.title, extra, work.text);
       doc.shelf = work.shelf;
       doc.shelfForm = fold(work.shelf);

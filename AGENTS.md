@@ -36,6 +36,37 @@ Interfejs i komunikaty są po polsku.
   (`CALM_SCROLL`); siatka ma `overflow-anchor: none`, bo przeglądarka trzymająca w miejscu pierwszą
   widoczną fiszkę przesuwa widok po upuszczeniu. Klawiatura zaczyna słuchać strzałek chwilę po Spacji,
   więc skrypt, który przestawia fiszkę, czeka między nimi.
+- Karta postaci albo miejsca to notatka książki z polem `card` (`work.created`, `work.updated`); nazwą jest
+  tytuł tekstu, a `aliases` to inne nazwy (najwyżej `MAX_ALIASES`). Kartą jest tylko notatka książki
+  (`cardKindOf` w `packages/core/src/cards.ts`): po zmianie roli albo zbioru oba pola czekają przy tekście,
+  a widoki i wyszukiwarka ich nie biorą. Gdzie nazwa pada w rękopisie, liczy `castOf` na urządzeniu; nic
+  z tego nie idzie do Claude ani do dziennika. Rdzenie daje stemmer wyszukiwarki, ale wspólny rdzeń to za mało
+  („Adam” przy „Ada”), więc o formie rozstrzyga też końcówka (`plausible`); nazwa z kilku słów liczy się tylko
+  jako całość, a gdzie pasuje kilka nazw, wygrywa najdłuższa. Wielka litera ma znaczenie: nazwa pisana na
+  karcie wielką nie liczy słowa pisanego małą („Róża” i „róża”); karta podaje takie miejsca osobno (`lower`),
+  a autor dopisuje zapis małą literą jako inną nazwę. Pomyłka w stronę „nie policzone” daje się naprawić inną
+  nazwą, w drugą nie. Wyrażenia są liniowe, a rozdział, który się nie zmienił, nie jest czytany drugi raz:
+  `castOf` liczy się przy każdej zmianie biblioteki. Pusta karta jest tak samo pusta jak pusta notatka
+  (`isBlankWork`): rodzaj karty to miejsce tekstu w książce, jak rola, a inne nazwy są już czymś, co autor
+  wpisał. Pola karty w szczegółach tekstu to osobny blok (`components/CardFields.tsx`), widok to
+  `views/BookNotes.tsx`.
+- Oś czasu fabuły (`packages/core/src/timeline.ts`, `views/BookTimeline.tsx`) to drugi porządek książki:
+  pole `timeline` w `shelf.set`, lista rozdziałów z nieobowiązkowym „kiedy” słowami autora (dat nikt tu nie
+  rozumie). `apply` zmienia tylko pola obecne w zdarzeniu, więc oś i konspekt nie ruszają się nawzajem, także
+  zmieniane na dwóch urządzeniach naraz; pusta lista zdejmuje pole. Oś zapisuje się w całości, jak konspekt,
+  dlatego zapis idzie przez `timelineOf`: pozycje, których lista autora nie pokazuje (rozdział w koszu,
+  w notatkach, w innym zbiorze, dopisany tymczasem na innym urządzeniu), zostają za tą, za którą stały.
+  `validate` przyjmuje więc oś z identyfikatorem tekstu, którego nie zna, a rozdział po powrocie staje na
+  swoim miejscu ze swoim „kiedy”. Widok (`timelineView`) pokazuje tylko rozdziały rękopisu. Odstępstwa od
+  kolejności opowiadania liczy od głównej linii (najdłuższy rosnący podciąg numerów rozdziałów), więc jedna
+  retrospekcja to jeden oznaczony rozdział, a nie wszystkie po niej, i mówi o nich słowami, nie samym
+  kolorem. Rozdział stawiany na osi staje obok sąsiadów z głównej linii (`withPlaced`). Pusty rozdział
+  postawiony na osi nie jest sprzątany (`onTimeline` w `dropIfUntouched` i w `apply` przy `ifBlank`): jego
+  „kiedy” leży przy zbiorze, więc sam tekst dalej wygląda na pusty. Spis kopii niesie oś taką, jaka leży przy
+  zbiorze, a wgrywanie przepisuje ją na nowe identyfikatory osobno od konspektu (`restoreOutlines`). Oś,
+  konspekt i fiszki przestawiają się tym samym kodem (`useListOrder`), a wiersz w ręku nie wychodzi poza
+  listę i przewija ją spokojnie (`withinList`, `CALM_SCROLL`) na wszystkich trzech: pilnują tego sceny
+  `ksiazka-os-czasu-palcem` i `ksiazka-konspekt-palcem` w skillu wyglądu.
 - Dziennik: wpisy mają datę (`date`); widoki liczą się z niej, nie z daty utworzenia.
   Tekst może mieć też godzinę i miejsce pisania (`time`, `place`); wpisy jednego dnia
   układa godzina, a gdy jej brak — godzina, o której wpis powstał, w czasie urządzenia (`byEntryTime`).

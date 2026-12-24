@@ -82,6 +82,7 @@ import { type Notice, sync, useSync } from "../sync.ts";
 import { CompileDialog } from "../views/Compile.tsx";
 import { CoherencePanel, DictionaryPanel, ProofreadPanel } from "./AiPanels.tsx";
 import { AskPanel, useAskTalk } from "./AskPanel.tsx";
+import { CardFields, cardChanges, cardDraft } from "./CardFields.tsx";
 import { CaptureSheet } from "./Capture.tsx";
 import { Editor, type EditorHandle } from "./Editor.tsx";
 import { FormatBar } from "./FormatBar.tsx";
@@ -1384,6 +1385,9 @@ function DetailsDialog({ work, shelf, currentText, onClose }: { work: Work; shel
   const [time, setTime] = useState(initial.time);
   const [place, setPlace] = useState(initial.place);
   const [role, setRole] = useState<WorkRole>(initial.role);
+  // Karta postaci albo miejsca: tylko notatka książki, więc blok pokazuje się przy tej roli.
+  const [card, setCard] = useState(() => cardDraft(work));
+  const isNote = shelf?.kind === "book" && role === "note";
   const dateField = useRef<HTMLInputElement>(null);
 
   const save = (event: FormEvent) => {
@@ -1391,6 +1395,8 @@ function DetailsDialog({ work, shelf, currentText, onClose }: { work: Work; shel
     // Data błędna albo niedokończona nie zapisuje się wcale.
     const nextDate = dateField.current ? dateFrom(dateField.current) : undefined;
     const nextLimit = parseLimit(limitCount, limitUnit);
+    const cardChange = isNote ? cardChanges(card) : {};
+    if (!cardChange) return;
     const changed = {
       ...(sameLimit(nextLimit, initial.limit) ? {} : { limit: nextLimit }),
       ...(title.changed ? { title: title.value.trim() } : {}),
@@ -1400,6 +1406,7 @@ function DetailsDialog({ work, shelf, currentText, onClose }: { work: Work; shel
       ...(time !== initial.time ? { time: time || null } : {}),
       ...(place.trim() !== initial.place ? { place: place.trim() || null } : {}),
       ...(role !== initial.role ? { role } : {}),
+      ...cardChange,
     };
     // „Zapisz” bez żadnej zmiany tylko zamyka okno: puste zdarzenie nie trafia do dziennika.
     if (Object.keys(changed).length === 0 || act("work.updated", { workId: work.id, ...changed })) onClose();
@@ -1490,6 +1497,7 @@ function DetailsDialog({ work, shelf, currentText, onClose }: { work: Work; shel
               </Select>
             </div>
           )}
+          {isNote && <CardFields value={card} onChange={setCard} />}
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">
           Utworzono {formatDay(work.createdAt)} · {plural(work.revisionCount, "wersja", "wersje", "wersji")} w historii

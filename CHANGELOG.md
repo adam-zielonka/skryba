@@ -14,6 +14,74 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.25.0 — 2026-12-24
+
+Książka: karty postaci i miejsc oraz oś czasu fabuły.
+
+### Nowe
+
+Książka:
+
+- **Karty postaci i miejsc.** Notatka książki może powiedzieć, o kim albo o czym jest. Zakładka
+  „Notatki” ma teraz trzy części: „Postaci”, „Miejsca” i „Pozostałe notatki”, a pod pierwszymi
+  dwiema pole z przyciskiem „Nowa postać” albo „Nowe miejsce”. Nazwą karty jest tytuł tekstu.
+  Inne nazwy (przezwisko, samo nazwisko, dawna nazwa ulicy) dopisujesz na karcie albo
+  w szczegółach tekstu, najwyżej dwadzieścia. Zwykłą notatkę zmienisz w kartę i z powrotem
+  w szczegółach tekstu („Rodzaj notatki”); treść zostaje, jaka była, a inne nazwy czekają przy
+  tekście, gdyby znów miał być kartą.
+- **Karta mówi, gdzie jej nazwa pada w rękopisie:** ile razy, w ilu rozdziałach, gdzie pierwszy
+  i gdzie ostatni raz, a naciśnięcie rozdziału otwiera go w pierwszym takim miejscu. Skryba
+  rozpoznaje odmianę („Leny”, „Lenie”, „Leną”) i nazwy z kilku słów. Wielka litera ma znaczenie:
+  karta „Róża” nie liczy „róży” z ogrodu. Gdy nazwa pada w rękopisie także małą literą, karta
+  mówi, ile razy, i pozwala jednym naciśnięciem liczyć także taki zapis. Liczy urządzenie, na
+  którym piszesz; nic nie idzie do Claude ani na serwer.
+- **Rozdział pokazuje, kto w nim jest i gdzie się dzieje.** W konspekcie, na fiszkach i na osi
+  czasu rozdział ma przy sobie liczbę postaci i miejsc. Naciśnięcie rozwija ich listę z liczbą
+  wystąpień, a wybranie pozycji otwiera rozdział tam, gdzie nazwa pada pierwszy raz.
+- **Oś czasu fabuły** to czwarty widok rękopisu, obok konspektu, fiszek i całości: rozdziały
+  w kolejności, w jakiej się dzieją. Każdy ma własne „kiedy”, pisane Twoimi słowami („wtorek,
+  tydzień wcześniej”; Skryba dat nie rozumie i nie sortuje), numer w książce, streszczenie oraz
+  postaci i miejsca. Przestawiasz przeciąganiem (mysz, palec, klawiatura) albo z menu rozdziału.
+  Tam, gdzie książka opowiada inaczej, niż się działo, wiersz mówi to słowami („w książce
+  później: rozdział 7”), a zdanie nad osią liczy takie rozdziały.
+- **Oś czasu i konspekt są od siebie niezależne.** Przestawienie jednego nie zmienia drugiego,
+  także gdy robisz to na dwóch urządzeniach w tej samej chwili.
+- Rozdziały, których jeszcze nie postawiłeś, czekają pod osią („Poza osią czasu”). „Na oś” stawia
+  rozdział obok sąsiadów z książki, „Postaw wszystkie” całą resztę; nowy rozdział zaczyna poza
+  osią. Rozdział zdjęty z osi traci swoje „kiedy”, więc przez chwilę da się to cofnąć. Rozdział
+  przeniesiony do notatek, odłożonych, innego zbioru albo do kosza znika z widoku osi, a po
+  powrocie staje tam, gdzie stał, ze swoim „kiedy”.
+
+Pliki i szukanie:
+
+- Plik tekstu niesie rodzaj karty i inne nazwy, a spis kopii biblioteki także oś czasu książki.
+  Wgranie kopii odtwarza karty i oś razem z konspektem. Książce, w której masz już własną oś,
+  wgrywanie jej nie zastępuje.
+- Kartę znajdziesz w wyszukiwarce także po innej nazwie.
+
+Wersja pokazowa:
+
+- Przykładowa książka ma karty dwóch postaci i dwóch miejsc oraz oś czasu, na której jeden
+  rozdział dzieje się wcześniej, niż książka o nim opowiada.
+
+### Poprawione
+
+- **Konspekt: rozdział przeciągany do krawędzi ekranu nie wydłuża już strony.** Trzymany przy
+  dolnej krawędzi wychodził poza listę, strona rosła razem z nim, a przewijanie nie miało końca:
+  na telefonie lista uciekała spod palca, a po upuszczeniu widok skakał. Teraz rozdział w ręku
+  zostaje w liście, a lista przewija się dopiero przy samej krawędzi, tak jak fiszki.
+
+### Dla prowadzących serwer
+
+- Nowe pola opcjonalne: `card` i `aliases` w zdarzeniach `work.created` i `work.updated` oraz
+  `timeline` w `shelf.set`. Starszy serwer (sprawdzone na 0.18.0) przyjmuje takie zdarzenia
+  i zapisuje je w dzienniku w całości, ale pól nie rozumie: po cofnięciu karty są zwykłymi
+  notatkami, a osi czasu nie widać. Dziennik zostaje nietknięty, więc po powrocie do tego
+  wydania karty i oś wracają.
+- Urządzenia ze starszą kopią biblioteki pobierają po aktualizacji świeżą migawkę, raz.
+- Nic nowego nie trafia do Claude. Wystąpienia postaci i miejsc liczy urządzenie, a oś czasu jest
+  częścią biblioteki tak jak konspekt.
+
 ## 0.24.0 — 2026-12-24
 
 Składanie do pliku: wybór rozdziałów, strony dodatkowe książki, numery stron, maszynopis
