@@ -14,6 +14,20 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.29.1 — 2026-12-26
+
+### Poprawione
+
+- **Nagłówek dziennika, książki i teczki na telefonie wykorzystuje całą szerokość.** Tytuł i opis stały
+  w wąskiej kolumnie między strzałką a przyciskiem, więc opis łamał się co dwa słowa i spychał wpisy pod
+  dolną krawędź ekranu. Strzałka i przyciski mają teraz własny wiersz, a tytuł i opis stoją pod nim na całą
+  szerokość, równo z listą. Tak samo ułożone są „Dziś”, „Zebrane”, „Wszystkie wpisy” i przegląd okresu, także
+  na telefonie trzymanym poziomo.
+- Liczba tekstów, lata i liczba słów stoją w osobnym wierszu pod opisem, zamiast doklejać się do jego końca.
+  Dotyczy to też komputera.
+- **„Skocz do roku” zajmuje na telefonie jeden wiersz** i przewija się w bok, zamiast z każdym rokiem
+  dziennika odsuwać listę wpisów.
+
 ## 0.29.0 — 2026-12-24
 
 Książka: cele rozdziałów, wykres postępu rękopisu oraz korekta i ocena spójności wielu rozdziałów

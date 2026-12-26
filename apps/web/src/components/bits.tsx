@@ -17,10 +17,18 @@ export function Page({ children, wide }: { children: ReactNode; wide?: boolean }
   );
 }
 
+/**
+ * Nagłówek strony. Gdy jest wąsko, strzałka, rodzaj strony i przyciski mają własny wiersz, a tytuł i opis całą
+ * szerokość pod nim: obok przycisków zostawało im niewiele ponad sto pikseli i opis łamał się co dwa słowa.
+ * Gdy jest szerzej, wszystko, co jest tekstem, stoi w jednej kolumnie, a przyciski obok niej. Rozstrzyga szerokość
+ * nagłówka, nie okna: telefon trzymany poziomo ma obok pasek boczny i zostaje mu tyle miejsca, co pionowo.
+ * Bez `kicker` i strzałki pierwszy wiersz bierze sam tytuł.
+ */
 export function PageHeader({
   kicker,
   title,
   description,
+  meta,
   actions,
   back,
   children,
@@ -28,27 +36,31 @@ export function PageHeader({
   kicker?: ReactNode;
   title: ReactNode;
   description?: ReactNode;
+  /** Liczby o zbiorze (ile tekstów, z jakich lat, ile słów): osobny wiersz pod opisem autora. */
+  meta?: ReactNode;
   actions?: ReactNode;
   /** Dokąd prowadzi strzałka „wstecz” na telefonie. */
   back?: Route;
   children?: ReactNode;
 }) {
+  const bar = Boolean(kicker || back);
   return (
     <header className="flex flex-col gap-3">
-      <div className="flex items-start gap-2">
-        {back && (
-          <Button asChild variant="ghost" size="icon" className="-ml-2 shrink-0 md:hidden">
-            <a href={href(back)} aria-label="Wróć">
-              <ArrowLeft />
-            </a>
-          </Button>
-        )}
-        <div className="min-w-0 flex-1">
-          {kicker && <p className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">{kicker}</p>}
-          <h1 className="font-serif text-2xl leading-tight font-semibold md:text-3xl">{title}</h1>
-          {description && <p className="mt-1.5 max-w-prose text-sm leading-relaxed text-muted-foreground">{description}</p>}
+      <div className="@container">
+        <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center @lg:items-start">
+          {back && (
+            <Button asChild variant="ghost" size="icon" className="col-start-1 row-start-1 mr-1 -ml-2 @lg:row-span-4 @lg:row-start-1 md:hidden">
+              <a href={href(back)} aria-label="Wróć">
+                <ArrowLeft />
+              </a>
+            </Button>
+          )}
+          {kicker && <p className="col-start-2 row-start-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground @lg:mb-1">{kicker}</p>}
+          <h1 className={cn("font-serif text-2xl leading-tight font-semibold [overflow-wrap:anywhere] md:text-3xl", bar ? "col-span-full row-start-2 @lg:col-span-1 @lg:col-start-2" : "col-start-2 row-start-1")}>{title}</h1>
+          {description && <p className="col-span-full row-start-3 mt-1.5 max-w-prose text-sm leading-relaxed text-muted-foreground @lg:col-span-1 @lg:col-start-2">{description}</p>}
+          {meta && <p className={cn("col-span-full row-start-4 text-sm leading-relaxed text-muted-foreground tabular-nums @lg:col-span-1 @lg:col-start-2", description ? "mt-0.5" : "mt-1.5")}>{meta}</p>}
+          {actions && <div className="col-start-3 row-start-1 ml-2 flex items-center gap-1.5 @lg:row-span-4 @lg:row-start-1">{actions}</div>}
         </div>
-        {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
       </div>
       {children}
     </header>

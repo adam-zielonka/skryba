@@ -109,10 +109,16 @@ function Timeline({ entries, tintFor, showJournal, selection, review }: { entrie
   return (
     <div className="flex flex-col gap-5">
       {years.length > 1 && (
-        <nav className="flex flex-wrap items-center gap-1" aria-label="Skocz do roku">
-          <span className="mr-1 text-xs text-muted-foreground">Skocz do roku</span>
+        // Na telefonie lata idą jednym wierszem do krawędzi ekranu i przewijają się w bok, więc lista wpisów nie schodzi
+        // niżej z każdym rokiem dziennika. Wygaszenie przy prawej krawędzi mówi, że są następne; odstęp tej samej
+        // szerokości (`pr-10`) sprawia, że ostatni rok po przewinięciu do końca stoi już poza nim.
+        <nav
+          className="flex items-center gap-1 max-sm:-mx-4 max-sm:-my-3 max-sm:overflow-x-auto max-sm:py-1 max-sm:pr-10 max-sm:pl-4 max-sm:[mask-image:linear-gradient(to_right,#000_calc(100%-2.5rem),transparent)] max-sm:[scrollbar-width:none] sm:flex-wrap"
+          aria-label="Skocz do roku"
+        >
+          <span className="mr-1 shrink-0 text-xs text-muted-foreground">Skocz do roku</span>
           {years.map((year) => (
-            <Button key={year} variant="ghost" size="sm" className="tabular-nums" onClick={() => document.getElementById(`rok-${year}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+            <Button key={year} variant="ghost" size="sm" className="tabular-nums max-sm:px-2" onClick={() => document.getElementById(`rok-${year}`)?.scrollIntoView({ behavior: "smooth", block: "start" })}>
               {year}
             </Button>
           ))}
@@ -414,7 +420,8 @@ export function JournalView({ shelves, current, route }: { shelves: ShelfView[];
           )
         }
         title={current ? current.name : "Wszystkie wpisy"}
-        description={current?.meta?.description ? `${current.meta.description} ${stats}` : stats}
+        description={current?.meta?.description}
+        meta={stats}
         actions={
           <>
             <NewEntry journals={journals} current={current} />

@@ -68,7 +68,8 @@ export function CollectionView({ shelf }: { shelf: ShelfView }) {
           </>
         }
         title={shelf.name}
-        description={[shelf.meta?.description, `${plural(shelf.works.length, "tekst", "teksty", "tekstów")} · ${formatNumber(shelf.words)} słów`].filter(Boolean).join(" ")}
+        description={shelf.meta?.description}
+        meta={`${plural(shelf.works.length, "tekst", "teksty", "tekstów")} · ${formatNumber(shelf.words)} słów`}
         actions={
           <ShelfActions shelf={shelf}>
             <DropdownMenuItem onSelect={() => selection.start()}>

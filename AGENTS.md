@@ -493,7 +493,9 @@ Interfejs i komunikaty są po polsku.
   i własną najmniejszą szerokość. Podpowiedź w polu jest jednym wierszem: gdy nie mieści się w polu na
   wąskim ekranie, pole dostaje krótszą (`useNarrow`) albo najmniejszą szerokość, przy której sąsiedzi
   schodzą do następnego wiersza. Siatka z kolumnami dopiero od szerszego ekranu dostaje `grid-cols-1`:
-  bez tego tytuł obcięty wielokropkiem rozpycha stronę poza ekran. Reguł pilnuje
+  bez tego tytuł obcięty wielokropkiem rozpycha stronę poza ekran. Nagłówek strony (`PageHeader`) układa się
+  według własnej szerokości (`@container`), nie okna: wąski daje strzałce i przyciskom osobny wiersz, a liczby
+  o zbiorze idą polem `meta`, nie na końcu opisu. Reguł pilnuje
   `apps/web/test/phone.test.tsx`, a to, czy widok się mieści, mierzy przeglądarka (skill `skryba-visual-check`).
 - Element ukryty klasą `sr-only` jest pozycjonowany względem najbliższego przodka z pozycją. W oknie nad widokiem
   (`Overlay`, np. ustawienia) jest nim całe okno, więc taki element w treści robi z okna warstwę, którą przeglądarka
