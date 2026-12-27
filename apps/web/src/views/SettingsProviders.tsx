@@ -261,7 +261,7 @@ function SubscriptionRow({ status, disabled, run }: { status: AiProviderStatus; 
         hint={
           <>
             Zalogowano{who ? `: ${who}` : ""}.{version} Zadania tą drogą nie mają kosztu od tokenu, zużywają limit planu.
-            {!subscription.canSignIn && subscription.commands && <CommandLine label="Wylogujesz w terminalu serwera, jako użytkownik, na którym działa Skryba:" command={subscription.commands.signOut} />}
+            {!subscription.canSignIn && subscription.commands && <CommandLine label={`Wylogujesz w terminalu serwera${subscription.commands.as ? "" : ", jako użytkownik, na którym działa Skryba"}:`} command={subscription.commands.signOut} />}
           </>
         }
       >
@@ -281,7 +281,11 @@ function SubscriptionRow({ status, disabled, run }: { status: AiProviderStatus; 
         hint={
           <>
             Zadania mogą iść w ramach Twojej subskrypcji Claude, bez opłat od tokenu.{version} Anthropic nie pozwala innym aplikacjom prowadzić logowania do claude.ai, więc Skryba go nie
-            prowadzi: zaloguj {tool} sam, w terminalu serwera, jako użytkownik, na którym działa Skryba. Potem naciśnij „Sprawdź ponownie”.
+            prowadzi: zaloguj {tool} sam, w terminalu serwera,{" "}
+            {subscription.commands?.as
+              ? `poleceniem poniżej. Uruchamia ono narzędzie jako „${subscription.commands.as}”, czyli konto, na którym działa Skryba: logowanie z innego konta zostawiłoby pliki, których serwer nie przeczyta.`
+              : "jako użytkownik, na którym działa Skryba."}{" "}
+            Potem naciśnij „Sprawdź ponownie”.
             {subscription.commands && <CommandLine label="Polecenie logowania:" command={subscription.commands.signIn} />}
           </>
         }
@@ -313,17 +317,35 @@ function LoginSteps({ provider, login, title, disabled, run }: { provider: AiPro
     <div className="flex flex-col gap-3 px-4 py-3.5" data-testid="provider-login" data-method={login.method}>
       <p className="text-sm font-medium">{title}: logowanie</p>
       <ol className="flex list-decimal flex-col gap-2.5 pl-5 text-[0.8125rem] leading-relaxed text-muted-foreground">
+        {/* Kod stoi przed stroną: w aplikacji zainstalowanej na telefonie strona logowania zasłania Skrybę i kodu już nie widać. */}
+        {login.method === "code" && (
+          <li>
+            Skopiuj ten kod:
+            <span className="mt-1.5 flex flex-wrap items-center gap-2">
+              <span className="rounded-md border bg-background px-2.5 py-1 font-mono text-base tracking-widest text-foreground select-all" data-testid="provider-code">
+                {login.code}
+              </span>
+              <CopyButton text={login.code ?? ""} label="Kopiuj kod" />
+            </span>
+          </li>
+        )}
         <li>
-          Otwórz stronę logowania OpenAI i zaloguj się kontem ChatGPT.
+          {login.method === "code" ? "Otwórz stronę logowania OpenAI, zaloguj się kontem ChatGPT i wklej tam kod." : "Otwórz stronę logowania OpenAI i zaloguj się kontem ChatGPT."}
           <span className="mt-1.5 block">
             <Button asChild variant="outline" size="sm">
-              <a href={login.url} target="_blank" rel="noreferrer">
-                <ExternalLink /> Otwórz stronę logowania
+              <a
+                href={login.url}
+                target="_blank"
+                rel="noreferrer"
+                // Bez czekania na schowek: przejście ma zostać zwykłym naciśnięciem odnośnika, a kod i tak stoi wyżej.
+                onClick={() => void (login.method === "code" && login.code ? navigator.clipboard?.writeText(login.code).catch(() => {}) : undefined)}
+              >
+                <ExternalLink /> {login.method === "code" ? "Skopiuj kod i otwórz stronę" : "Otwórz stronę logowania"}
               </a>
             </Button>
           </span>
         </li>
-        {login.method === "browser" ? (
+        {login.method === "browser" && (
           <li>
             Po zalogowaniu przeglądarka zatrzyma się na stronie, która się nie wczyta: jej adres zaczyna się od <span className="font-mono text-foreground">http://localhost:1455/</span>. Skopiuj cały ten adres
             i wklej tutaj.
@@ -344,18 +366,8 @@ function LoginSteps({ provider, login, title, disabled, run }: { provider: AiPro
               </Button>
             </span>
           </li>
-        ) : (
-          <li>
-            Wpisz tam ten kod:
-            <span className="mt-1.5 flex flex-wrap items-center gap-2">
-              <span className="rounded-md border bg-background px-2.5 py-1 font-mono text-base tracking-widest text-foreground" data-testid="provider-code">
-                {login.code}
-              </span>
-              <CopyButton text={login.code ?? ""} label="Kopiuj kod" />
-            </span>
-          </li>
         )}
-        <li>Wróć tutaj: ta strona sama zauważy, że logowanie się udało.</li>
+        <li>{login.method === "code" ? "Po zalogowaniu zamknij tamtą stronę i wróć tutaj: Skryba sama zauważy, że logowanie się udało." : "Wróć tutaj: ta strona sama zauważy, że logowanie się udało."}</li>
       </ol>
       <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">
         {login.method === "code"

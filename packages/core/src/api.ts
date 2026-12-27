@@ -49,8 +49,12 @@ export interface AiSubscriptionStatus {
   plan?: string;
   /** Czy logowanie da się poprowadzić z aplikacji. */
   canSignIn: boolean;
-  /** Polecenia dla terminala serwera, gdy logowania z aplikacji prowadzić nie wolno. */
-  commands?: { signIn: string; signOut: string };
+  /**
+   * Polecenia dla terminala serwera, gdy logowania z aplikacji prowadzić nie wolno. `as` to konto, na którym działa
+   * serwer, gdy polecenie samo się na nie przełącza: logowanie zrobione z innego konta zostawia pliki, których
+   * serwer nie przeczyta.
+   */
+  commands?: { signIn: string; signOut: string; as?: string };
   login?: AiLogin;
 }
 

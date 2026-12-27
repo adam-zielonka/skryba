@@ -33,7 +33,8 @@ async function trial(run: (trial: Trial) => Promise<void>, options: { envKeys?: 
   const store = new Store(dataDir);
   const engine = new Engine(store);
   const tools = fakeTools(dir, dataDir);
-  const providers = new Providers({ dataDir, envKeys: options.envKeys ?? [], commands: tools.commands });
+  // Konto, na którym działa serwer, jest tu stałe: bez tego polecenia logowania zależałyby od tego, kto puszcza testy.
+  const providers = new Providers({ dataDir, envKeys: options.envKeys ?? [], commands: tools.commands, account: { name: "autorka", login: true } });
   const ai = new Ai(engine, options.model ?? "claude-opus-5-6", providers, "Autor pisze prozę.");
   const app = createApp({
     engine,
@@ -365,6 +366,30 @@ test("serwer bez narzędzi subskrypcji mówi, że ich nie ma, i dalej działa na
     ["openai", false, false, "key"],
   ]);
   await assert.rejects(providers.startLogin("code"), failsWith(503, /nie ma narzędzia Codex/));
+});
+
+test("polecenie logowania Claude przełącza się na konto usługi, gdy serwer działa na koncie bez powłoki", async () => {
+  const dir = tempDir("konto-uslugi");
+  const tools = fakeTools(dir, path.join(dir, "dane"));
+  const commandsOf = async (account: { name: string; login: boolean } | null) => {
+    const providers = new Providers({ dataDir: path.join(dir, "dane"), envKeys: [], commands: tools.commands, account });
+    const status = (await providers.status()).find((entry) => entry.provider === "anthropic");
+    providers.close();
+    return status?.subscription.commands;
+  };
+  const home = tools.home("anthropic");
+  // Konto usługi: logowanie z konta administratora zostawiłoby pliki, których serwer nie przeczyta.
+  assert.deepEqual(await commandsOf({ name: "skryba", login: false }), {
+    signIn: `sudo -H -u skryba env CLAUDE_CONFIG_DIR=${home} ${tools.commands.anthropic} auth login`,
+    signOut: `sudo -H -u skryba env CLAUDE_CONFIG_DIR=${home} ${tools.commands.anthropic} auth logout`,
+    as: "skryba",
+  });
+  // Serwer puszczony z własnego konta autora: polecenie bez przełączania.
+  assert.deepEqual(await commandsOf({ name: "autorka", login: true }), {
+    signIn: `CLAUDE_CONFIG_DIR=${home} ${tools.commands.anthropic} auth login`,
+    signOut: `CLAUDE_CONFIG_DIR=${home} ${tools.commands.anthropic} auth logout`,
+  });
+  assert.equal((await commandsOf(null))?.as, undefined);
 });
 
 test("uszkodzony plik połączeń nie zatrzymuje serwera", () => {

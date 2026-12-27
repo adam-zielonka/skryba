@@ -14,6 +14,19 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.31.1 — 2026-12-27
+
+### Poprawione
+
+- **Logowanie do ChatGPT na telefonie.** W aplikacji zainstalowanej na ekranie telefonu strona logowania
+  OpenAI otwiera się na wierzchu Skryby i zasłania kod, który trzeba tam wpisać. Kod stoi teraz w pierwszym
+  kroku, a przycisk „Skopiuj kod i otwórz stronę” robi obie rzeczy naraz: na stronie OpenAI wystarczy wkleić.
+  Po zalogowaniu zamykasz tamtą stronę, a Skryba sama zauważa, że się udało.
+- **Polecenie logowania do Claude działa od razu.** Polecenie pokazywane przy subskrypcji Claude uruchamiało
+  narzędzie na koncie osoby, która je wkleiła, zwykle administratora, a wtedy logowanie zostawiało pliki,
+  których serwer nie mógł przeczytać. Gdy serwer działa na koncie usługi bez powłoki, polecenie samo przełącza
+  się teraz na to konto (`sudo -H -u …`), a aplikacja mówi, po co to robi. To samo dotyczy wylogowania.
+
 ## 0.31.0 — 2026-12-27
 
 ### Nowe

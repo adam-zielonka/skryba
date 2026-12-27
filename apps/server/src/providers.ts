@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { AI_PROVIDERS, type AiChannel, type AiLogin, type AiProvider, type AiProviderChange, type AiProviderStatus, type AiSubscriptionStatus } from "@skryba/core";
 import { AiError } from "./ai-error.ts";
@@ -45,6 +46,28 @@ export interface ProvidersOptions {
   /** Polecenia narzędzi subskrypcji (`SKRYBA_CLAUDE_CMD`, `SKRYBA_CODEX_CMD`). */
   commands: Record<AiProvider, string>;
   env?: NodeJS.ProcessEnv;
+  /** Konto, na którym działa serwer; bez podania serwer pyta system (`serviceAccount`). */
+  account?: ServiceAccount | null;
+}
+
+/** Konto serwera: nazwa i to, czy da się na nie zalogować w terminalu. */
+export interface ServiceAccount {
+  name: string;
+  login: boolean;
+}
+
+/**
+ * Konto usługi nie ma powłoki, więc nikt nie pracuje w terminalu jako ono: polecenie dla autora musi się na nie
+ * przełączyć samo. Logowanie narzędzia zrobione z konta administratora zostawiłoby w katalogu danych jego pliki,
+ * których serwer nie przeczyta.
+ */
+function serviceAccount(): ServiceAccount | null {
+  try {
+    const info = os.userInfo();
+    return { name: info.username, login: !/\/(nologin|false)$/.test(info.shell ?? "") };
+  } catch {
+    return null;
+  }
 }
 
 /** Zmienne, które przekierowałyby narzędzie subskrypcji na klucz API albo inny adres: dziecko ich nie dostaje. */
@@ -266,8 +289,11 @@ export class Providers implements ChannelSource {
     if (provider === "anthropic") {
       // Anthropic nie pozwala cudzej aplikacji prowadzić logowania claude.ai: autor loguje się sam, w terminalu
       // serwera, a aplikacja podaje mu gotowe polecenie z katalogiem, w którym serwer będzie tego logowania szukał.
-      const command = `CLAUDE_CONFIG_DIR=${quoted(tool.env.CLAUDE_CONFIG_DIR ?? "")} ${quoted(tool.command)}`;
-      status.commands = { signIn: `${command} auth login`, signOut: `${command} auth logout` };
+      const account = this.options.account === undefined ? serviceAccount() : this.options.account;
+      const setting = `CLAUDE_CONFIG_DIR=${quoted(tool.env.CLAUDE_CONFIG_DIR ?? "")}`;
+      // `-H` daje narzędziu katalog domowy konta usługi zamiast katalogu administratora, do którego ono nie ma wstępu.
+      const command = account && !account.login ? `sudo -H -u ${quoted(account.name)} env ${setting} ${quoted(tool.command)}` : `${setting} ${quoted(tool.command)}`;
+      status.commands = { signIn: `${command} auth login`, signOut: `${command} auth logout`, ...(account && !account.login ? { as: account.name } : {}) };
     } else {
       const login = this.login?.state ?? this.loginFailure;
       if (login) status.login = login;

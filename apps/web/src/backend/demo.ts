@@ -861,7 +861,7 @@ export function createDemoBackend(): Backend {
           signedIn: state.signedIn,
           ...(state.signedIn ? { account: "autorka@example.org", plan: provider === "anthropic" ? "max" : "plus" } : {}),
           canSignIn: provider === "openai",
-          ...(provider === "anthropic" ? { commands: { signIn: "CLAUDE_CONFIG_DIR=/var/lib/skryba/ai/claude claude auth login", signOut: "CLAUDE_CONFIG_DIR=/var/lib/skryba/ai/claude claude auth logout" } } : {}),
+          ...(provider === "anthropic" ? { commands: { signIn: "sudo -H -u skryba env CLAUDE_CONFIG_DIR=/var/lib/skryba/ai/claude claude auth login", signOut: "sudo -H -u skryba env CLAUDE_CONFIG_DIR=/var/lib/skryba/ai/claude claude auth logout", as: "skryba" } } : {}),
           ...(state.login ? { login: state.login } : {}),
         },
         channel: channelOf(provider),

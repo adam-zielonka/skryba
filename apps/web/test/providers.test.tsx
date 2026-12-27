@@ -64,7 +64,7 @@ function serving(start: Partial<Record<AiProvider, Partial<Linked>>> = {}) {
           signedIn: linked.signedIn,
           ...(linked.signedIn ? { account: "autorka@example.org", plan: "plus" } : {}),
           canSignIn: provider === "openai" && linked.installed,
-          ...(provider === "anthropic" ? { commands: { signIn: "CLAUDE_CONFIG_DIR=/dane/ai/claude claude auth login", signOut: "CLAUDE_CONFIG_DIR=/dane/ai/claude claude auth logout" } } : {}),
+          ...(provider === "anthropic" ? { commands: { signIn: "sudo -H -u skryba env CLAUDE_CONFIG_DIR=/dane/ai/claude claude auth login", signOut: "sudo -H -u skryba env CLAUDE_CONFIG_DIR=/dane/ai/claude claude auth logout", as: "skryba" } } : {}),
           ...(linked.login ? { login: linked.login } : {}),
         },
         channel: channel(provider),
@@ -190,11 +190,27 @@ test("logowanie do ChatGPT: kod do wpisania, a po zalogowaniu wybór między klu
   const link = card("openai").querySelector("a[target=_blank]") as HTMLAnchorElement;
   expect(link.href).toBe("https://auth.openai.com/codex/device");
   expect(link.rel).toBe("noreferrer");
+  // Kod stoi przed odnośnikiem: strona logowania w aplikacji na telefonie zasłania Skrybę, więc kod trzeba mieć wcześniej.
+  const code = card("openai").querySelector('[data-testid="provider-code"]') as HTMLElement;
+  expect(code.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(link.textContent).toContain("Skopiuj kod i otwórz stronę");
+  // Naciśnięcie odnośnika samo wkłada kod do schowka i zostaje zwykłym przejściem na stronę.
+  const copied: string[] = [];
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => void copied.push(text) } });
+  let went = false;
+  link.addEventListener("click", (event) => {
+    went = !event.defaultPrevented;
+    event.preventDefault();
+  });
+  await click(link);
+  expect(copied).toEqual(["ABCD-1234"]);
+  expect(went).toBe(true);
 
   // Drugi sposób: adres, na którym zatrzymała się przeglądarka.
   await click(button("Inny sposób: przez adres strony", card("openai")));
   await until(() => (card("openai").querySelector('[data-testid="provider-login"]') as HTMLElement | null)?.dataset.method === "browser", "drugi sposób");
   expect(card("openai").textContent).toContain("http://localhost:1455/");
+  expect(card("openai").querySelector("a[target=_blank]")?.textContent).toContain("Otwórz stronę logowania");
   await click(button("Inny sposób: kodem", card("openai")));
   await until(() => card("openai").querySelector('[data-testid="provider-code"]') !== null, "kod");
 
@@ -229,14 +245,16 @@ test("subskrypcja Claude: aplikacja nie prowadzi logowania, podaje polecenie dla
   await open(server);
   expect(hasButton("Zaloguj", card("anthropic"))).toBe(false);
   expect(card("anthropic").textContent).toContain("Anthropic nie pozwala innym aplikacjom prowadzić logowania do claude.ai");
-  expect(card("anthropic").querySelector('[data-testid="provider-command"]')?.textContent).toBe("CLAUDE_CONFIG_DIR=/dane/ai/claude claude auth login");
+  expect(card("anthropic").querySelector('[data-testid="provider-command"]')?.textContent).toBe("sudo -H -u skryba env CLAUDE_CONFIG_DIR=/dane/ai/claude claude auth login");
+  // Polecenie samo przełącza się na konto usługi, a aplikacja mówi dlaczego.
+  expect(card("anthropic").textContent).toContain("Uruchamia ono narzędzie jako „skryba”, czyli konto, na którym działa Skryba");
 
   state.anthropic.signedIn = true;
   await click(button("Sprawdź ponownie"));
   await until(() => headline("anthropic").startsWith("Połączono"), "zalogowane narzędzie");
   expect(asked.some((entry) => entry.what === "fresh")).toBe(true);
   expect(headline("anthropic")).toBe("Połączono: subskrypcja Claude (Claude Code) · autorka@example.org · plan plus");
-  expect(card("anthropic").querySelector('[data-testid="provider-command"]')?.textContent).toBe("CLAUDE_CONFIG_DIR=/dane/ai/claude claude auth logout");
+  expect(card("anthropic").querySelector('[data-testid="provider-command"]')?.textContent).toBe("sudo -H -u skryba env CLAUDE_CONFIG_DIR=/dane/ai/claude claude auth logout");
   expect(hasButton("Wyloguj", card("anthropic"))).toBe(false);
 });
 

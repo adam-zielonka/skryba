@@ -80,8 +80,9 @@ prints the service status and exits 1 with the new release still linked.
   or "nie znaleziono na serwerze". Installing the tools and changing the
   environment file are the owner's decisions, each asked for separately.
 - ChatGPT sign-in is a button in the app. Claude sign-in is a command run in the
-  server's terminal as the service user (the app shows it with the right
-  `CLAUDE_CONFIG_DIR`); do not automate it and do not move sign-in files from
+  server's terminal as the service user (from 0.31.1 the app shows it with
+  `sudo -H -u <service user>` and the right `CLAUDE_CONFIG_DIR`; run from another
+  account it leaves files the service cannot read); do not automate it and do not move sign-in files from
   another account into the data directory.
 - Rolling back to 0.30.x leaves these files unused; the server goes back to the
   keys in the environment file. A model the author added in the app is unknown
