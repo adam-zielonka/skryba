@@ -1075,9 +1075,49 @@ const LOST_IMAGE = (description) => `![${description}](skryba:obraz/${"0".repeat
  * edytor trzyma w dokumencie tylko to, co widać, więc obraz ze środka długiego tekstu znika z niego po przewinięciu.
  */
 const newImage = (s) => s.page.locator(".cm-image", { hasText: "Bez opisu" }).locator("img").first().waitFor({ timeout: 20000 });
+/**
+ * Klika myszą wiersz tuż pod pierwszym obrazem, przy jego dolnej krawędzi, i mówi, czy kursor stanął w tym
+ * wierszu. Przy dotknięciu kursor stawia sama przeglądarka, ale przy myszy (komputer, iPad z gładzikiem) edytor
+ * liczy miejsce z własnej mapy wysokości, nie z ekranu: gdy blok obrazu jest dla niego niższy, niż go widać
+ * (margines bloku), kursor ląduje w wierszu poniżej. Obraz jest przy tym na ekranie, bo tego, czego edytor
+ * nie rysuje, nie mierzy, i różnicy wtedy nie ma.
+ */
+async function clickBelowImage(s) {
+  // Edytor trzyma w dokumencie tylko okolice ekranu, a po zrzucie końca strony ekran jest na końcu tekstu:
+  // obraz wraca do dokumentu chwilę po przewinięciu na początek, a wiersz pod nim czasem dopiero wtedy, gdy
+  // to obraz stanie u góry ekranu (do tej chwili jest tam pusta przerwa edytora).
+  const drawn = () => s.page.waitForFunction(() => document.querySelector(".cm-content > .cm-image")?.nextElementSibling?.classList.contains("cm-line") === true, null, { timeout: 10000 });
+  await s.page.evaluate(() => {
+    for (const el of document.querySelectorAll("*")) if (el.scrollTop > 0) el.scrollTop = 0;
+  });
+  await s.page.locator(".cm-content > .cm-image").first().waitFor({ state: "attached", timeout: 10000 });
+  await s.page.evaluate(() => document.querySelector(".cm-content > .cm-image")?.scrollIntoView({ block: "start" }));
+  await settle(s.page, 400);
+  await drawn();
+  const at = await s.page.evaluate(() => {
+    const line = document.querySelector(".cm-content > .cm-image")?.nextElementSibling;
+    if (!line) return null;
+    const rect = line.getBoundingClientRect();
+    const point = { x: rect.left + 20, y: rect.bottom - 3 };
+    const top = document.elementFromPoint(point.x, point.y);
+    return { ...point, free: top === line || line.contains(top) };
+  });
+  if (!at?.free) throw new Error("wiersz pod obrazem jest zasłonięty albo poza ekranem: nie ma jak w niego kliknąć");
+  await s.page.mouse.click(at.x, at.y);
+  await settle(s.page, 300);
+  return s.page.evaluate(() => {
+    const line = document.querySelector(".cm-content > .cm-image")?.nextElementSibling;
+    let node = getSelection()?.anchorNode ?? null;
+    while (node && !(node instanceof HTMLElement && node.classList.contains("cm-line"))) node = node.parentNode;
+    return { same: node !== null && node === line, got: node ? node.textContent || "(pusty wiersz)" : "(poza tekstem)" };
+  });
+}
 await scene("tekst-obrazy", "#/w/kartograf", async (s) => {
   await s.page.locator(".cm-image img").first().waitFor({ timeout: 10000 });
   await s.check("obraz pod swoim wierszem", { end: true });
+  // Wiersz pod obrazem: kliknięty przy dolnej krawędzi dostaje kursor, a nie wiersz pod nim.
+  const clicked = await clickBelowImage(s);
+  if (!clicked.same) throw new Error(`klik w wiersz pod obrazem postawił kursor gdzie indziej: „${clicked.got.slice(0, 60)}”`);
   // Kursor w adresie odsłania skrót pliku: sześćdziesiąt cztery znaki bez odstępu łamią się w polu tekstu.
   await s.page.locator(".cm-link-id").first().tap();
   await s.page.keyboard.press("ArrowLeft");

@@ -319,6 +319,94 @@ test("połączenie urywa się w trakcie: seria czeka, żaden rozdział nie jest 
   expect(isBusy()).toBe(false);
 });
 
+const CUT = new BackendError("Połączenie urwało się, zanim Claude skończył. Spróbuj ponownie.", 0);
+
+test("zapytanie urwane, choć połączenie stoi: seria nie czeka na powrót, którego nie będzie, i po chwili wysyła rozdział jeszcze raz", async () => {
+  const { server, calls } = seeded();
+  await started(server, calls);
+  await calls[0]?.answer(proof());
+  await until(() => calls.length === 2, "drugi rozdział");
+  // Pośrednik zerwał samo zapytanie; kanał na żywo stoi, więc aplikacja dalej jest „połączona”.
+  await calls[1]?.fail(CUT);
+  await until(() => status() === "paused", "przerwa");
+  expect(plain(runBox())).toContain("Połączenie urwało się, zanim Claude skończył. Sprawdzanie ruszy dalej samo za chwilę.");
+  expect(plain(runBox())).toContain("Rozdział „Brzeg” pójdzie do Claude jeszcze raz; jeśli Claude zdążył go przeczytać, policzy go ponownie.");
+  expect(plain(runBox())).not.toContain("Nie ma połączenia z serwerem");
+  expect(button("Wznów").disabled).toBe(false);
+  expect(rows()[1]).toBe("2. Brzegczeka na swoją kolej");
+
+  await until(() => calls.length === 3, "ten sam rozdział jeszcze raz, bez udziału autora");
+  expect(calls[2]?.workId).toBe("r2");
+  expect(status()).toBe("running");
+  // Drugi raz przy tym samym rozdziale decyduje autor, bo każda próba może kosztować.
+  await calls[2]?.fail(CUT);
+  await until(() => status() === "paused", "druga przerwa");
+  expect(plain(runBox())).toContain("Połączenie z serwerem urwało się drugi raz przy tym samym rozdziale.");
+  await wait(2600);
+  expect(calls).toHaveLength(3);
+  await click(button("Wznów"));
+  await until(() => calls.length === 4, "wznowione przez autora");
+  await calls[3]?.answer(proof());
+  await until(() => calls.length === 5, "trzeci rozdział");
+  await calls[4]?.answer(proof());
+  await until(() => status() === "ended", "koniec");
+  expect(plain(runBox())).toContain("Sprawdzone 3 z 3.");
+});
+
+test("połączenie wróciło, zanim zapytanie się urwało: seria też rusza sama", async () => {
+  const { server, calls } = seeded();
+  await started(server, calls);
+  await server.link("offline");
+  await server.link("online");
+  await calls[0]?.fail(new BackendError("Brak połączenia z serwerem.", 0));
+  await until(() => status() === "paused", "przerwa");
+  expect(plain(runBox())).toContain("Sprawdzanie ruszy dalej samo za chwilę.");
+  await until(() => calls.length === 2, "ten sam rozdział jeszcze raz");
+  expect(calls[1]?.workId).toBe("r1");
+});
+
+test("autor wznowił sam, zanim seria ponowiła: zegar ponowienia nie wysyła rozdziału trzeci raz", async () => {
+  const { server, calls } = seeded();
+  await started(server, calls);
+  await calls[0]?.fail(CUT);
+  await until(() => status() === "paused", "przerwa");
+  await click(button("Wznów"));
+  await until(() => calls.length === 2, "wznowione przez autora");
+  await calls[1]?.fail(CUT);
+  await until(() => status() === "paused", "druga przerwa");
+  expect(plain(runBox())).toContain("urwało się drugi raz przy tym samym rozdziale");
+  await wait(2600);
+  expect(calls).toHaveLength(2);
+  expect(status()).toBe("paused");
+});
+
+test("połączenie znika, zanim seria ponowi urwane zapytanie: czeka na jego powrót i mówi o tym", async () => {
+  const { server, calls } = seeded();
+  await started(server, calls);
+  await calls[0]?.fail(CUT);
+  await until(() => status() === "paused", "przerwa");
+  await server.link("offline");
+  await until(() => plain(runBox()).includes("Nie ma połączenia z serwerem. Sprawdzanie czeka i ruszy dalej samo, gdy połączenie wróci."), "przerwa mówi o braku połączenia");
+  expect(calls).toHaveLength(1);
+  expect(button("Wznów").disabled).toBe(true);
+  await server.link("online");
+  await until(() => calls.length === 2, "po powrocie połączenia");
+  expect(calls[1]?.workId).toBe("r1");
+});
+
+test("zatrzymanie w chwili przerwy kończy serię: zegar ponowienia jej nie budzi", async () => {
+  const { server, calls } = seeded();
+  await started(server, calls);
+  await calls[0]?.fail(CUT);
+  await until(() => status() === "paused", "przerwa");
+  await click(button("Zakończ"));
+  expect(status()).toBe("ended");
+  await wait(2600);
+  expect(calls).toHaveLength(1);
+  expect(status()).toBe("ended");
+  expect(plain(runBox())).toContain("Sprawdzone 0 z 3, 3 czekają.");
+});
+
 test("błąd, który nie dotyczy rozdziału, zatrzymuje serię, zamiast psuć każdy następny", async () => {
   const { server, calls } = seeded(created("r4", "Powrót", "Rankiem popłynęli z powrotem do domu.", { shelf: BOOK }, "2026-03-01T10:03:00.000Z"));
   await launch(server.backend, HOME);
@@ -370,6 +458,27 @@ test("okno zamknięte w trakcie: seria idzie dalej, książka mówi, na czym sto
   await until(() => rows().length === 3, "okno z wynikami");
   expect(location.hash).toBe(HOME);
   expect(document.querySelector('[data-testid="check-status"]')).toBeNull();
+});
+
+test("zapytanie urwane przy zamkniętym oknie: komunikat mówi o możliwym drugim koszcie, a nie o czekaniu, i ustępuje wiadomości o końcu", async () => {
+  const { server, calls } = seeded();
+  await started(server, calls);
+  await click(button("Zamknij", dialog() as HTMLElement));
+  await until(() => dialog() === null, "okno zamknięte");
+  await visit("#/dzis");
+  await calls[0]?.fail(CUT);
+  await until(() => sync.getState().notice !== null, "komunikat o urwanym zapytaniu");
+  // Komunikat zostaje na ekranie dłużej niż chwila przed ponowieniem, więc nie mówi „czeka”.
+  expect(sync.getState().notice?.text).toBe("Korekta rozdziałów „Wyspa”: połączenie urwało się, zanim Claude skończył. Rozdział „Przypłynięcie” pójdzie do Claude jeszcze raz; jeśli Claude zdążył go przeczytać, policzy go ponownie.");
+  await until(() => calls.length === 2, "ten sam rozdział jeszcze raz");
+  expect(calls[1]?.workId).toBe("r1");
+  await calls[1]?.answer(proof());
+  await until(() => calls.length === 3, "drugi rozdział");
+  await calls[2]?.answer(proof());
+  await until(() => calls.length === 4, "trzeci rozdział");
+  await calls[3]?.answer(proof());
+  await until(() => sync.getState().notice?.text === "Korekta rozdziałów „Wyspa”: sprawdzone 3 z 3.", "komunikat o końcu zamiast tamtego");
+  expect(isBusy()).toBe(false);
 });
 
 test("wyniki czekają po przeładowaniu strony, a rozdziałów bez zmian seria nie wysyła drugi raz sama z siebie", async () => {

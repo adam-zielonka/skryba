@@ -14,6 +14,21 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.29.3 — 2026-12-27
+
+### Poprawione
+
+- **Sprawdzanie rozdziałów nie czeka już na połączenie, które wcale nie zniknęło.** Gdy zapytanie do Claude
+  urwało się w połowie, a Skryba dalej miała połączenie z serwerem albo zdążyła je odzyskać, „Korekta
+  i spójność” książki stawała z napisem, że ruszy sama, gdy połączenie wróci, i stała tak, dopóki nie nacisnęło
+  się „Wznów”. Teraz po chwili sama wysyła ten rozdział jeszcze raz, a okno i komunikat mówią wprost, że urwało
+  się samo zapytanie. Drugi raz przy tym samym rozdziale dalej czeka na Ciebie, bo każda próba może kosztować.
+- **Klik myszą pod obrazem trafia we właściwy wiersz.** W tekście z obrazem kursor stawał o pół wiersza niżej,
+  niż wskazywała mysz, a klik z Ctrl/⌘ w odnośnik pod obrazem nie otwierał tekstu. Dotyczyło to pracy myszą
+  na komputerze, także we wpisach ze zdjęciami wgranymi z Dziennika Apple; przy dotknięciu palcem błędu nie było.
+- **Pole wyszukiwania nie przylega już do krawędzi okna.** W oknie „Szukaj w bibliotece” górny odstęp znikał,
+  więc obwódka aktywnego pola była ucięta.
+
 ## 0.29.2 — 2026-12-27
 
 ### Poprawione

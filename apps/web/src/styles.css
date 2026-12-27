@@ -606,12 +606,15 @@
 .cm-image-alt {
   font-style: italic;
 }
+/* Odstęp nad i pod obrazem to padding, nie margines. Edytor mierzy wysokość bloku bez marginesów, więc
+   z marginesem każdy wiersz pod obrazem stoi dla niego wyżej niż na ekranie i klik myszą trafia w wiersz
+   niżej. Kursor po dotknięciu palcem stawia sama przeglądarka, więc na telefonie tego nie widać. */
 .cm-image {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 0.4rem;
-  margin: 0.35rem 0 0.6rem;
+  padding: 0.35rem 0 0.6rem;
   cursor: default;
   user-select: none;
   -webkit-user-select: none;

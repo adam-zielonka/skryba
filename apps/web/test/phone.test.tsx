@@ -76,6 +76,14 @@ test("pole tekstowe mieści tyle wierszy, ile zapowiada, także gdy samo dopasow
   expect(renderToStaticMarkup(<Textarea rows={3} style={{ minHeight: "10rem" }} />)).toContain("min-height:10rem");
 });
 
+test("belka wyszukiwania ma własny odstęp od krawędzi okna obok odstępu od wycięcia ekranu, nie zamiast niego", () => {
+  // `safe-top` stoi w `styles.css` poza warstwami, więc na tym samym elemencie wygrywa z `pt-*` i zeruje go wszędzie,
+  // gdzie nie ma wycięcia: na komputerze pole przylegało do krawędzi okna, a jego obwódka była ucięta.
+  const bars = [...readFileSync(path.join(SRC, "views", "Search.tsx"), "utf8").matchAll(/className="([^"]*\bsafe-top\b[^"]*)"/g)].map((match) => match[1] ?? "");
+  expect(bars).toHaveLength(1);
+  expect(bars[0]).not.toMatch(/(?:^|[\s:])p[ty]?-/);
+});
+
 test("menu i listy trzymają odstęp od krawędzi okna powiększony o wycięcie ekranu i pasek u dołu iPhone'a", () => {
   expect({ ...EDGE_PADDING }).toEqual({ top: 8, right: 8, bottom: 8, left: 8 });
 

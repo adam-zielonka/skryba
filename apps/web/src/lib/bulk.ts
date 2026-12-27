@@ -63,6 +63,8 @@ let state: BulkState = EMPTY;
 let generation = 0;
 let release: (() => void) | null = null;
 let unwatch: (() => void) | null = null;
+/** Zegar ponowienia po zapytaniu, które urwało się, choć połączenie z serwerem stoi. */
+let retry: ReturnType<typeof setTimeout> | undefined;
 /** Wynik, z którym ma się otworzyć edytor: rozdział i narzędzie. Jednorazowe. */
 let wanted: { workId: string; tool: BulkTool } | null = null;
 /** Ile okien sprawdzania jest teraz na ekranie; bez żadnego o serii mówi komunikat. */
@@ -123,6 +125,8 @@ function letGo(): void {
   release = null;
   unwatch?.();
   unwatch = null;
+  clearTimeout(retry);
+  retry = undefined;
 }
 
 /** Ile Claude kosztował dotąd w całej bibliotece. */
@@ -235,12 +239,26 @@ function failureReason(error: unknown): string {
   return error instanceof Error && error.message ? error.message : "Coś poszło nie tak.";
 }
 
+/** Po takiej chwili rozdział idzie drugi raz, gdy urwało się samo zapytanie, a połączenie z serwerem stoi. */
+const RETRY_MS = 2000;
+
+const isOnline = (): boolean => sync().getState().link === "online";
+
+/**
+ * Urwało się samo zapytanie (zerwał je pośrednik przed serwerem albo sieć na chwilę), a kanał na żywo stoi
+ * albo zdążył już wrócić. Żadnego „połączenie wróciło” wtedy nie będzie, więc seria nie ma na co czekać.
+ */
+const cutAlone = (item: RunItem, inFlight: boolean): boolean => inFlight && item.cut < 2 && isOnline();
+
+/** Rozdział, przy którym urwało się połączenie, idzie jeszcze raz, a Claude mógł go już policzyć. */
+const sentAgain = (item: RunItem): string => ` Rozdział „${item.title || "bez tytułu"}” pójdzie do Claude jeszcze raz; jeśli Claude zdążył go przeczytać, policzy go ponownie.`;
+
 function pauseText(kind: PauseKind, item: RunItem, error: unknown, inFlight: boolean): string {
   if (kind === "offline") {
-    const again = inFlight ? ` Rozdział „${item.title || "bez tytułu"}” pójdzie do Claude jeszcze raz; jeśli Claude zdążył go przeczytać, policzy go ponownie.` : "";
-    return item.cut >= 2
-      ? `Połączenie z serwerem urwało się drugi raz przy tym samym rozdziale. Wznów sprawdzanie, gdy będzie stabilne.${again}`
-      : `Nie ma połączenia z serwerem. Sprawdzanie czeka i ruszy dalej samo, gdy połączenie wróci.${again}`;
+    const again = inFlight ? sentAgain(item) : "";
+    if (item.cut >= 2) return `Połączenie z serwerem urwało się drugi raz przy tym samym rozdziale. Wznów sprawdzanie, gdy będzie stabilne.${again}`;
+    if (cutAlone(item, inFlight)) return `Połączenie urwało się, zanim Claude skończył. Sprawdzanie ruszy dalej samo za chwilę.${again}`;
+    return `Nie ma połączenia z serwerem. Sprawdzanie czeka i ruszy dalej samo, gdy połączenie wróci.${again}`;
   }
   if (kind === "auth") return "Logowanie wygasło. Zaloguj się ponownie; wyniki, które już przyszły, zostają na urządzeniu.";
   if (kind === "limit") return "Claude chwilowo nie przyjmuje kolejnych zapytań (limit). Wznów sprawdzanie za chwilę.";
@@ -248,10 +266,32 @@ function pauseText(kind: PauseKind, item: RunItem, error: unknown, inFlight: boo
 }
 
 function pause(kind: PauseKind, item: RunItem, error: unknown, inFlight: boolean): void {
+  const alone = kind === "offline" && cutAlone(item, inFlight);
   const text = pauseText(kind, item, error, inFlight);
   patchRun({ status: "paused", pause: { kind, text } });
   const run = state.run;
-  if (run) tell(`${titled(run)} czeka. ${text}`, run);
+  // Komunikat poza oknem zostaje na ekranie dłużej niż ta chwila, więc nie mówi, że seria czeka.
+  if (run) tell(alone ? `${titled(run)}: połączenie urwało się, zanim Claude skończył.${sentAgain(item)}` : `${titled(run)} czeka. ${text}`, run);
+  if (alone) retrySoon(item);
+}
+
+/**
+ * Ponawia rozdział po chwili, gdy urwało się samo zapytanie. Robi to, co zrobiłby powrót połączenia
+ * (`watchLink`), tylko bez czekania na zmianę, która nie nadejdzie; drugi raz przy tym samym rozdziale
+ * decyduje już autor (`cut`), bo każda próba może kosztować.
+ */
+function retrySoon(item: RunItem): void {
+  clearTimeout(retry);
+  const mine = generation;
+  retry = setTimeout(() => {
+    retry = undefined;
+    // Autor mógł tymczasem zatrzymać serię albo wznowić ją sam.
+    const run = current().run;
+    if (generation !== mine || run?.status !== "paused" || run.pause?.kind !== "offline") return;
+    if (isOnline()) return resumeRun();
+    // Połączenie jednak zniknęło: seria czeka na jego powrót i mówi o tym zamiast o „chwili”.
+    patchRun({ pause: { kind: "offline", text: pauseText("offline", item, null, true) } });
+  }, RETRY_MS);
 }
 
 function finish(): void {
@@ -362,6 +402,10 @@ async function drive(mine: number): Promise<void> {
 function begin(): void {
   release ??= hold();
   if (!unwatch) watchLink();
+  // Seria rusza, sama albo ręką autora: zegar ponowienia, który jeszcze czeka, nie ma już czego ponawiać.
+  // Bez tego wysłałby rozdział trzeci raz, gdyby połączenie urwało się znowu, zanim zdążył wybić.
+  clearTimeout(retry);
+  retry = undefined;
   void drive(generation);
 }
 

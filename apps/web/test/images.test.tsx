@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { strFromU8, unzipSync } from "fflate";
 import { act } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -367,6 +369,27 @@ test("obraz, którego nie da się wczytać, mówi o tym w edytorze i daje sprób
   expect(hasButton(IMAGE_NOTES.retry, box())).toBe(false);
   // Tekst nie zmienił się ani o znak.
   expect(shown()).toBe(`Rano wyszli.\n\n${mark("mapa portu", MAPA)}\n\nWieczorem wrócili.`);
+});
+
+test("blok obrazu w edytorze nie ma pionowych marginesów: edytor ich nie mierzy i klik pod obrazem trafiałby w wiersz niżej", () => {
+  // jsdom nie liczy układu, więc samego kliku tu nie widać (pilnuje go scena „tekst-obrazy” w przeglądarce).
+  // Tu stoi reguła: edytor zna wysokość bloku bez marginesów, więc odstęp nad i pod blokiem musi być paddingiem.
+  // `URL` w tym środowisku należy do jsdom, więc ścieżki nie liczy się z `import.meta.url`.
+  const styles = readFileSync(path.join(import.meta.dirname, "..", "src", "styles.css"), "utf8");
+  const zero = (part: string | undefined) => /^0[a-z%]*$/.test(part ?? "");
+  // Klasy widżetów blokowych edytora (`Decoration.widget` z `block: true`); nowy widżet trzeba tu dopisać.
+  for (const name of ["cm-image"]) {
+    const rules = [...styles.matchAll(new RegExp(`(?:^|\\n)[ \\t]*\\.${name}(?:\\[[^\\]]*\\]|:[\\w-]+)*\\s*\\{([^}]*)\\}`, "g"))].map((rule) => rule[1] ?? "");
+    expect(rules.length, `reguła .${name} w styles.css`).toBeGreaterThan(0);
+    const vertical = rules.flatMap((body) =>
+      [...body.matchAll(/(?:^|[;\s])(margin(?:-(?:top|bottom|block(?:-start|-end)?))?)\s*:\s*([^;]+)/g)].filter(([, property, value]) => {
+        const parts = (value ?? "").trim().split(/\s+/);
+        // W zapisie skróconym pionowe są pierwsza wartość i trzecia (gdy jej nie ma: znów pierwsza).
+        return property === "margin" ? !(zero(parts[0]) && zero(parts[2] ?? parts[0])) : !parts.every(zero);
+      }),
+    );
+    expect(vertical.map(([, property, value]) => `.${name} { ${property}: ${(value ?? "").trim()} }`)).toEqual([]);
+  }
 });
 
 test("zdjęcie z Dziennika Apple, wstawione przez import zwykłym adresem pliku, widać w tekście i na liście wpisów", async () => {

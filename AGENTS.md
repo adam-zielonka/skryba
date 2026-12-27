@@ -355,9 +355,16 @@ Interfejs i komunikaty są po polsku.
   nie trafia do dziennika poza `ai.used`. Jedno zapytanie naraz i jedna seria naraz. Błąd rozdziału nie zatrzymuje
   reszty; błąd, który rozdziału nie dotyczy (brak sieci, logowanie, limit, brak klucza, dwa błędy serwera z rzędu),
   wstrzymuje serię, zamiast psuć każdy następny. Po powrocie sieci seria rusza sama, ale tylko raz przy tym samym
-  rozdziale: urwane zapytanie mogło już kosztować. Rozdziały sprawdza tuż przed wysłaniem (`skipReason`: kosz,
+  rozdziale: urwane zapytanie mogło już kosztować. O powrocie sieci mówi tylko kanał na żywo (`link`), a zapytanie
+  do Claude jest osobnym, długim połączeniem: pośrednik potrafi zerwać je samo, przy stojącym kanale, i wtedy żadnego
+  „wróciło” nie będzie. Seria ponawia więc taki rozdział po chwili sama (`retrySoon`, `RETRY_MS`), z tą samą granicą
+  jednego razu; zegar ponowienia gaśnie, gdy seria rusza (`begin`), bo inaczej wysłałby rozdział trzeci raz po
+  wznowieniu ręką autora. Rozdziały sprawdza tuż przed wysłaniem (`skipReason`: kosz,
   inny zbiór, notatka, pusty), a za książką, której zmieniono nazwę, idzie (`followShelf`). Seria zgłasza zajętość
   (`hold`), więc aplikacja się pod nią nie przeładuje; przeładowanie przez autora kończy serię, wyniki zostają.
+  W wersji pokazowej pierwsza korekta i pierwsza ocena spójności jednego rozdziału (`FLAKY_CHAPTER`
+  w `backend/demo.ts`) po każdym wczytaniu strony kończy się błędem, także w panelu przy samym tekście: seria ma
+  dzięki temu nieudany rozdział do pokazania, a sceny `ksiazka-sprawdzanie*` na tym polegają.
 - Tło spójności (`precedingChapters`) liczy ten sam kod na serwerze i na urządzeniu, więc zapowiedź w oknie mówi
   to, co naprawdę pójdzie. Najbliższe rozdziały idą całe, dalsze jako streszczenia autora, a te bez streszczenia
   są wymienione w `omitted`. Granica przesuwa się skokami (`CONTEXT_STEPS`), a serwer dzieli tło na bloki ze
@@ -617,6 +624,11 @@ Interfejs i komunikaty są po polsku.
   podgląd i listy w `components/TextImage.tsx`. Plików w składzie serwer dziś nie usuwa.
 - W edytorze obraz rysuje widżet blokowy pod wierszem ze znacznikiem. Ten sam obraz zostaje tym samym
   elementem (`eq`, a przy zmianie opisu `updateDOM`): inaczej każda litera opisu rysowałaby obraz od nowa.
+  Blok nie ma pionowych marginesów, odstęp nad i pod obrazem to jego padding (`.cm-image` w `styles.css`):
+  edytor mierzy wysokość bloku bez marginesów, więc z marginesem każdy wiersz pod obrazem stoi dla niego
+  wyżej niż na ekranie i klik myszą stawia kursor w wierszu niżej, a klik z Ctrl/⌘ nie trafia w odnośnik.
+  Kursor po dotknięciu palcem stawia sama przeglądarka, więc na telefonie tego nie widać; pilnują tego
+  test w `apps/web/test/images.test.tsx` i klik myszą w scenie „tekst-obrazy”.
   Skrót pliku jest schowany jak identyfikator odnośnika, „znajdź i zamień” go nie zmienia (`keepAddresses`),
   a usunięcie, które uszkodziłoby znacznik (Backspace tuż za nim, Delete tuż przed nim, wycięcie obejmujące
   jego część), zdejmuje obraz w całości (`unlink`). Wstawienie (`imageSpec` w `lib/format.ts`) robi z obrazu

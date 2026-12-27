@@ -269,104 +269,108 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
     <Overlay title="Szukaj w bibliotece" onClose={onClose}>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: klawisze strzałek i Enter działają w całym oknie wyszukiwania */}
       <div className="flex min-h-0 flex-1 flex-col" onKeyDown={onKey}>
-        <div className="flex shrink-0 flex-col gap-2.5 border-b px-3 pt-2.5 pb-2.5 safe-top md:px-5 md:pt-4 md:pb-3">
-          <div className="flex items-center gap-1">
-            <InputGroup className="h-11 flex-1 text-base">
-              <InputGroupAddon>
-                <Search />
-              </InputGroupAddon>
-              <InputGroupInput
-                ref={input}
-                type="text"
-                role="searchbox"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder={narrow ? "Słowo albo pytanie" : "Słowo, wyrażenie w cudzysłowie albo pytanie"}
-                aria-label="Szukaj w bibliotece"
-                autoComplete="off"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                enterKeyHint="search"
-              />
-              {query && (
-                <InputGroupAddon align="inline-end">
-                  <Button variant="ghost" size="icon-sm" onClick={() => fill("")} aria-label="Wyczyść zapytanie">
-                    <X />
-                  </Button>
+        {/* `safe-top` ustawia cały odstęp od górnej krawędzi, więc własny odstęp belki stoi poziom niżej: na tym samym
+            elemencie zniknąłby i pole przylegałoby do krawędzi okna, a jego obwódka byłaby ucięta. */}
+        <div className="shrink-0 border-b safe-top">
+          <div className="flex flex-col gap-2.5 px-3 py-2.5 md:px-5 md:pt-4 md:pb-3">
+            <div className="flex items-center gap-1">
+              <InputGroup className="h-11 flex-1 text-base">
+                <InputGroupAddon>
+                  <Search />
                 </InputGroupAddon>
-              )}
-            </InputGroup>
-            {/* Poza polem: nieczynny przycisk w środku wyszarzałby całe pole. */}
-            <Button
-              variant="ghost"
-              size="icon"
-              className="shrink-0 text-primary md:hidden"
-              onClick={ask}
-              disabled={!query.trim() || Boolean(blocked) || talk.pending !== null}
-              aria-label="Zapytaj Claude"
-              title={blocked ?? "Claude odpowie na podstawie fragmentów znalezionych w bibliotece"}
-            >
-              <Sparkles />
-            </Button>
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label="Jak szukać" className="max-md:hidden">
-                  <CircleQuestionMark />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="end" className="w-[min(92vw,26rem)]">
-                <p className="px-2 pt-1 text-sm text-muted-foreground">Szukam w tytułach, treści, etykietach i miejscach. Odmiana, wielkość liter i polskie znaki nie mają znaczenia.</p>
-                <Syntax onPick={fill} />
-              </PopoverContent>
-            </Popover>
-            <Button variant="ghost" size="icon" onClick={onClose} aria-label="Zamknij wyszukiwanie" className="-mr-1.5 shrink-0">
-              <X />
-            </Button>
-          </div>
-          <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none]">
-            <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={kind} onValueChange={(value) => value && (setKind(value as "all" | ShelfKind), setShelf(null))} aria-label="Rodzaj zbioru" className="shrink-0">
-              <ToggleGroupItem value="all">Wszystko</ToggleGroupItem>
-              {KINDS.map((name) => (
-                <ToggleGroupItem key={name} value={name}>
-                  {KIND_META[name].plural}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-            <Select value={shelf ?? ALL} onValueChange={(value) => setShelf(value === ALL ? null : value)}>
-              <SelectTrigger size="sm" className="max-w-56 shrink-0" aria-label="Zbiór">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL}>Wszystkie zbiory</SelectItem>
-                {(idle ? shelves.filter((s) => kind === "all" || s.kind === kind).map((s) => ({ shelf: s.name, count: null as number | null })) : base.shelves).map((row) => (
-                  <SelectItem key={row.shelf} value={row.shelf}>
-                    {row.shelf} {row.count !== null && <span className="text-muted-foreground tabular-nums">{row.count}</span>}
-                  </SelectItem>
+                <InputGroupInput
+                  ref={input}
+                  type="text"
+                  role="searchbox"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder={narrow ? "Słowo albo pytanie" : "Słowo, wyrażenie w cudzysłowie albo pytanie"}
+                  aria-label="Szukaj w bibliotece"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  enterKeyHint="search"
+                />
+                {query && (
+                  <InputGroupAddon align="inline-end">
+                    <Button variant="ghost" size="icon-sm" onClick={() => fill("")} aria-label="Wyczyść zapytanie">
+                      <X />
+                    </Button>
+                  </InputGroupAddon>
+                )}
+              </InputGroup>
+              {/* Poza polem: nieczynny przycisk w środku wyszarzałby całe pole. */}
+              <Button
+                variant="ghost"
+                size="icon"
+                className="shrink-0 text-primary md:hidden"
+                onClick={ask}
+                disabled={!query.trim() || Boolean(blocked) || talk.pending !== null}
+                aria-label="Zapytaj Claude"
+                title={blocked ?? "Claude odpowie na podstawie fragmentów znalezionych w bibliotece"}
+              >
+                <Sparkles />
+              </Button>
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button variant="ghost" size="icon" aria-label="Jak szukać" className="max-md:hidden">
+                    <CircleQuestionMark />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-[min(92vw,26rem)]">
+                  <p className="px-2 pt-1 text-sm text-muted-foreground">Szukam w tytułach, treści, etykietach i miejscach. Odmiana, wielkość liter i polskie znaki nie mają znaczenia.</p>
+                  <Syntax onPick={fill} />
+                </PopoverContent>
+              </Popover>
+              <Button variant="ghost" size="icon" onClick={onClose} aria-label="Zamknij wyszukiwanie" className="-mr-1.5 shrink-0">
+                <X />
+              </Button>
+            </div>
+            <div className="flex items-center gap-2 overflow-x-auto [scrollbar-width:none]">
+              <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={kind} onValueChange={(value) => value && (setKind(value as "all" | ShelfKind), setShelf(null))} aria-label="Rodzaj zbioru" className="shrink-0">
+                <ToggleGroupItem value="all">Wszystko</ToggleGroupItem>
+                {KINDS.map((name) => (
+                  <ToggleGroupItem key={name} value={name}>
+                    {KIND_META[name].plural}
+                  </ToggleGroupItem>
                 ))}
-                {shelf && !idle && !base.shelves.some((row) => row.shelf === shelf) && <SelectItem value={shelf}>{shelf}</SelectItem>}
-              </SelectContent>
-            </Select>
-            <Select value={sort} onValueChange={(value) => setSort(value as SearchSort)}>
-              <SelectTrigger size="sm" className="shrink-0" aria-label="Kolejność wyników">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="relevance">Najtrafniejsze</SelectItem>
-                <SelectItem value="newest">Najnowsze</SelectItem>
-                <SelectItem value="oldest">Najstarsze</SelectItem>
-              </SelectContent>
-            </Select>
-            <Button variant={trashed ? "secondary" : "ghost"} size="sm" aria-pressed={trashed} onClick={() => setTrashed((on) => !on)} className={cn("shrink-0", !trashed && "text-muted-foreground")}>
-              Też w koszu
-            </Button>
-            <span className="flex-1" />
-            <Button variant="outline" size="sm" onClick={ask} disabled={!query.trim() || Boolean(blocked) || talk.pending !== null} title={blocked ?? "Claude odpowie na podstawie fragmentów znalezionych w bibliotece"} className="shrink-0 max-md:hidden">
-              <Sparkles data-icon="inline-start" /> Zapytaj Claude
-            </Button>
+              </ToggleGroup>
+              <Select value={shelf ?? ALL} onValueChange={(value) => setShelf(value === ALL ? null : value)}>
+                <SelectTrigger size="sm" className="max-w-56 shrink-0" aria-label="Zbiór">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL}>Wszystkie zbiory</SelectItem>
+                  {(idle ? shelves.filter((s) => kind === "all" || s.kind === kind).map((s) => ({ shelf: s.name, count: null as number | null })) : base.shelves).map((row) => (
+                    <SelectItem key={row.shelf} value={row.shelf}>
+                      {row.shelf} {row.count !== null && <span className="text-muted-foreground tabular-nums">{row.count}</span>}
+                    </SelectItem>
+                  ))}
+                  {shelf && !idle && !base.shelves.some((row) => row.shelf === shelf) && <SelectItem value={shelf}>{shelf}</SelectItem>}
+                </SelectContent>
+              </Select>
+              <Select value={sort} onValueChange={(value) => setSort(value as SearchSort)}>
+                <SelectTrigger size="sm" className="shrink-0" aria-label="Kolejność wyników">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="relevance">Najtrafniejsze</SelectItem>
+                  <SelectItem value="newest">Najnowsze</SelectItem>
+                  <SelectItem value="oldest">Najstarsze</SelectItem>
+                </SelectContent>
+              </Select>
+              <Button variant={trashed ? "secondary" : "ghost"} size="sm" aria-pressed={trashed} onClick={() => setTrashed((on) => !on)} className={cn("shrink-0", !trashed && "text-muted-foreground")}>
+                Też w koszu
+              </Button>
+              <span className="flex-1" />
+              <Button variant="outline" size="sm" onClick={ask} disabled={!query.trim() || Boolean(blocked) || talk.pending !== null} title={blocked ?? "Claude odpowie na podstawie fragmentów znalezionych w bibliotece"} className="shrink-0 max-md:hidden">
+                <Sparkles data-icon="inline-start" /> Zapytaj Claude
+              </Button>
+            </div>
+            {/* Przy przycisku „Zapytaj Claude”, zanim pytanie wyjdzie; wyszukiwanie na urządzeniu nic nie kosztuje. */}
+            {!blocked && <BudgetNote compact />}
           </div>
-          {/* Przy przycisku „Zapytaj Claude”, zanim pytanie wyjdzie; wyszukiwanie na urządzeniu nic nie kosztuje. */}
-          {!blocked && <BudgetNote compact />}
         </div>
 
         <div className="flex min-h-0 flex-1">
