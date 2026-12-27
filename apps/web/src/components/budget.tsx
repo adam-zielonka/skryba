@@ -1,8 +1,9 @@
 import type { AiBudget } from "@skryba/core";
 import { TriangleAlert } from "lucide-react";
+import { useEffect } from "react";
 import { cn } from "@/lib/utils";
 import { Progress } from "@/components/ui/progress";
-import { budgetAmounts, budgetDetail, budgetHeadline, budgetSums, useBudget, usd } from "../lib/budget.ts";
+import { budgetAmounts, budgetDetail, budgetHeadline, budgetOnScreen, budgetSums, useBudget, usd } from "../lib/budget.ts";
 
 /** To samo zdanie wszędzie, gdzie mowa o progu: próg ostrzega, niczego nie zatrzymuje. */
 export const BUDGET_IS_A_WARNING = "To ostrzeżenie, nie blokada";
@@ -11,11 +12,17 @@ export const BUDGET_IS_A_WARNING = "To ostrzeżenie, nie blokada";
  * Ostrzeżenie o progu wydatków przy narzędziu Claude, zanim autor wyśle zapytanie. Nie pokazuje niczego,
  * dopóki koszt miesiąca nie dojdzie do 80% progu, i niczego nie wyłącza: przycisk obok działa jak zwykle.
  * O stanie mówią słowa, nie sam kolor. `compact` to wersja nad wynikami wyszukiwania: krótsza, a na wąskim
- * telefonie bez kwot (zostaje procent), żeby nie zabierać wynikom ekranu.
+ * telefonie bez kwot (zostaje procent), żeby nie zabierać wynikom ekranu. Dopóki ostrzeżenie tu stoi,
+ * komunikat u dołu ekranu o tym samym nie pada. `then` kończy zdanie tam, gdzie ostrzeżenie nie stoi przy
+ * samym przycisku wysyłki.
  */
-export function BudgetNote({ compact, className }: { compact?: boolean; className?: string }) {
+export function BudgetNote({ compact, then = "zapytanie zostanie wysłane", className }: { compact?: boolean; then?: string; className?: string }) {
   const status = useBudget();
   const headline = status && budgetHeadline(status);
+  // Efekt dziecka biegnie przed efektem `App`, który ogłasza próg: komunikat nie mignie nawet wtedy, gdy koszt
+  // dochodzi do progu przy otwartym narzędziu.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `status` jest liczony od nowa przy każdym rysowaniu, a liczy się tylko jego poziom, miesiąc i próg
+  useEffect(() => budgetOnScreen(status), [status?.level, status?.month, status?.budget]);
   if (!status || !headline) return null;
   return (
     <p className={cn("flex items-start gap-2 rounded-lg bg-warn-soft text-warn", compact ? "px-2.5 py-1.5 text-xs leading-snug" : "px-3 py-2 text-sm leading-relaxed", className)} data-testid="budget-note" data-level={status.level}>
@@ -23,11 +30,11 @@ export function BudgetNote({ compact, className }: { compact?: boolean; classNam
       {compact ? (
         <span>
           <strong className="font-semibold">{headline}</strong>
-          <span className="max-sm:hidden">: {budgetSums(status)}</span> ({status.percent}%). {BUDGET_IS_A_WARNING}: zapytanie zostanie wysłane.
+          <span className="max-sm:hidden">: {budgetSums(status)}</span> ({status.percent}%). {BUDGET_IS_A_WARNING}: {then}.
         </span>
       ) : (
         <span>
-          <strong className="font-semibold">{headline}.</strong> {budgetDetail(status)} {BUDGET_IS_A_WARNING}: zapytanie zostanie wysłane.
+          <strong className="font-semibold">{headline}.</strong> {budgetDetail(status)} {BUDGET_IS_A_WARNING}: {then}.
         </span>
       )}
     </p>

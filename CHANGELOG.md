@@ -14,6 +14,16 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.29.2 — 2026-12-27
+
+### Poprawione
+
+- **Komunikat o progu wydatków nie zasłania już narzędzi Claude na telefonie.** W „Zapytaj” leżał na
+  przycisku „Przywróć rozmowę” i na odpowiedziach, w „Szczegółach tekstu” na streszczeniu, a w „Korekcie
+  i spójności” książki na liście wyników, dopóki się go nie zamknęło. Teraz po otwarciu narzędzia zostaje samo
+  ostrzeżenie w jego treści, a komunikat schodzi i nie wraca. Trwające sprawdzanie książki też mówi o progu
+  u siebie, nad przyciskami. Poza narzędziami komunikat pada jak dotąd: raz przy 80% progu i raz przy pełnym.
+
 ## 0.29.1 — 2026-12-26
 
 ### Poprawione

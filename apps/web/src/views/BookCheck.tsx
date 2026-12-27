@@ -307,6 +307,8 @@ function RunPanel({ run, library, onAgain }: { run: BulkRun; library: Library; o
       </div>
       {live && <p className="text-xs text-muted-foreground">Możesz zamknąć to okno i pisać dalej: sprawdzanie idzie, dopóki Skryba jest otwarta w tej karcie. Wyniki, które już przyszły, zostają na urządzeniu.</p>}
       {spent > 0 && <p className="text-xs text-muted-foreground tabular-nums">Od początku tego sprawdzania Claude kosztował {amount(spent)}.</p>}
+      {/* Seria płaci rozdział po rozdziale, więc próg pada najczęściej tutaj; komunikat leżałby na liście wyników. */}
+      <BudgetNote then="narzędzia Claude działają dalej" />
       <div className="flex flex-wrap gap-2">
         {run.status === "paused" && (
           <Button size="sm" onClick={resumeRun} disabled={link !== "online"}>

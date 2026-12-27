@@ -174,6 +174,27 @@ test("próg wydatków: szacunek mówi, jak seria ma się do tego, co zostało w 
   expect(plain(document.querySelector('[data-testid="check-budget"]'))).toBe("Nawet górna granica mieści się w tym, co zostało do progu wydatków w tym miesiącu (45,50 USD).");
 });
 
+test("próg przekroczony w trakcie serii: mówi o tym przebieg, a komunikat nie staje na liście wyników", async () => {
+  const { server, calls } = seeded(used(3), draft("prefs.set", { aiBudget: 5 }));
+  await started(server, calls);
+  const note = () => runBox()?.querySelector('[data-testid="budget-note"]') ?? null;
+  expect(note()).toBeNull();
+
+  await server.remote(used(2.5));
+  await until(() => note() !== null, "ostrzeżenie w przebiegu");
+  expect(plain(note())).toContain("To ostrzeżenie, nie blokada: narzędzia Claude działają dalej.");
+  expect(document.querySelector("[data-notice]")).toBeNull();
+
+  // Koniec serii i zamknięcie okna też nie przywołują komunikatu: autor już to przeczytał.
+  for (const [index] of ["r1", "r2", "r3"].entries()) {
+    await until(() => calls.length === index + 1, "następny rozdział");
+    await calls[index]?.answer(proof());
+  }
+  await until(() => status() === "ended", "koniec serii");
+  expect(note()).not.toBeNull();
+  expect(document.querySelector("[data-notice]")).toBeNull();
+});
+
 test("seria idzie rozdział po rozdziale; nieudany nie zatrzymuje reszty i da się go powtórzyć osobno", async () => {
   const { server, calls } = seeded();
   await started(server, calls);

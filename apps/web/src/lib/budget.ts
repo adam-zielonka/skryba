@@ -4,6 +4,8 @@ import { today } from "./actions.ts";
 import { go } from "./router.ts";
 
 const KEY = "skryba.budget";
+/** Jeden klucz dla obu poziomów: komunikat o pełnym progu zastępuje ten o 80%, jeśli tamten jeszcze wisi. */
+const NOTICE = "ai-budget";
 
 const USD = new Intl.NumberFormat("pl-PL", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -89,6 +91,17 @@ export function markBudgetTold(status: AiBudget | null): void {
 }
 
 /**
+ * Ostrzeżenie o progu stoi na ekranie przy narzędziu Claude (`BudgetNote`), więc komunikat o tym samym jest
+ * powtórzeniem: schodzi, jeśli wisiał, i nie pada już dla tego poziomu. Na telefonie narzędzie zakrywa ekran,
+ * a komunikat czekający na zamknięcie leżał na jego treści, na przykład na „Przywróć rozmowę”.
+ */
+export function budgetOnScreen(status: AiBudget | null): void {
+  if (!status || status.level === "under") return;
+  markBudgetTold(status);
+  sync().dismissNotice(NOTICE);
+}
+
+/**
  * Mówi autorowi raz o dojściu do 80% progu i raz o pełnym progu: jedno ostrzeżenie na poziom, miesiąc
  * i urządzenie, a nie przy każdym zapytaniu. Nowy miesiąc albo inny próg zaczynają liczenie od nowa.
  * Komunikat zostaje do zamknięcia, bo pada raz; stan progu stoi poza tym na stałe w statystykach,
@@ -103,8 +116,7 @@ export function announceBudget(status: AiBudget | null): void {
     // Krótko, bo na telefonie komunikat zasłania dół ekranu, dopóki autor go nie zamknie.
     text: `${budgetHeadline(status)}: ${budgetSums(status)}${status.level === "near" ? ` (${status.percent}%)` : ""}. To ostrzeżenie, nie blokada: Claude działa dalej.`,
     sticky: true,
-    // Jeden klucz dla obu poziomów: komunikat o pełnym progu zastępuje ten o 80%, jeśli tamten jeszcze wisi.
-    key: "ai-budget",
+    key: NOTICE,
     action: { label: "Ustawienia", run: () => go({ name: "settings", section: "claude" }) },
   });
 }

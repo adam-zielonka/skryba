@@ -279,7 +279,8 @@ Interfejs i komunikaty są po polsku.
   serwer niczego nie odmawia. `aiBudget` w `stats.ts` liczy koszt z `ai.used` w miesiącu kalendarzowym
   urządzenia i poziomy 80% i 100%. Mówią o nim statystyki Claude, ustawienia, `BudgetNote` przy przycisku
   wysyłki każdego narzędzia Claude (`components/budget.tsx`; nowe narzędzie też ją dostaje) i komunikat,
-  który pada raz na próg, miesiąc, wartość progu i urządzenie (`lib/budget.ts`).
+  który pada raz na próg, miesiąc, wartość progu i urządzenie (`lib/budget.ts`). Dopóki `BudgetNote` stoi na
+  ekranie, komunikat o tym samym schodzi i nie pada (`budgetOnScreen`): na telefonie leżał na treści narzędzia.
 - Czas pisania: `work.revised` niesie `seconds`, czyli czas, w którym autor naprawdę pisał w tym widoku
   edytora od poprzedniego zapisu. Edytor mówi w `onChange`, czy zmiana przyszła od autora (`typed`:
   transakcja z `userEvent`), a `WorkView` sumuje odstępy między takimi zmianami, każdy najwyżej minutowy

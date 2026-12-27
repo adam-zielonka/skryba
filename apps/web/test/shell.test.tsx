@@ -176,6 +176,9 @@ const BOOK = "Kantor pamięci";
 
 beforeEach(async () => {
   localStorage.clear();
+  // Koszt Claude w bibliotece pokazowej zależy od dnia miesiąca i pod jego koniec dochodzi do progu. Te testy pytają
+  // o inne komunikaty, więc ostrzeżenie o progu uchodzi za już pokazane.
+  localStorage.setItem("skryba.budget", JSON.stringify({ month: today().slice(0, 7), budget: 1, level: "over" }));
   await mount();
 });
 

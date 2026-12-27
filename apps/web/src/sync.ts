@@ -1113,6 +1113,14 @@ export class Sync {
     this.publish();
   }
 
+  /** Zdejmuje komunikat o tym kluczu, także spod nowszego; innych nie rusza. */
+  dismissNotice(key: string): void {
+    const left = this.notices.filter((item) => item.key !== key);
+    if (left.length === this.notices.length) return;
+    this.notices = left;
+    this.publish();
+  }
+
   notify(notice: string | Notice): void {
     this.pushNotice(typeof notice === "string" ? { text: notice } : notice);
     this.publish();

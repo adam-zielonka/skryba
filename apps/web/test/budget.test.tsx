@@ -272,6 +272,46 @@ test("narzędzia Claude ostrzegają przed wysłaniem, ale niczego nie zatrzymuj�
   expect(plain(note(panel("Zapytaj o tekst") ?? document)?.textContent)).toContain("Próg wydatków na Claude przekroczony.");
 });
 
+test("komunikat o progu schodzi, gdy to samo ostrzeżenie stoi w narzędziu Claude, i nie wraca po jego zamknięciu", async () => {
+  const server = serverWith(budgetSet(5), used(4.1));
+  await openWork(server.backend, "a");
+  expect(notice()).toContain("Blisko progu wydatków na Claude");
+  // Nowszy komunikat o czymś innym leży na wierzchu i ma zostać: schodzi tylko ten o progu, spod niego.
+  await act(async () => sync.notify({ text: "Coś innego.", sticky: true }));
+
+  await click(button("Zapytaj"));
+  await until(() => note() !== null, "ostrzeżenie w panelu");
+  expect(notice()).toBe("Coś innego.");
+  await click(button("Zamknij komunikat"));
+  expect(notice()).toBeNull();
+
+  // Koszt dochodzi do pełnego progu przy otwartym narzędziu: mówi o tym ostrzeżenie, a komunikat nie pada wcale.
+  const heard: (string | null)[] = [];
+  const stop = sync.subscribe(() => heard.push(notice()));
+  await server.remote(used(1));
+  stop();
+  expect(note()?.getAttribute("data-level")).toBe("over");
+  expect(heard.length).toBeGreaterThan(0);
+  expect(heard.filter(Boolean)).toEqual([]);
+
+  // Autor już to przeczytał, więc zamknięcie narzędzia i następne zapytania niczego nie powtarzają.
+  await click(button("Zamknij panel"));
+  expect(note()).toBeNull();
+  await server.remote(used(0.5));
+  expect(notice()).toBeNull();
+});
+
+test("próg przekroczony przy zamkniętych narzędziach ogłasza komunikat, choć o 80% powiedziało ostrzeżenie w panelu", async () => {
+  const server = serverWith(budgetSet(5), used(4.1));
+  await openWork(server.backend, "a");
+  await click(button("Zapytaj"));
+  await until(() => note() !== null, "ostrzeżenie w panelu");
+  await click(button("Zamknij panel"));
+  expect(notice()).toBeNull();
+  await server.remote(used(1));
+  expect(notice()).toContain("Próg wydatków na Claude przekroczony");
+});
+
 test("propozycja opisu w szczegółach tekstu: ostrzeżenie stoi przy „Zaproponuj”, a prośba wychodzi", async () => {
   const server = serverWith(budgetSet(5), used(4.1));
   const describe = vi.fn(async () => ({ title: "Fale przed burzą", synopsis: "", tags: [] }));

@@ -36,8 +36,11 @@ const journal = (name: string, extra: object = {}) => draft("shelf.set", { shelf
 const entry = (id: string, date: string, text: string, extra: object = {}) => created(id, "", text, { shelf: "Podróże", date, ...extra }, `${date}T09:00:00.000Z`);
 const library = () => sync.getState().library;
 
+/** Karta „Tego dnia w poprzednich latach” pokazuje wpis z listy drugi raz, gdy test biegnie w rocznicę jego daty. */
+const isMemory = (link: Element) => link.closest("section")?.querySelector("h2")?.textContent === "Tego dnia w poprzednich latach";
+
 /** Wpisy widoczne na liście dziennika, w kolejności z ekranu. */
-const listed = () => [...host.querySelectorAll<HTMLAnchorElement>('main a[href^="#/w/"]')].map((a) => decodeURIComponent((a.getAttribute("href") ?? "").slice(4)));
+const listed = () => [...host.querySelectorAll<HTMLAnchorElement>('main a[href^="#/w/"]')].filter((a) => !isMemory(a)).map((a) => decodeURIComponent((a.getAttribute("href") ?? "").slice(4)));
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
 const more = () => host.querySelector('button[aria-label="Więcej działań"]');
 const chip = () => host.querySelector<HTMLElement>('[data-testid="place-chip"]');
