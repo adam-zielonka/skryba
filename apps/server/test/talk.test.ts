@@ -222,9 +222,9 @@ test("pytanie do biblioteki: fragment zachowanej odpowiedzi Claude idzie oznaczo
     await askLibrary(ai, new SearchIndex(), () => engine.state, "Kto naprawia zegary?", null);
     const material = requests[1]?.messages[0]?.content[0]?.text ?? "";
     assert.match(material, /<fragment nr="\d" tytuł="List do siostry" zbiór="Listy">\nDroga siostro/);
-    assert.match(material, /<fragment nr="\d" tytuł="Kto naprawia zegary\?" zbiór="Wypisy" rodzaj="zachowana odpowiedź Claude">\nOdpowiedź Claude z 3 marca/);
+    assert.match(material, /<fragment nr="\d" tytuł="Kto naprawia zegary\?" zbiór="Wypisy" rodzaj="zachowana odpowiedź AI">\nOdpowiedź Claude z 3 marca/);
     assert.equal(material.match(/rodzaj=/g)?.length, 1);
-    assert.match(requests[1]?.system[0]?.text ?? "", /rodzaj="zachowana odpowiedź Claude" nie jest tekstem autora/);
+    assert.match(requests[1]?.system[0]?.text ?? "", /rodzaj="zachowana odpowiedź AI" nie jest tekstem autora/);
   });
 });
 

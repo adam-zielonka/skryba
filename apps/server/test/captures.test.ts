@@ -33,6 +33,7 @@ test("notatka dopisana przez autora w trakcie przepisywania zostaje nad przepisa
   const suggested: string[] = [];
   const ai = {
     available: true,
+    ready: () => true,
     model: "próbny",
     choice: () => ({ model: "próbny", effort: "medium" }),
     transcribePhotos: async () => {
@@ -70,6 +71,7 @@ test("za długi opis błędu albo tytuł od Claude nie gubi całego zdarzenia", 
   let fail = true;
   const ai = {
     available: true,
+    ready: () => true,
     model: "próbny",
     choice: () => ({ model: "próbny", effort: "medium" }),
     transcribePhotos: async () => {
@@ -102,6 +104,7 @@ test("kolejka przepisywania przeżywa błąd zapisu zdarzenia i nazwę odziedzic
   const { store, engine, blob, until } = setup();
   const ai = {
     available: false,
+    ready: () => false,
     model: "próbny",
     choice: () => ({ model: "próbny", effort: "medium" }),
     transcribePhotos: async () => ({ entries: [{ text: "Przepisana kartka.", date: null, time: null, pages: [1] }] }),

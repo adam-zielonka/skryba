@@ -132,7 +132,7 @@ export function CommandPalette({ open, onOpenChange, library, shelves }: { open:
               <span className="min-w-0 flex-1 truncate">
                 {found.total > works.length ? `Wszystkie wyniki: ${plural(found.total, "tekst", "teksty", "tekstów")}` : `Szukaj „${phrase}” w całej bibliotece`}
               </span>
-              <span className="hidden text-xs text-muted-foreground sm:inline">filtry, podgląd, pytania do Claude</span>
+              <span className="hidden text-xs text-muted-foreground sm:inline">filtry, podgląd, pytania do AI</span>
             </CommandItem>
           </CommandGroup>
         )}

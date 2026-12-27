@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  AI_LONG_PROMPT_TOKENS,
   AI_MAX_TOKENS,
+  aiMaxTokens,
+  aiProviderOf,
   AI_MODELS,
   AI_PRICES,
   type AnyDraftEvent,
@@ -35,6 +36,8 @@ function fold(events: AnyDraftEvent[]): Library {
 /** Zaokrąglenie do części centa: liczby zmiennoprzecinkowe nie muszą się zgadzać co do ostatniego bitu. */
 const near = (actual: number, expected: number) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} zamiast ${expected}`);
 
+const HAIKU_LONG = 100_000;
+
 test("każdy model z listy wyboru ma swoją cenę, także ten, na który zamienia się starszy identyfikator", () => {
   for (const model of AI_MODELS) {
     assert.ok(AI_PRICES[model.id], `brak ceny dla ${model.id}`);
@@ -58,8 +61,8 @@ test("koszt próby liczy cztery rodzaje tokenów po cenie modelu", () => {
 });
 
 test("Haiku liczy drożej prośbę ponad sto tysięcy tokenów wejścia, razem z pamięcią podręczną; inne modele nie", () => {
-  assert.deepEqual(aiPriceOf("claude-haiku-5-5", AI_LONG_PROMPT_TOKENS), [0.1, 0.5, 0.01, 0.125]);
-  assert.deepEqual(aiPriceOf("claude-haiku-5-5", AI_LONG_PROMPT_TOKENS + 1), [0.5, 2.5, 0.05, 0.625]);
+  assert.deepEqual(aiPriceOf("claude-haiku-5-5", HAIKU_LONG), [0.1, 0.5, 0.01, 0.125]);
+  assert.deepEqual(aiPriceOf("claude-haiku-5-5", HAIKU_LONG + 1), [0.5, 2.5, 0.05, 0.625]);
   assert.deepEqual(aiPriceOf("claude-opus-5-6", 900_000), AI_PRICES["claude-opus-5-6"]);
   // Granicę przekraczają razem wejście, odczyt i zapis, nie samo wejście.
   near(aiCost("claude-haiku-5-5", { input: 40_000, output: 1000, cacheRead: 40_000, cacheWrite: 20_000 }), (40_000 * 0.1 + 1000 * 0.5 + 40_000 * 0.01 + 20_000 * 0.125) / 1e6);
@@ -73,7 +76,7 @@ test("model, którego tabela nie zna, liczy się po cenie modelu serwera, a bez 
   // Nazwa, która jest polem każdego obiektu, nie może trafić na coś, co ceną nie jest.
   for (const odd of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
     assert.deepEqual(aiPriceOf(odd, 10), [4, 20, 0.2, 5], odd);
-    assert.deepEqual(aiPriceOf(odd, AI_LONG_PROMPT_TOKENS + 5, odd), [4, 20, 0.2, 5], odd);
+    assert.deepEqual(aiPriceOf(odd, HAIKU_LONG + 5, odd), [4, 20, 0.2, 5], odd);
     assert.ok(Number.isFinite(aiCost(odd, { input: 5, output: 5, cacheRead: 5, cacheWrite: 5 })), odd);
   }
 });
@@ -152,4 +155,22 @@ test("dotychczasowy koszt wywołania liczy się z dziennika: tylko ten rodzaj i 
   assert.equal(pastCallCost(lib, "korekta", "claude-haiku-5-5"), null);
   assert.equal(pastCallCost(lib, "słownik", "claude-opus-5-6"), null);
   assert.equal(pastCallCost(emptyLibrary(), "korekta", "claude-opus-5-6"), null);
+});
+
+test("modele OpenAI liczą drożej całą prośbę ponad 272 000 tokenów i mają większy najmniejszy limit odpowiedzi", () => {
+  for (const model of AI_MODELS.filter((item) => aiProviderOf(item.id) === "openai")) {
+    const [input, output, read, write] = AI_PRICES[model.id] ?? assert.fail(model.id);
+    assert.deepEqual(aiPriceOf(model.id, 272_000), [input, output, read, write], model.id);
+    const long = aiPriceOf(model.id, 272_001);
+    for (const [index, times] of [2, 1.5, 2, 2].entries()) near(long[index] ?? 0, ([input, output, read, write][index] ?? 0) * times);
+  }
+  assert.equal(aiMaxTokens("gpt-6.2-sol", "low"), 25_000);
+  assert.equal(aiMaxTokens("gpt-6.2-sol", "high"), AI_MAX_TOKENS.high);
+  assert.equal(aiMaxTokens("claude-opus-5-6", "low"), AI_MAX_TOKENS.low);
+  assert.equal(estimateCost("gpt-6.2-sol", "low", []).answerLimit, 25_000);
+});
+
+test("firmę modelu rozstrzyga nazwa, także spoza listy", () => {
+  for (const model of ["gpt-6-luna", "gpt-9", "o3", "ft:gpt-6:x"]) assert.equal(aiProviderOf(model), "openai", model);
+  for (const model of ["claude-opus-5-6", "claude-nieznany", "opus", ""]) assert.equal(aiProviderOf(model), "anthropic", model);
 });

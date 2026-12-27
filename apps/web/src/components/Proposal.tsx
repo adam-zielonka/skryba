@@ -4,6 +4,7 @@ import type { DetailsProposal } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { BackendError } from "../backend/types.ts";
 import { sync } from "../sync.ts";
+import { assistantName } from "../lib/assistant.ts";
 import { useAiBlocked } from "./AiPanels.tsx";
 import { BudgetNote } from "./budget.tsx";
 import { ErrorNote, Hint, Spinner } from "./ui.tsx";
@@ -48,7 +49,7 @@ const isEmpty = (proposal: DetailsProposal) => !proposal.title && !proposal.syno
 
 /** Przycisk „Zaproponuj” z tym, co autor ma wiedzieć, zanim go naciśnie, i z tym, co stało się po naciśnięciu. */
 export function ProposeBar({ state, empty, onAsk }: { state: ProposalState; /** Tekst jest pusty: nie ma z czego proponować. */ empty: boolean; onAsk(): void }) {
-  const blocked = useAiBlocked();
+  const blocked = useAiBlocked("describe");
   const done = state.status === "done";
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-dashed p-3" data-testid="propose">
@@ -60,8 +61,8 @@ export function ProposeBar({ state, empty, onAsk }: { state: ProposalState; /** 
             <Sparkles data-icon="inline-start" /> {done ? "Zaproponuj jeszcze raz" : state.status === "error" ? "Spróbuj ponownie" : "Zaproponuj"}
           </Button>
         )}
-        {state.status === "loading" && <Spinner label="Claude czyta tekst…" />}
-        {done && <p className="min-w-0 flex-1 basis-48 text-sm text-muted-foreground">{isEmpty(state.proposal) ? "Claude nie miał dla tego tekstu żadnej propozycji." : "Propozycje stoją przy polach. Do tekstu trafi tylko to, co wybierzesz i zapiszesz."}</p>}
+        {state.status === "loading" && <Spinner label={`${assistantName("describe")} czyta tekst…`} />}
+        {done && <p className="min-w-0 flex-1 basis-48 text-sm text-muted-foreground">{isEmpty(state.proposal) ? `${assistantName("describe")} nie miał dla tego tekstu żadnej propozycji.` : "Propozycje stoją przy polach. Do tekstu trafi tylko to, co wybierzesz i zapiszesz."}</p>}
       </div>
       {blocked ? (
         <Hint>{blocked}</Hint>
@@ -69,7 +70,7 @@ export function ProposeBar({ state, empty, onAsk }: { state: ProposalState; /** 
         <Hint>Tekst jest pusty: nie ma z czego proponować.</Hint>
       ) : (
         !done &&
-        state.status !== "loading" && <Hint>Claude przeczyta ten tekst i zaproponuje tytuł, streszczenie i etykiety. Nic się nie zmieni, dopóki nie wybierzesz propozycji i nie zapiszesz.</Hint>
+        state.status !== "loading" && <Hint>{assistantName("describe")} przeczyta ten tekst i zaproponuje tytuł, streszczenie i etykiety. Nic się nie zmieni, dopóki nie wybierzesz propozycji i nie zapiszesz.</Hint>
       )}
     </div>
   );
@@ -78,9 +79,9 @@ export function ProposeBar({ state, empty, onAsk }: { state: ProposalState; /** 
 /** Ramka jednej propozycji pod polem, którego dotyczy. */
 function Proposed({ id, name, children }: { id: string; name: string; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-1.5 rounded-lg bg-primary-soft/60 px-3 py-2.5" role="group" aria-label={`Propozycja Claude: ${name}`} data-testid={`proposed-${id}`}>
+    <div className="flex flex-col gap-1.5 rounded-lg bg-primary-soft/60 px-3 py-2.5" role="group" aria-label={`Propozycja AI: ${name}`} data-testid={`proposed-${id}`}>
       <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-        <Sparkles className="size-3.5 text-primary" aria-hidden /> Propozycja Claude
+        <Sparkles className="size-3.5 text-primary" aria-hidden /> Propozycja AI
       </p>
       {children}
     </div>

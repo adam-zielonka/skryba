@@ -13,6 +13,8 @@ export interface KeptAnswer {
   question: string;
   /** Odpowiedź w Markdownie, tak jak przyszła. */
   answer: string;
+  /** Czyj model odpowiedział: „Claude” albo „GPT”. */
+  by: string;
   /** Jakie to było pytanie, w bierniku: „pytanie o tekst „Latarnik”” albo „pytanie do całej biblioteki”. */
   asked: string;
   /** Źródła odpowiedzi na pytanie do całej biblioteki: tekst, jego zbiór i cytat, który serwer odnalazł w treści. */
@@ -68,7 +70,7 @@ function sourceLine(source: Pick<LibrarySource, "title" | "shelf" | "date" | "qu
  * w tytule), odpowiedź, a pod nią źródła.
  */
 export function noteText(kept: KeptAnswer, day: string): string {
-  const parts = [`Odpowiedź Claude z ${day} na ${kept.asked}.`];
+  const parts = [`Odpowiedź ${kept.by} z ${day} na ${kept.asked}.`];
   const question = kept.question.trim();
   if (noteTitle(question) !== oneLine(question)) {
     parts.push(
@@ -106,7 +108,7 @@ export function keepAnswer(kept: KeptAnswer, target: KeepTarget): string | null 
     date: null,
     text: noteText(kept, formatDay(new Date().toISOString())),
     origin: "ai",
-    note: `Odpowiedź Claude na ${kept.asked}`.slice(0, 1000),
+    note: `Odpowiedź ${kept.by} na ${kept.asked}`.slice(0, 1000),
     source: KEPT_ANSWER_SOURCE,
     ...(role ? { role } : {}),
   });

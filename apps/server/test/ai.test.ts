@@ -66,7 +66,7 @@ test("Claude dostaje model i namysł wybrane przez autora, a zużycie zapisuje s
   process.env.ANTHROPIC_BASE_URL = api.url;
   const store = new Store(tempDir("ai"));
   const engine = new Engine(store);
-  const ai = new Ai(engine, "claude-opus-5-6", true, "");
+  const ai = new Ai(engine, "claude-opus-5-6", ["anthropic"], "");
   try {
     // bez ustawień: model serwera, słownik szybko
     assert.deepEqual(ai.choice("define"), { model: "claude-opus-5-6", effort: "low" });
@@ -114,7 +114,7 @@ test("odpowiedź przerwana, bo nie mieściła się w zadanym kształcie, kończy
   process.env.ANTHROPIC_BASE_URL = api.url;
   const store = new Store(tempDir("ai"));
   const engine = new Engine(store);
-  const ai = new Ai(engine, "claude-opus-5-6", true, "");
+  const ai = new Ai(engine, "claude-opus-5-6", ["anthropic"], "");
   try {
     await assert.rejects(ai.define("latarnia", ""), (error: unknown) => error instanceof AiError && !(error instanceof AiTruncated) && /oczekiwanej postaci/.test(error.message));
     assert.deepEqual(Object.values(engine.state.usage).map((month) => month.calls), [1]);
@@ -139,7 +139,7 @@ test("seria gęstych kartek: urwana odpowiedź dzieli zdjęcia na mniejsze czę�
   process.env.ANTHROPIC_BASE_URL = api.url;
   const store = new Store(tempDir("ai"));
   const engine = new Engine(store);
-  const ai = new Ai(engine, "claude-opus-5-6", true, "");
+  const ai = new Ai(engine, "claude-opus-5-6", ["anthropic"], "");
   try {
     const images = Array.from({ length: 6 }, () => ({ mime: "image/jpeg", data: Buffer.from("kartka") }));
     const reading = await ai.transcribePhotos(images, "2026-12-21", true);
@@ -176,7 +176,7 @@ test("pytanie do biblioteki: Claude podpowiada słowa, serwer dobiera fragmenty,
   process.env.ANTHROPIC_BASE_URL = api.url;
   const store = new Store(tempDir("ai"));
   const engine = new Engine(store);
-  const ai = new Ai(engine, "claude-opus-5-6", true, "");
+  const ai = new Ai(engine, "claude-opus-5-6", ["anthropic"], "");
   const text = "Wieczorem przyszła mgła. Latarnik wspinał się po schodach wolno, licząc stopnie, choć znał je na pamięć. Na górze ktoś już był.";
   const created = (workId: string, shelf: string, title: string, body: string): AnyDraftEvent =>
     ({ id: `w${++n}`, at: "2026-12-21T10:00:00.000Z", device: "test", type: "work.created", payload: { workId, revisionId: `${workId}-1`, title, shelf, date: null, text: body, origin: "editor" } }) as AnyDraftEvent;
@@ -243,7 +243,7 @@ test("obraz wstawiony do tekstu nie idzie do Claude: każde narzędzie, które d
   process.env.ANTHROPIC_BASE_URL = api.url;
   const store = new Store(tempDir("ai"));
   const engine = new Engine(store);
-  const ai = new Ai(engine, "claude-opus-5-6", true, "");
+  const ai = new Ai(engine, "claude-opus-5-6", ["anthropic"], "");
   const mark = `![mapa portu z falochronem](skryba:obraz/${"a1".repeat(32)})`;
   const text = `Rano wyszli z portu.\n\n${mark}\n\nWieczorem wrócili, a mapa portu została na stole.`;
   try {

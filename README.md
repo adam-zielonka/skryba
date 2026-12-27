@@ -106,18 +106,23 @@ Wszystkie zmienne z opisem są w [.env.example](.env.example). Najważniejsze:
 | Zmienna | Znaczenie |
 | --- | --- |
 | `SKRYBA_DATA_DIR` | Katalog z bazą i załącznikami. To jego kopie zapasowe chronią Twoje teksty. |
-| `ANTHROPIC_API_KEY` | Klucz API Claude. Bez niego działa wszystko poza funkcjami Claude. |
-| `SKRYBA_MODEL` | Model Claude, gdy autor nie wybrał innego w ustawieniach aplikacji (domyślnie `claude-opus-5-6`). |
-| `SKRYBA_AUTHOR_NOTE` | Kilka zdań o Tobie i Twoim pisaniu, dołączanych do próśb do Claude. |
+| `ANTHROPIC_API_KEY` | Klucz API Claude (Anthropic). Bez żadnego klucza działa wszystko poza funkcjami AI. |
+| `OPENAI_API_KEY` | Klucz API OpenAI: dodaje do wyboru modele GPT. Działa obok klucza Anthropic albo zamiast niego. |
+| `SKRYBA_MODEL` | Model, gdy autor nie wybrał innego w ustawieniach aplikacji (domyślnie `claude-opus-5-6`, a z samym kluczem OpenAI `gpt-6.2-sol`). |
+| `SKRYBA_AUTHOR_NOTE` | Kilka zdań o Tobie i Twoim pisaniu, dołączanych do próśb do modelu. |
 | `SKRYBA_WHISPER_CMD` | Polecenie przepisujące nagrania; `{file}` to ścieżka pliku, tekst na standardowe wyjście. |
 | `SKRYBA_PUBLIC_HOST` | Adres, pod którym otwierasz aplikację. Potrzebny tylko wtedy, gdy pośrednik przed serwerem podmienia nagłówek `Host`. |
 
-Model i głębokość rozumowania zmienia się w aplikacji (Ustawienia → Claude i dyktowanie):
+Model i głębokość rozumowania zmienia się w aplikacji (Ustawienia → AI i dyktowanie):
 raz dla wszystkich zadań albo osobno dla korekty, słownika, spójności, pytań do tekstu,
-zdjęć rękopisów i porządkowania zapisków. Koszt każdego wywołania Claude jest zapisywany;
+zdjęć rękopisów i porządkowania zapisków. Koszt każdego wywołania jest zapisywany;
 sumę z miesiąca widać w Ustawieniach.
 
-Claude nie przyjmuje nagrań dźwiękowych, dlatego dyktowanie wymaga osobnego
+Wybór modelu to także wybór firmy, do której idą teksty: Claude należy do Anthropic, GPT do OpenAI.
+Gdy serwer nie ma klucza firmy wybranego modelu, zadanie kończy się komunikatem, a nie prośbą do
+drugiej firmy. Prośby do OpenAI idą z `store: false`, więc nie zostają na koncie jako zapisane odpowiedzi.
+
+Nagrań Skryba nie wysyła do żadnej z tych firm, dlatego dyktowanie wymaga osobnego
 programu. Bez niego nadal można dyktować klawiaturą telefonu — tekst trafia
 wtedy prosto do edytora.
 

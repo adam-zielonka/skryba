@@ -1,5 +1,5 @@
 /**
- * Którym modelem Claude i z jak głębokim namysłem Skryba wykonuje swoje zadania.
+ * Którym modelem i z jak głębokim namysłem Skryba wykonuje swoje zadania.
  * Autor ustawia to raz dla wszystkich zadań albo osobno dla każdej grupy; bez ustawień
  * działa model z konfiguracji serwera i namysł dobrany do zadania.
  */
@@ -20,6 +20,22 @@ export const AI_EFFORT_LABEL: Record<AiEffort, string> = {
   max: "Najgłębsze",
 };
 
+/** Firmy, do których serwer potrafi wysłać prośbę; każda potrzebuje własnego klucza. */
+export const AI_PROVIDERS = ["anthropic", "openai"] as const;
+export type AiProvider = (typeof AI_PROVIDERS)[number];
+
+/** `company`: komu trafia tekst; `assistant`: jak nazywają go zdania w aplikacji (nieodmienne: „do Claude”, „GPT czyta”). */
+export const AI_PROVIDER_META: Record<AiProvider, { company: string; assistant: string; defaultModel: string }> = {
+  anthropic: { company: "Anthropic", assistant: "Claude", defaultModel: "claude-opus-5-6" },
+  openai: { company: "OpenAI", assistant: "GPT", defaultModel: "gpt-6.2-sol" },
+};
+
+/**
+ * Czyj jest model. Decyduje nazwa, nie lista: model domyślny z konfiguracji serwera może być spoza niej.
+ * Nazwa, która nic nie mówi, zostaje przy Claude, jak zanim doszły modele OpenAI.
+ */
+export const aiProviderOf = (model: string): AiProvider => (/^(gpt-|chatgpt-|o\d|ft:)/.test(model) ? "openai" : "anthropic");
+
 export interface AiModel {
   id: string;
   name: string;
@@ -27,12 +43,16 @@ export interface AiModel {
   note: string;
 }
 
-/** Modele do wyboru, od najtańszego do najmocniejszego. */
+/** Modele do wyboru, u każdej firmy od najtańszego do najmocniejszego. */
 export const AI_MODELS: readonly AiModel[] = [
-  { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", note: "najszybszy i wielokrotnie tańszy od pozostałych" },
+  { id: "claude-haiku-5-5", name: "Claude Haiku 5.5", note: "najszybszy i wielokrotnie tańszy od pozostałych modeli Claude" },
   { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6", note: "szybki, o połowę tańszy od Opusa" },
   { id: "claude-opus-5-6", name: "Claude Opus 5.6", note: "wyważony: dobra jakość przy umiarkowanej cenie" },
-  { id: "claude-fable-5-2", name: "Claude Fable 5.2", note: "najmocniejszy, dwa razy droższy od Opusa" },
+  { id: "claude-fable-5-2", name: "Claude Fable 5.2", note: "najmocniejszy Claude, dwa razy droższy od Opusa" },
+  { id: "gpt-6-luna", name: "GPT-6 Luna", note: "najtańszy model OpenAI, do prostych zadań" },
+  { id: "gpt-6.1-terra", name: "GPT-6.1 Terra", note: "szybki, o połowę tańszy od Sol" },
+  { id: "gpt-6.2-sol", name: "GPT-6.2 Sol", note: "wyważony model OpenAI do codziennej pracy" },
+  { id: "gpt-6.3-astra", name: "GPT-6.3 Astra", note: "najmocniejszy model OpenAI, cztery razy droższy od Sol" },
 ];
 
 /**
@@ -77,23 +97,23 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 
 function choiceError(value: unknown): string | null {
   if (!isRecord(value)) return "Zły zapis wyboru modelu.";
-  if (value.model !== undefined && !isModel(value.model)) return "Skryba nie zna takiego modelu Claude.";
+  if (value.model !== undefined && !isModel(value.model)) return "Skryba nie zna takiego modelu.";
   if (value.effort !== undefined && !isEffort(value.effort)) return "Nieznana głębokość rozumowania.";
   return null;
 }
 
 /** Powód odrzucenia ustawień albo null, gdy są poprawne. */
 export function aiPrefsError(value: unknown): string | null {
-  if (!isRecord(value)) return "Złe ustawienia Claude.";
-  if (value.perTask !== undefined && typeof value.perTask !== "boolean") return "Złe ustawienia Claude.";
+  if (!isRecord(value)) return "Złe ustawienia AI.";
+  if (value.perTask !== undefined && typeof value.perTask !== "boolean") return "Złe ustawienia AI.";
   if (value.all !== undefined) {
     const reason = choiceError(value.all);
     if (reason) return reason;
   }
   if (value.tasks !== undefined) {
-    if (!isRecord(value.tasks)) return "Złe ustawienia Claude.";
+    if (!isRecord(value.tasks)) return "Złe ustawienia AI.";
     for (const [task, choice] of Object.entries(value.tasks)) {
-      if (!(AI_TASKS as readonly string[]).includes(task)) return "Nieznane zadanie Claude.";
+      if (!(AI_TASKS as readonly string[]).includes(task)) return "Nieznane zadanie AI.";
       const reason = choiceError(choice);
       if (reason) return reason;
     }
@@ -127,7 +147,8 @@ export function cleanAiPrefs(value: AiPrefs): AiPrefs {
 /**
  * Model i namysł dla jednego zadania. Model, którego ta wersja nie zna (wybrany w nowszej),
  * ustępuje domyślnemu z serwera — zadanie ma się wykonać, a nie odbić od nazwy. Model zastąpiony
- * nowszym wydaniem ustępuje następcy.
+ * nowszym wydaniem ustępuje następcy. Model firmy, której klucza serwer nie ma, zostaje: zastąpienie go
+ * wysłałoby teksty do innej firmy, niż wybrał autor, więc zadanie kończy się wtedy błędem.
  */
 export function aiChoice(prefs: AiPrefs | undefined, task: AiTask, defaultModel: string): { model: string; effort: AiEffort } {
   const choice = (prefs?.perTask ? prefs.tasks?.[task] : prefs?.all) ?? {};

@@ -39,7 +39,7 @@ export function csv(rows: CsvCell[][]): string {
 }
 
 /** Nagłówki źródeł takie same jak nazwy w panelu „Skąd przyszły słowa”. */
-const SOURCE_HEAD: Record<WordSource, string> = { editor: "Pisane w edytorze", capture: "Z zapisków i dyktowania", import: "Z importu", ai: "Poprawki Claude" };
+const SOURCE_HEAD: Record<WordSource, string> = { editor: "Pisane w edytorze", capture: "Z zapisków i dyktowania", import: "Z importu", ai: "Poprawki AI" };
 
 /**
  * Pisanie dzień po dniu w wybranym zakresie i z wybranymi filtrami: każdy dzień zakresu ma wiersz, także

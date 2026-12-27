@@ -73,7 +73,7 @@ const words = (count: number) => Array.from({ length: count }, (_, i) => `słowo
 const used = (at: string, kind: string, model: string, costUsd: number, inputTokens = 1000, outputTokens = 200) =>
   draft("ai.used", { kind, model, inputTokens, outputTokens, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd }, "serwer", at);
 
-const HEAD = "Data;Słowa;Pisane w edytorze;Z zapisków i dyktowania;Z importu;Poprawki Claude;Zapisy;Czas pisania (min)";
+const HEAD = "Data;Słowa;Pisane w edytorze;Z zapisków i dyktowania;Z importu;Poprawki AI;Zapisy;Czas pisania (min)";
 
 function library() {
   const server = fakeServer();
@@ -237,9 +237,9 @@ test("statystyki: pusta biblioteka nie daje pliku z samymi zerami", async () => 
   expect(scope("csv-writing")).toBe("W tym okresie nic nie powstało, więc plik miałby same zera.");
   expect(save("csv-writing").disabled).toBe(true);
 
-  await click(button("Claude"));
+  await click(button("AI"));
   await until(() => panel("csv-claude") !== null, "panel pliku ze zużyciem");
-  expect(scope("csv-claude")).toBe("W tym okresie Claude nie był używany, więc plik byłby pusty.");
+  expect(scope("csv-claude")).toBe("W tym okresie pomoc AI nie była używana, więc plik byłby pusty.");
   expect(save("csv-claude").disabled).toBe(true);
   expect(saveFile).not.toHaveBeenCalled();
 
@@ -264,14 +264,14 @@ test("statystyki Claude: plik CSV ze zużyciem ma wiersz na dzień, rodzaj pomoc
     used("2026-03-03T23:30:00.000Z", "zdjęcie", "claude-opus-5-6", 1.25, 40_000, 2500),
   );
   await openStats(server);
-  await click(button("Claude"));
+  await click(button("AI"));
   await until(() => panel("csv-claude") !== null, "panel pliku ze zużyciem");
   expect(panel("csv-writing")).toBeNull();
   expect(scope("csv-claude")).toBe("Zakres pliku: 30 dni, od 3 lutego 2026 do 4 marca 2026. Dni bez zapytań nie mają wierszy.");
 
   await click(save("csv-claude"));
   let file = await last();
-  expect(file.name).toBe("skryba-claude-2026-02-03_2026-03-04.csv");
+  expect(file.name).toBe("skryba-ai-2026-02-03_2026-03-04.csv");
   expect(file.type).toBe("text/csv;charset=utf-8");
   expect(file.head).toEqual([0xef, 0xbb, 0xbf]);
   expect(file.lines).toEqual([
@@ -280,7 +280,7 @@ test("statystyki Claude: plik CSV ze zużyciem ma wiersz na dzień, rodzaj pomoc
     "2026-03-02;słownik;claude-haiku-5-5;1;120;30;0,0004",
     "2026-03-04;zdjęcie;claude-opus-5-6;1;40000;2500;1,25",
   ]);
-  expect(notice()).toBe("Zużycie Claude (3 wiersze) w pliku skryba-claude-2026-02-03_2026-03-04.csv.");
+  expect(notice()).toBe("Zużycie AI (3 wiersze) w pliku skryba-ai-2026-02-03_2026-03-04.csv.");
 
   // Cała historia zaczyna się w pierwszym miesiącu z zapytaniem.
   await click(button("Całość"));
@@ -288,10 +288,10 @@ test("statystyki Claude: plik CSV ze zużyciem ma wiersz na dzień, rodzaj pomoc
   expect(scope("csv-claude")).toBe("Zakres pliku: 63 dni, od 1 stycznia 2026 do 4 marca 2026. Dni bez zapytań nie mają wierszy.");
   await click(save("csv-claude"));
   file = await last();
-  expect(file.name).toBe("skryba-claude-2026-01-01_2026-03-04.csv");
+  expect(file.name).toBe("skryba-ai-2026-01-01_2026-03-04.csv");
   expect(file.lines[1]).toBe("2026-01-10;pytanie;claude-opus-5-6;1;9000;1200;0,4");
   expect(file.lines.length).toBe(5);
-  expect(notice()).toBe("Zużycie Claude (4 wiersze) w pliku skryba-claude-2026-01-01_2026-03-04.csv.");
+  expect(notice()).toBe("Zużycie AI (4 wiersze) w pliku skryba-ai-2026-01-01_2026-03-04.csv.");
 
   // Zapytanie, które przyszło, gdy widok był otwarty, jest w następnym pliku.
   await server.remote(used("2026-03-04T08:00:00.000Z", "zdjęcie", "claude-opus-5-6", 0.75, 20_000, 1000));

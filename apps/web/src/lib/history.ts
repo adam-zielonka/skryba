@@ -46,7 +46,7 @@ const ORIGIN_LABEL: Record<Origin, string> = {
   editor: "pisanie",
   import: "import",
   capture: "z zapisku",
-  ai: "poprawki Claude",
+  ai: "poprawki AI",
   restore: "przywrócenie",
   move: "przeniesienie",
 };
@@ -56,7 +56,7 @@ const ORIGIN_LABEL: Record<Origin, string> = {
  * a nie poprawki przyjęte w edytorze: `first` mówi, że to wersja, od której tekst się zaczął.
  */
 export function originLabel(origin: Origin, first = false): string {
-  return first && origin === "ai" ? "odpowiedź Claude" : ORIGIN_LABEL[origin];
+  return first && origin === "ai" ? "odpowiedź AI" : ORIGIN_LABEL[origin];
 }
 
 /** Wersja, od której tekst się zaczął: ta o najniższym numerze zdarzenia, bez względu na zegary urządzeń. */

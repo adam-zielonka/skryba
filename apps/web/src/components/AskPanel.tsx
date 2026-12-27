@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Textarea } from "@/components/ui/textarea";
 import { useHold } from "../lib/busy.ts";
+import { assistantName } from "../lib/assistant.ts";
 import { type KeepTarget, askedAbout } from "../lib/keep.ts";
 import { shortcut } from "../lib/platform.ts";
 import { type Notice, sync } from "../sync.ts";
@@ -21,6 +22,8 @@ export interface AskTurn extends Exchange {
   changed: boolean;
   /** Odpowiedź nie uwzględnia wcześniejszej rozmowy: serwer jest sprzed dopytań i jej nie przekazał. */
   alone: boolean;
+  /** Czyj model odpowiedział: „Claude” albo „GPT”. */
+  by: string;
   /** Tekst, który autor założył z tej odpowiedzi. */
   noteId?: string;
 }
@@ -46,7 +49,7 @@ export interface AskTalk {
   kept(turnId: number, noteId: string): void;
 }
 
-const EMPTY_ANSWER = "Claude nie dał odpowiedzi na to pytanie. Spróbuj zadać je inaczej.";
+const emptyAnswer = (by: string) => `${by} nie dał odpowiedzi na to pytanie. Spróbuj zadać je inaczej.`;
 
 /** Jak skończyło się pytanie: odpowiedzią (i tym, ile wcześniejszej rozmowy Claude dostał) albo błędem. */
 type Outcome = { answer: string; heard: number } | { error: string };
@@ -102,13 +105,14 @@ export function useAskTalk(workId: string, currentText: () => string, shown: boo
     // Do Claude idzie tyle wcześniejszej rozmowy, ile mieści się w limicie; serwer liczy to samo po swojemu.
     const earlier = conversationWindow(turns).kept.map(({ question, answer }) => ({ question, answer }));
     const changed = answeredText !== null && answeredText !== text;
+    const by = assistantName("ask");
     setPending(question);
     setFailed(null);
     setDraft("");
     void sync()
       .backend.ask(workId, text, question, earlier)
       .then<Outcome, Outcome>(
-        (result) => (result.answer.trim() ? { answer: result.answer.trim(), heard: result.earlier ?? 0 } : { error: EMPTY_ANSWER }),
+        (result) => (result.answer.trim() ? { answer: result.answer.trim(), heard: result.earlier ?? 0 } : { error: emptyAnswer(by) }),
         (error: unknown) => ({ error: errorMessage(error) }),
       )
       .then((outcome) => {
@@ -120,11 +124,11 @@ export function useAskTalk(workId: string, currentText: () => string, shown: boo
           // Pytanie wraca do pola, chyba że autor zaczął już pisać następne.
           setDraft((typed) => (typed.trim() ? typed : question));
         } else {
-          setTurns((list) => [...list, { id: nextId.current++, question, answer: outcome.answer, changed, alone: earlier.length > 0 && outcome.heard === 0 }]);
+          setTurns((list) => [...list, { id: nextId.current++, question, answer: outcome.answer, changed, alone: earlier.length > 0 && outcome.heard === 0, by }]);
           setAnsweredText(text);
         }
         if (view.current.shown) return;
-        tell({ text: "error" in outcome ? "Pytanie o ten tekst zostało bez odpowiedzi." : "Claude odpowiedział na pytanie o ten tekst.", action: { label: "Pokaż", run: () => view.current.show() } });
+        tell({ text: "error" in outcome ? "Pytanie o ten tekst zostało bez odpowiedzi." : `${by} odpowiedział na pytanie o ten tekst.`, action: { label: "Pokaż", run: () => view.current.show() } });
       });
   }, [draft, pending, turns, answeredText, workId, currentText, dropNotice, tell]);
 
@@ -152,7 +156,7 @@ export function useAskTalk(workId: string, currentText: () => string, shown: boo
 
 /** `keepTarget` to zbiór, w którym staje notatka z odpowiedzi: książka albo teczka tekstu; przy wpisie dziennika autor wybiera sam. */
 export function AskPanel({ work, editor, talk, keepTarget, onClose }: PanelProps & { talk: AskTalk; keepTarget: KeepTarget | null }) {
-  const blocked = useAiBlocked();
+  const blocked = useAiBlocked("ask");
   // Uwaga o zmienionym tekście ma się pojawić, gdy tylko autor coś w nim zmieni.
   useEditorTick(editor);
   const { turns, pending, failed } = talk;
@@ -180,7 +184,7 @@ export function AskPanel({ work, editor, talk, keepTarget, onClose }: PanelProps
         if (!blocked) talk.ask();
       }}
     >
-      {stale && <p className="text-xs leading-relaxed text-muted-foreground">Tekst zmienił się od ostatniej odpowiedzi. Z następnym pytaniem Claude dostanie go w obecnej postaci.</p>}
+      {stale && <p className="text-xs leading-relaxed text-muted-foreground">Tekst zmienił się od ostatniej odpowiedzi. Z następnym pytaniem {assistantName("ask")} dostanie go w obecnej postaci.</p>}
       <Textarea
         rows={2}
         className="max-h-40 resize-none overflow-y-auto"
@@ -204,7 +208,7 @@ export function AskPanel({ work, editor, talk, keepTarget, onClose }: PanelProps
           <span className="flex-1" />
           <Kbd className="pointer-coarse:hidden">{shortcut("Enter")}</Kbd>
           <Button type="submit" disabled={pending !== null || !talk.draft.trim()}>
-            <MessageCircleQuestion data-icon="inline-start" /> {turns.length > 0 ? "Dopytaj" : "Zapytaj Claude"}
+            <MessageCircleQuestion data-icon="inline-start" /> {turns.length > 0 ? "Dopytaj" : `Zapytaj ${assistantName("ask")}`}
           </Button>
         </div>
       )}
@@ -215,13 +219,13 @@ export function AskPanel({ work, editor, talk, keepTarget, onClose }: PanelProps
     <Panel title="Zapytaj o tekst" onClose={onClose} footer={footer}>
       {turns.length === 0 && pending === null && (
         <Hint>
-          Zadaj Claude pytanie o ten tekst: o postać, tempo, zakończenie, o to, co czytelnik zrozumie z danej sceny. Po odpowiedzi możesz dopytywać: Claude dostaje wtedy także wcześniejsze pytania i
+          Zadaj {assistantName("ask")} pytanie o ten tekst: o postać, tempo, zakończenie, o to, co czytelnik zrozumie z danej sceny. Po odpowiedzi możesz dopytywać: {assistantName("ask")} dostaje wtedy także wcześniejsze pytania i
           odpowiedzi z tej rozmowy. Rozmowa trwa, dopóki tekst jest otwarty; odpowiedź, do której chcesz wrócić, zachowaj jako notatkę.
         </Hint>
       )}
       {talk.canRestore && turns.length === 0 && pending === null && (
         <div className="flex flex-col items-start gap-2">
-          <Hint>Zaczynasz od nowa: poprzedniej rozmowy Claude już nie dostanie.</Hint>
+          <Hint>Zaczynasz od nowa: poprzedniej rozmowy {assistantName("ask")} już nie dostanie.</Hint>
           <Button type="button" variant="outline" onClick={talk.restore}>
             <Undo2 data-icon="inline-start" /> Przywróć rozmowę
           </Button>
@@ -234,18 +238,18 @@ export function AskPanel({ work, editor, talk, keepTarget, onClose }: PanelProps
               <li key={turn.id} ref={index === turns.length - 1 && pending === null ? newest : undefined} className="scroll-mt-1 space-y-2" data-testid="ask-turn">
                 {index === sent.dropped && index > 0 && (
                   <p className="border-t pt-3 text-xs leading-relaxed text-muted-foreground" data-testid="ask-cut">
-                    Rozmowa jest długa: tego, co powyżej, Claude nie dostanie już z następnym pytaniem. Jeśli zmieniasz wątek, zacznij nową rozmowę.
+                    Rozmowa jest długa: tego, co powyżej, {assistantName("ask")} nie dostanie już z następnym pytaniem. Jeśli zmieniasz wątek, zacznij nową rozmowę.
                   </p>
                 )}
                 {turn.changed && <p className="text-xs text-muted-foreground">Przed tym pytaniem tekst się zmienił.</p>}
                 <p className="rounded-lg bg-secondary px-3 py-2 text-sm font-medium wrap-anywhere whitespace-pre-wrap">{turn.question}</p>
                 <Answer text={turn.answer} />
-                {index === turns.length - 1 && sent.clipped && <p className="text-xs leading-relaxed text-muted-foreground">Ta odpowiedź jest bardzo długa: z następnym pytaniem Claude dostanie tylko jej początek.</p>}
+                {index === turns.length - 1 && sent.clipped && <p className="text-xs leading-relaxed text-muted-foreground">Ta odpowiedź jest bardzo długa: z następnym pytaniem {assistantName("ask")} dostanie tylko jej początek.</p>}
                 {turn.alone && <p className="text-xs leading-relaxed text-muted-foreground">Ta odpowiedź nie uwzględnia wcześniejszej rozmowy: serwer działa w starszej wersji, która nie zna dopytań.</p>}
                 <KeepAnswer
                   noteId={turn.noteId}
                   target={keepTarget}
-                  answer={() => ({ question: turn.question, answer: turn.answer, asked: askedAbout(work) })}
+                  answer={() => ({ question: turn.question, answer: turn.answer, by: turn.by, asked: askedAbout(work) })}
                   onKept={(noteId) => talk.kept(turn.id, noteId)}
                 />
               </li>
@@ -253,7 +257,7 @@ export function AskPanel({ work, editor, talk, keepTarget, onClose }: PanelProps
             {pending !== null && (
               <li ref={newest} className="scroll-mt-1 space-y-2">
                 <p className="rounded-lg bg-secondary px-3 py-2 text-sm font-medium wrap-anywhere whitespace-pre-wrap">{pending}</p>
-                <Spinner label="Claude odpowiada…" />
+                <Spinner label={`${assistantName("ask")} odpowiada…`} />
               </li>
             )}
           </ol>

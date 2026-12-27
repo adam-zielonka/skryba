@@ -10,6 +10,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useMedia, useNarrow } from "@/hooks/use-media";
 import { cn } from "@/lib/utils";
 import { useAiBlocked } from "../components/AiPanels.tsx";
+import { assistantName } from "../lib/assistant.ts";
 import { BudgetNote } from "../components/budget.tsx";
 import { LibraryTalkCard } from "../components/LibraryTalk.tsx";
 import { Overlay } from "../components/Overlay.tsx";
@@ -125,7 +126,7 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
   const list = useRef<HTMLUListElement>(null);
   /** Ostatnie zapytanie zapisane w adresie przez ten widok; inne oznacza nawigację przeglądarki. */
   const written = useRef(initial);
-  const blocked = useAiBlocked();
+  const blocked = useAiBlocked("library");
 
   useEffect(() => {
     const timer = setTimeout(() => input.current?.focus(), 0);
@@ -307,8 +308,8 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
                 className="shrink-0 text-primary md:hidden"
                 onClick={ask}
                 disabled={!query.trim() || Boolean(blocked) || talk.pending !== null}
-                aria-label="Zapytaj Claude"
-                title={blocked ?? "Claude odpowie na podstawie fragmentów znalezionych w bibliotece"}
+                aria-label={`Zapytaj ${assistantName("library")}`}
+                title={blocked ?? `${assistantName("library")} odpowie na podstawie fragmentów znalezionych w bibliotece`}
               >
                 <Sparkles />
               </Button>
@@ -364,8 +365,8 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
                 Też w koszu
               </Button>
               <span className="flex-1" />
-              <Button variant="outline" size="sm" onClick={ask} disabled={!query.trim() || Boolean(blocked) || talk.pending !== null} title={blocked ?? "Claude odpowie na podstawie fragmentów znalezionych w bibliotece"} className="shrink-0 max-md:hidden">
-                <Sparkles data-icon="inline-start" /> Zapytaj Claude
+              <Button variant="outline" size="sm" onClick={ask} disabled={!query.trim() || Boolean(blocked) || talk.pending !== null} title={blocked ?? `${assistantName("library")} odpowie na podstawie fragmentów znalezionych w bibliotece`} className="shrink-0 max-md:hidden">
+                <Sparkles data-icon="inline-start" /> Zapytaj {assistantName("library")}
               </Button>
             </div>
             {/* Przy przycisku „Zapytaj Claude”, zanim pytanie wyjdzie; wyszukiwanie na urządzeniu nic nie kosztuje. */}
@@ -435,12 +436,12 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
                   </section>
                   <section className="flex max-w-prose flex-col gap-1.5">
                     <h2 className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
-                      <Sparkles className="size-3.5" aria-hidden /> Zapytaj Claude
+                      <Sparkles className="size-3.5" aria-hidden /> Zapytaj {assistantName("library")}
                     </h2>
                     <p className="text-sm text-muted-foreground">
-                      Gdy pamiętasz sens, a nie słowa, wpisz pytanie zwykłym zdaniem, na przykład „w którym wpisie była burza nad morzem?”. Claude dobierze słowa do
+                      Gdy pamiętasz sens, a nie słowa, wpisz pytanie zwykłym zdaniem, na przykład „w którym wpisie była burza nad morzem?”. {assistantName("library")} dobierze słowa do
                       szukania, przeczyta znalezione fragmenty i odpowie, wskazując miejsca w tekstach. Pod odpowiedzią możesz dopytać albo zachować ją jako
-                      notatkę. Do Claude idzie pytanie i te fragmenty, a z dopytaniem także wcześniejsza część rozmowy; nigdy cała biblioteka. Samo wyszukiwanie
+                      notatkę. Do {assistantName("library")} idzie pytanie i te fragmenty, a z dopytaniem także wcześniejsza część rozmowy; nigdy cała biblioteka. Samo wyszukiwanie
                       działa na tym urządzeniu i niczego nie wysyła.
                     </p>
                   </section>
@@ -469,7 +470,7 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
                   )}
                   {out.total === 0 && (
                     <div className="flex max-w-prose flex-col gap-2 px-3 py-2 text-sm text-muted-foreground md:px-5">
-                      <p>Spróbuj innego słowa albo mniej słów naraz. Jeśli pamiętasz tylko sens, a nie słowa, zapytaj Claude zwykłym zdaniem.</p>
+                      <p>Spróbuj innego słowa albo mniej słów naraz. Jeśli pamiętasz tylko sens, a nie słowa, zapytaj {assistantName("library")} zwykłym zdaniem.</p>
                       {(kind !== "all" || shelf) && (
                         <Button
                           variant="outline"
@@ -575,7 +576,7 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
                 </span>
                 <span className="flex items-center gap-1">
                   <Kbd>Ctrl</Kbd>
-                  <Kbd>Enter</Kbd> zapytaj Claude
+                  <Kbd>Enter</Kbd> zapytaj {assistantName("library")}
                 </span>
               </p>
             )}

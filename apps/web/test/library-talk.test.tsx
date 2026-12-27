@@ -228,7 +228,7 @@ test("zamknięta rozmowa znika z okna i wraca z komunikatu; odpowiedź, która p
 
   await click(button("Zamknij odpowiedź", card() as HTMLElement));
   expect(card()).toBeNull();
-  expect(notice()?.textContent).toContain("Rozmowa z Claude zamknięta.");
+  expect(notice()?.textContent).toContain("Rozmowa z biblioteką zamknięta.");
   await click(button("Przywróć", notice() as HTMLElement));
   await until(() => turns().length === 1, "przywrócona rozmowa");
 
@@ -379,7 +379,7 @@ test("odpowiedź z biblioteki staje się notatką ze źródłami w wybranym zbio
   await dopytaj("A co już o tym wiadomo?");
   await calls[1]?.reply("Jest o tym zachowana odpowiedź.", [{ workId: note.id, title: note.title, shelf: "Wypisy", date: null, quote: "", at: 0 }, A]);
   await until(() => turns().length === 2, "druga odpowiedź");
-  expect([...(turns()[1]?.querySelectorAll("ol button") ?? [])].map((b) => b.textContent)).toEqual(["Kto czeka na górze? · Wypisy · zachowana odpowiedź Claude", "Schody · Powieść„licząc stopnie”"]);
+  expect([...(turns()[1]?.querySelectorAll("ol button") ?? [])].map((b) => b.textContent)).toEqual(["Kto czeka na górze? · Wypisy · zachowana odpowiedź AI", "Schody · Powieść„licząc stopnie”"]);
 
   // Serwer dostaje nowy tekst oznaczony jako słowa Claude; statystyki pisania go nie liczą.
   await settled();

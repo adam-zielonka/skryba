@@ -280,7 +280,7 @@ export const SHORTCUTS: ShortcutGroup[] = [
     rows: [
       { id: "search-pick", label: "Następny albo poprzedni wynik", keys: [{ key: "↓" }, { key: "↑" }] },
       { id: "search-open", label: "Otwórz wybrany wynik", keys: [{ key: "Enter" }] },
-      { id: "search-ask", label: "Zapytaj Claude o całą bibliotekę", keys: [{ mod: true, key: "Enter" }], note: "Gdy serwer ma Claude." },
+      { id: "search-ask", label: "Zapytaj AI o całą bibliotekę", keys: [{ mod: true, key: "Enter" }], note: "Gdy serwer ma klucz API." },
     ],
   },
   {

@@ -5,6 +5,7 @@ import { Switch } from "@/components/ui/switch";
 import { useNarrow } from "@/hooks/use-media";
 import { plural } from "../lib/history.ts";
 import { rotateImage, sha256Hex, shrinkImage } from "../lib/media.ts";
+import { aiMissing, assistantName } from "../lib/assistant.ts";
 import { sync, useSync } from "../sync.ts";
 import { ErrorNote, Hint, Spinner, errorMessage } from "./ui.tsx";
 
@@ -261,8 +262,8 @@ export function PhotoCapture({
         else add(event.dataTransfer.files);
       }}
     >
-      {pages.length === 0 && <Hint>Sfotografuj kartki po kolei albo wybierz całą serię z galerii. Claude przepisze pismo na tekst, a zdjęcia zostaną przy zapisku, żebyś mógł porównać.</Hint>}
-      {info && !info.ai.available && <Hint>Na serwerze nie ma teraz klucza API, więc zdjęcia zostaną zachowane, a przepisanie poczeka.</Hint>}
+      {pages.length === 0 && <Hint>Sfotografuj kartki po kolei albo wybierz całą serię z galerii. {assistantName("photo")} przepisze pismo na tekst, a zdjęcia zostaną przy zapisku, żebyś mógł porównać.</Hint>}
+      {info && aiMissing("photo") && <Hint>Na serwerze nie ma teraz klucza API do modelu, który czyta zdjęcia, więc zostaną zachowane, a przepisanie poczeka.</Hint>}
 
       {groups.map((group, g) => (
         <section key={group[0]?.ref.sha} className="space-y-1.5" aria-label={`Zapisek ${g + 1}`}>

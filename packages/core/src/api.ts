@@ -1,3 +1,4 @@
+import type { AiProvider } from "./assistant.ts";
 import type { AnyDraftEvent, Origin, StoredEvent } from "./events.ts";
 import type { ContextSummary } from "./preceding.ts";
 import type { Library } from "./state.ts";
@@ -13,7 +14,11 @@ export interface Snapshot {
 export interface ServerInfo {
   /** Adres e-mail z Cloudflare Access albo "lokalnie" w trybie deweloperskim. */
   user: string;
-  ai: { available: boolean; model: string };
+  /**
+   * `model` to model domyślny, `providers` — firmy, do których serwer ma klucz. Serwer sprzed modeli OpenAI
+   * nie podaje `providers`: ma wtedy najwyżej klucz Anthropic.
+   */
+  ai: { available: boolean; model: string; providers?: readonly AiProvider[] };
   transcription: { available: boolean; engine: string };
 }
 

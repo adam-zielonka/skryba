@@ -46,6 +46,8 @@ import {
   type StorageReport,
   aiBudget,
   aiChoice,
+  type AiProvider,
+  aiProviderOf,
   aiStats,
   cleanAiPrefs,
   countWords,
@@ -74,6 +76,7 @@ import { formatCount } from "../components/charts.tsx";
 import { KIND_ICON, ShelfMenuButton } from "../components/shelf.tsx";
 import { deviceName, setDeviceName } from "../device.ts";
 import { act, today } from "../lib/actions.ts";
+import { modelName, serverProviders } from "../lib/assistant.ts";
 import { markBudgetTold } from "../lib/budget.ts";
 import { formatBytes } from "../lib/bytes.ts";
 import { saveFile } from "../lib/download.ts";
@@ -107,7 +110,7 @@ const SECTIONS: SectionMeta[] = [
   { id: "pisanie", label: "Pisanie", icon: Type, group: "Aplikacja", keywords: "krój pisma czcionka font rozmiar tekstu szerokość kolumny interlinia pisownia typografia cudzysłowy myślnik pauza wielokropek dzienny tygodniowy miesięczny cel słów dni wolne weekend seria ściąga markdown skróty klawiszowe klawiatura pomoc nagłówek kursywa pogrubienie lista cytat" },
   { id: "urzadzenie", label: "To urządzenie", icon: MonitorSmartphone, group: "Aplikacja", keywords: "nazwa urządzenia synchronizacja połączenie niewysłane zmiany offline historia wersji bez sieci miejsce wyczyść wyniki korekta spójność" },
   { id: "biblioteka", label: "Biblioteka", icon: LibraryBig, group: "Warsztat", keywords: "zbiory książki dzienniki teczki liczba tekstów słów rodzaj zbioru kopia zapasowa pobierz bibliotekę eksport import wgraj pliki archiwum zip markdown word docx miejsce na dysku zajętość rozmiar bazy zdjęcia nagrania załączniki" },
-  { id: "claude", label: "Claude i dyktowanie", icon: Sparkles, group: "Warsztat", keywords: "claude api klucz model rozumowanie namysł haiku sonnet opus fable korekta słownik spójność zdjęcia przepisywanie nagrań whisper zużycie koszt próg wydatków budżet limit kosztów dolary ostrzeżenie logowanie konto" },
+  { id: "claude", label: "AI i dyktowanie", icon: Sparkles, group: "Warsztat", keywords: "claude gpt openai anthropic ai api klucz model rozumowanie namysł haiku sonnet opus fable korekta słownik spójność zdjęcia przepisywanie nagrań whisper zużycie koszt próg wydatków budżet limit kosztów dolary ostrzeżenie logowanie konto" },
   { id: "kosz", label: "Kosz", icon: Trash, group: "Warsztat", keywords: "usunięte teksty odrzucone zapiski zebrane przywróć" },
   { id: "o-projekcie", label: "O projekcie", icon: Info, group: "Skryba", keywords: "wersja aktualizacja aktualizacje sprawdź nowa wersja prywatność serwer licencja licencje snowball wolne oprogramowanie kod źródłowy github historia zmian błąd pomysł wersja pokazowa" },
 ];
@@ -549,7 +552,7 @@ function Writing({ library }: { library: Library }) {
           onChange={(width) => setPrefs({ width })}
         />
         <SliderRow title="Interlinia" value={prefs.leading} limits={LIMITS.leading} step={0.05} format={(v) => v.toFixed(2).replace(".", ",")} onChange={(leading) => setPrefs({ leading: Math.round(leading * 100) / 100 })} />
-        <Row title="Podkreślanie błędów przez przeglądarkę" hint="Słownik przeglądarki albo telefonu. Korekta Claude działa niezależnie od tego.">
+        <Row title="Podkreślanie błędów przez przeglądarkę" hint="Słownik przeglądarki albo telefonu. Korekta AI działa niezależnie od tego.">
           <Switch checked={prefs.spellcheck} onCheckedChange={(spellcheck) => setPrefs({ spellcheck })} aria-label="Podkreślanie błędów przez przeglądarkę" />
         </Row>
         <Row
@@ -717,8 +720,8 @@ function KeptResultsRow() {
   return (
     <Row
       title="Wyniki korekty i spójności"
-      hint={`To, co Claude odpowiedział o tekście, zostaje na tym urządzeniu, żeby wrócić do tego bez drugiego zapytania. Po jednym, ostatnim wyniku na tekst; najstarsze ustępują miejsca same.${where}`}
-      status={sure && count > 0 ? "Wyników nie ma nigdzie indziej: nowy to nowe zapytanie do Claude. Naciśnij jeszcze raz, żeby je usunąć." : ""}
+      hint={`To, co AI odpowiedziało o tekście, zostaje na tym urządzeniu, żeby wrócić do tego bez drugiego zapytania. Po jednym, ostatnim wyniku na tekst; najstarsze ustępują miejsca same.${where}`}
+      status={sure && count > 0 ? "Wyników nie ma nigdzie indziej: nowy to nowe, płatne zapytanie. Naciśnij jeszcze raz, żeby je usunąć." : ""}
     >
       <span className="text-sm font-medium tabular-nums">{plural(count, "wynik", "wyniki", "wyników")}</span>
       <Button
@@ -991,7 +994,7 @@ function Claude({ library }: { library: Library }) {
   const budget = useMemo(() => aiBudget(library, now), [library, now]);
   if (!info) {
     return (
-      <Group title="Claude i dyktowanie">
+      <Group title="AI i dyktowanie">
         <Row title="Brak połączenia" hint="Informacje o serwerze pojawią się po połączeniu." />
       </Group>
     );
@@ -999,18 +1002,18 @@ function Claude({ library }: { library: Library }) {
   return (
     <>
       <Group title="Pomoc w pisaniu">
-        <Row title="Korekta, słownik, spójność, zdjęcia rękopisów" hint={info.ai.available ? modelSummary(library.prefs.ai, info.ai.model) : "Wyłączone: na serwerze nie ma klucza API Anthropic."}>
+        <Row title="Korekta, słownik, spójność, zdjęcia rękopisów" hint={info.ai.available ? modelSummary(library.prefs.ai, info.ai.model) : "Wyłączone: na serwerze nie ma klucza API Anthropic ani OpenAI."}>
           <Status on={info.ai.available} />
         </Row>
         <Row title="Przepisywanie nagrań" hint={info.transcription.available ? `Silnik: ${info.transcription.engine}.` : "Nie skonfigurowano programu do przepisywania."}>
           <Status on={info.transcription.available} />
         </Row>
       </Group>
-      <AiSettings prefs={library.prefs.ai ?? {}} serverModel={info.ai.model} />
+      <AiSettings prefs={library.prefs.ai ?? {}} serverModel={info.ai.model} providers={serverProviders(info)} />
       <Group title="Zużycie">
         <Row
           title="Ten miesiąc"
-          hint="Szacunek z liczby tokenów według cennika; dokładny rachunek pokazuje konsola Anthropic."
+          hint="Szacunek z liczby tokenów według cennika; dokładny rachunek pokazuje konsola dostawcy (Anthropic albo OpenAI)."
         >
           <span className="text-sm font-medium tabular-nums">{usage.calls > 0 ? `${usd.format(usage.costUsd)} · ${plural(usage.calls, "zapytanie", "zapytania", "zapytań")}` : "jeszcze nic"}</span>
           <Button asChild variant="outline" size="sm">
@@ -1021,7 +1024,7 @@ function Claude({ library }: { library: Library }) {
         </Row>
         <Row
           title="Miesięczny próg wydatków"
-          hint="W dolarach, tak jak koszt powyżej. Przy 80% i przy 100% progu zobaczysz ostrzeżenie tutaj, w statystykach i przy narzędziach Claude. Próg tylko ostrzega: niczego nie blokuje. Puste pole go wyłącza."
+          hint="W dolarach, tak jak koszt powyżej. Przy 80% i przy 100% progu zobaczysz ostrzeżenie tutaj, w statystykach i przy narzędziach AI. Próg tylko ostrzega: niczego nie blokuje. Puste pole go wyłącza."
           status={
             budget ? (
               <span className={cn(budget.level !== "under" && "font-medium text-warn")} data-testid="budget-status" data-level={budget.level}>
@@ -1035,7 +1038,7 @@ function Claude({ library }: { library: Library }) {
         >
           <GoalInput
             money
-            label="Miesięczny próg wydatków na Claude w dolarach"
+            label="Miesięczny próg wydatków na AI w dolarach"
             saved={library.prefs.aiBudget ?? null}
             placeholder="np. 5"
             onSave={(value) => {
@@ -1055,9 +1058,7 @@ function Claude({ library }: { library: Library }) {
   );
 }
 
-const modelName = (id: string) => AI_MODELS.find((model) => model.id === id)?.name ?? id;
-
-/** Jedno zdanie o tym, czym Claude teraz pracuje: wspólny model albo wyliczenie różnych. */
+/** Jedno zdanie o tym, czym pracują teraz zadania: wspólny model albo wyliczenie różnych. */
 function modelSummary(prefs: AiPrefs | undefined, serverModel: string): string {
   const order = (id: string) => AI_MODELS.findIndex((model) => model.id === id);
   const models = [...new Set(AI_TASKS.map((task) => aiChoice(prefs, task, serverModel).model))].sort((a, b) => order(a) - order(b));
@@ -1077,19 +1078,23 @@ function knownModel(id: string | undefined): string | undefined {
 }
 
 /** Dwie listy: model i głębokość rozumowania. Pozycja „domyślnie” zostawia wybór serwerowi i zadaniu. */
-function ChoiceSelects({ label, choice, serverModel, taskEffort, onChange }: { label: string; choice: AiChoice; serverModel: string; taskEffort?: AiEffort; onChange: (next: AiChoice) => void }) {
+function ChoiceSelects({ label, choice, serverModel, providers, taskEffort, onChange }: { label: string; choice: AiChoice; serverModel: string; providers: readonly AiProvider[]; taskEffort?: AiEffort; onChange: (next: AiChoice) => void }) {
   const set = (model: string | undefined, effort: AiEffort | undefined) => onChange({ ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+  const model = knownModel(choice.model);
+  // Model firmy bez klucza na serwerze zostaje na liście tylko wtedy, gdy jest wybrany: autor ma widzieć, czemu zadanie nie działa.
+  const offered = AI_MODELS.filter((item) => providers.includes(aiProviderOf(item.id)) || item.id === model);
   return (
     <div className="flex flex-wrap gap-2 max-sm:grid max-sm:w-full max-sm:grid-cols-1">
-      <Select value={knownModel(choice.model) ?? DEFAULT_CHOICE} onValueChange={(value) => set(value === DEFAULT_CHOICE ? undefined : value, choice.effort)}>
+      <Select value={model ?? DEFAULT_CHOICE} onValueChange={(value) => set(value === DEFAULT_CHOICE ? undefined : value, choice.effort)}>
         <SelectTrigger size="sm" className="w-[11.5rem] max-sm:w-full max-sm:min-w-0" aria-label={`Model: ${label}`}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
           <SelectItem value={DEFAULT_CHOICE}>{modelName(serverModel).replace(/^Claude /, "")} (domyślny)</SelectItem>
-          {AI_MODELS.map((model) => (
-            <SelectItem key={model.id} value={model.id}>
-              {model.name}
+          {offered.map((item) => (
+            <SelectItem key={item.id} value={item.id}>
+              {item.name}
+              {!providers.includes(aiProviderOf(item.id)) && " (brak klucza)"}
             </SelectItem>
           ))}
         </SelectContent>
@@ -1111,8 +1116,8 @@ function ChoiceSelects({ label, choice, serverModel, taskEffort, onChange }: { l
   );
 }
 
-/** Którym modelem i z jakim namysłem pracuje Claude: raz dla wszystkich zadań albo osobno dla każdego. */
-function AiSettings({ prefs, serverModel }: { prefs: AiPrefs; serverModel: string }) {
+/** Którym modelem i z jakim namysłem pracują zadania: raz dla wszystkich zadań albo osobno dla każdego. */
+function AiSettings({ prefs, serverModel, providers }: { prefs: AiPrefs; serverModel: string; providers: readonly AiProvider[] }) {
   const save = (next: AiPrefs) => {
     // Ustawienia idą w całości, a jeden nieznany model odrzuca je wszystkie: taki wybór wraca
     // do domyślnego, zamiast blokować każdą inną zmianę.
@@ -1154,12 +1159,12 @@ function AiSettings({ prefs, serverModel }: { prefs: AiPrefs; serverModel: strin
       {prefs.perTask ? (
         AI_TASKS.map((task) => (
           <Row key={task} stack={mobile} title={AI_TASK_META[task].label} hint={AI_TASK_META[task].hint}>
-            <ChoiceSelects label={AI_TASK_META[task].label} choice={prefs.tasks?.[task] ?? {}} serverModel={serverModel} taskEffort={AI_TASK_META[task].effort} onChange={(choice) => setTask(task, choice)} />
+            <ChoiceSelects label={AI_TASK_META[task].label} choice={prefs.tasks?.[task] ?? {}} serverModel={serverModel} providers={providers} taskEffort={AI_TASK_META[task].effort} onChange={(choice) => setTask(task, choice)} />
           </Row>
         ))
       ) : (
         <Row stack={mobile} title="Wszystkie zadania" hint="Korekta, słownik, spójność, pytania do tekstu, zdjęcia rękopisów i porządkowanie zapisków.">
-          <ChoiceSelects label="Wszystkie zadania" choice={all} serverModel={serverModel} onChange={(choice) => save({ ...prefs, all: choice })} />
+          <ChoiceSelects label="Wszystkie zadania" choice={all} serverModel={serverModel} providers={providers} onChange={(choice) => save({ ...prefs, all: choice })} />
         </Row>
       )}
       <Row
@@ -1167,11 +1172,18 @@ function AiSettings({ prefs, serverModel }: { prefs: AiPrefs; serverModel: strin
         title="Jak wybrać"
         hint={
           <>
-            {AI_MODELS.map((model) => (
+            {AI_MODELS.filter((model) => providers.length === 0 || providers.includes(aiProviderOf(model.id))).map((model) => (
               <span key={model.id} className="block">
-                <span className="text-foreground">{model.name.replace(/^Claude /, "")}</span> — {model.note}.
+                <span className="text-foreground">{model.name}</span> — {model.note}.
               </span>
             ))}
+            <span className="mt-1.5 block">
+              {providers.length > 1
+                ? "Wybór modelu to także wybór firmy, do której idą teksty: Claude należy do Anthropic, GPT do OpenAI."
+                : providers.includes("openai")
+                  ? "Modele Claude pojawią się, gdy na serwerze będzie klucz ANTHROPIC_API_KEY."
+                  : "Modele GPT pojawią się, gdy na serwerze będzie klucz OPENAI_API_KEY."}
+            </span>
             <span className="mt-1.5 block">
               Głębsze rozumowanie daje staranniejszą odpowiedź, ale trwa dłużej i kosztuje więcej; „Najgłębsze” potrafi zająć kilka minut. Bez wyboru każde zadanie ma namysł
               dobrany do siebie: słownik szybki, spójność wnikliwy.
@@ -1395,12 +1407,16 @@ function About() {
         <Row title="Serwer" hint="Teksty zostają w bazie tego serwera." />
         {/* Opis ma zgadzać się z tym, co serwer naprawdę wysyła: trasy narzędzi w `apps/server/src/http.ts` i zapiski w `captures.ts`. */}
         <Row
-          title="Claude"
-          hint="Do Claude trafia to, co wyślesz narzędziem. Korekta, pytanie do tekstu i spójność wysyłają otwarty tekst, słownik — słowo ze zdaniem, w którym stoi. Tekst idzie cały, razem z uwagami na marginesie i przypisami. Dopytanie niesie też wcześniejsze pytania i odpowiedzi z tej samej rozmowy. Propozycja tytułu, streszczenia i etykiet wysyła otwarty tekst z jego tytułem i etykietami oraz nazwy etykiet używanych w bibliotece. Spójność dołącza inne teksty ze zbioru albo wcześniejsze rozdziały książki, gdy zaznaczysz porównanie z nimi. „Korekta i spójność” w książce wysyła wybrane rozdziały po kolei, każdy osobno, a przy spójności także te, które stoją przed nim: w całości albo, gdy się nie mieszczą, jako Twoje streszczenia. Zanim cokolwiek pójdzie, okno mówi, które to rozdziały. Część próśb niesie też kilka zdań o autorze z konfiguracji serwera. Narzędzie „Styl” liczy tekst na urządzeniu i niczego nie wysyła."
+          title="Dostawca AI"
+          hint="Prośby idą do firmy, której model wybierzesz w „AI i dyktowanie”: Claude do Anthropic, GPT do OpenAI. Gdy na serwerze nie ma klucza tej firmy, zadanie się nie wykona; Skryba nie wyśle tekstu do drugiej. OpenAI dostaje prośby z zastrzeżeniem, żeby nie zapisywać ich na koncie; dzienniki do wykrywania nadużyć może trzymać do 30 dni."
+        />
+        <Row
+          title="Narzędzia AI"
+          hint="Do wybranego modelu trafia to, co wyślesz narzędziem. Korekta, pytanie do tekstu i spójność wysyłają otwarty tekst, słownik — słowo ze zdaniem, w którym stoi. Tekst idzie cały, razem z uwagami na marginesie i przypisami. Dopytanie niesie też wcześniejsze pytania i odpowiedzi z tej samej rozmowy. Propozycja tytułu, streszczenia i etykiet wysyła otwarty tekst z jego tytułem i etykietami oraz nazwy etykiet używanych w bibliotece. Spójność dołącza inne teksty ze zbioru albo wcześniejsze rozdziały książki, gdy zaznaczysz porównanie z nimi. „Korekta i spójność” w książce wysyła wybrane rozdziały po kolei, każdy osobno, a przy spójności także te, które stoją przed nim: w całości albo, gdy się nie mieszczą, jako Twoje streszczenia. Zanim cokolwiek pójdzie, okno mówi, które to rozdziały. Część próśb niesie też kilka zdań o autorze z konfiguracji serwera. Narzędzie „Styl” liczy tekst na urządzeniu i niczego nie wysyła."
         />
         <Row
           title="Zdjęcia i nagrania"
-          hint="Zdjęcie z zapisku idzie do Claude do przepisania. Nagranie przepisuje program na serwerze, a jego zapis trafia do Claude, który porządkuje interpunkcję i akapity. „Przepisz ponownie” wysyła je jeszcze raz. Za każdym razem Claude proponuje potem zbiór i tytuł: dostaje do tego nazwy i opisy zbiorów, ich ostatnie tytuły oraz początki wcześniej odłożonych zapisków. „Dyktuj do tekstu” w edytorze to takie samo nagranie i idzie tą samą drogą, tylko bez propozycji zbioru: ma już swoje miejsce. Dodanie zapisku pisanego niczego nie wysyła."
+          hint="Zdjęcie z zapisku idzie do modelu AI do przepisania. Nagranie przepisuje program na serwerze, a jego zapis trafia do modelu AI, który porządkuje interpunkcję i akapity. „Przepisz ponownie” wysyła je jeszcze raz. Za każdym razem model proponuje potem zbiór i tytuł: dostaje do tego nazwy i opisy zbiorów, ich ostatnie tytuły oraz początki wcześniej odłożonych zapisków. „Dyktuj do tekstu” w edytorze to takie samo nagranie i idzie tą samą drogą, tylko bez propozycji zbioru: ma już swoje miejsce. Dodanie zapisku pisanego niczego nie wysyła."
         />
         <Row
           title="Wyszukiwanie"
@@ -1409,12 +1425,12 @@ function About() {
         {/* Synteza mowy należy do przeglądarki i systemu, nie do Skryby: o głosie sieciowym mówi też pasek w widoku do czytania. */}
         <Row
           title="Czytanie na głos"
-          hint="Tekst czyta głos urządzenia: nic nie trafia do Claude ani na serwer. Głos oznaczony „przez internet” należy do dostawcy przeglądarki albo systemu i może wysyłać mu czytany tekst. „Obok”, widok do czytania i ściąga niczego nie wysyłają."
+          hint="Tekst czyta głos urządzenia: nic nie trafia do AI ani na serwer. Głos oznaczony „przez internet” należy do dostawcy przeglądarki albo systemu i może wysyłać mu czytany tekst. „Obok”, widok do czytania i ściąga niczego nie wysyłają."
         />
         {/* Zgadza się z `apps/server/src/ai.ts`: obraz do Claude buduje tylko `transcribePhotos`, z plików zapisku. */}
         <Row
           title="Obrazy w tekście"
-          hint="Obraz wstawiony do tekstu leży na tym serwerze, a jego kopia na urządzeniu, z którego go wstawiono; do Claude nie trafia nigdy. Narzędzia wysyłają tekst literami, więc po obrazie jest w nim tylko to, co widać w edytorze: opis i identyfikator pliku. Zdjęcie jest przed wysłaniem na serwer zmniejszane i zapisywane od nowa na urządzeniu, bez danych aparatu o miejscu i czasie; mały rysunek PNG albo GIF idzie bez zmian."
+          hint="Obraz wstawiony do tekstu leży na tym serwerze, a jego kopia na urządzeniu, z którego go wstawiono; do AI nie trafia nigdy. Narzędzia wysyłają tekst literami, więc po obrazie jest w nim tylko to, co widać w edytorze: opis i identyfikator pliku. Zdjęcie jest przed wysłaniem na serwer zmniejszane i zapisywane od nowa na urządzeniu, bez danych aparatu o miejscu i czasie; mały rysunek PNG albo GIF idzie bez zmian."
         />
       </Group>
 

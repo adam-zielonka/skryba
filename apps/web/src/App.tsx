@@ -236,7 +236,7 @@ export function App() {
           <SidebarInset className="h-full min-w-0 overflow-hidden">
             {demo && !focus && (
               <p className="shrink-0 border-b bg-muted px-4 py-1.5 text-center text-xs font-medium text-muted-foreground safe-top">
-                Wersja pokazowa z przykładowymi tekstami. Zmiany znikają po odświeżeniu strony, a odpowiedzi Claude są przykładowe.{" "}
+                Wersja pokazowa z przykładowymi tekstami. Zmiany znikają po odświeżeniu strony, a odpowiedzi AI są przykładowe.{" "}
                 <a className="underline underline-offset-2 hover:text-foreground" href={href({ name: "settings", section: "o-projekcie" })}>
                   O projekcie
                 </a>

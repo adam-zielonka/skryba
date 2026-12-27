@@ -30,16 +30,16 @@ export function budgetAmounts(status: AiBudget): { spent: number; left: number; 
 /** Jednym zdaniem, co się stało z progiem; `null`, dopóki koszt nie dojdzie do 80%. */
 export function budgetHeadline(status: AiBudget): string | null {
   if (status.level === "under") return null;
-  if (status.level === "near") return "Blisko progu wydatków na Claude";
-  return budgetAmounts(status).over > 0 ? "Próg wydatków na Claude przekroczony" : "Próg wydatków na Claude osiągnięty";
+  if (status.level === "near") return "Blisko progu wydatków na AI";
+  return budgetAmounts(status).over > 0 ? "Próg wydatków na AI przekroczony" : "Próg wydatków na AI osiągnięty";
 }
 
 /** Liczby do tego zdania: ile kosztował miesiąc i jaki jest próg. */
 export function budgetDetail(status: AiBudget): string {
   const { spent } = budgetAmounts(status);
   return status.level === "near"
-    ? `W tym miesiącu Claude kosztował ${usd(spent)}, czyli ${status.percent}% progu ${usd(status.budget)}.`
-    : `W tym miesiącu Claude kosztował ${usd(spent)} przy progu ${usd(status.budget)}.`;
+    ? `W tym miesiącu pomoc AI kosztowała ${usd(spent)}, czyli ${status.percent}% progu ${usd(status.budget)}.`
+    : `W tym miesiącu pomoc AI kosztowała ${usd(spent)} przy progu ${usd(status.budget)}.`;
 }
 
 /** Te same liczby krótko, tam gdzie miejsca jest mało: „4,10 USD z 5,00 USD”, a po progu „5,20 USD przy progu 5,00 USD”. */
@@ -114,7 +114,7 @@ export function announceBudget(status: AiBudget | null): void {
   markBudgetTold(status);
   sync().notify({
     // Krótko, bo na telefonie komunikat zasłania dół ekranu, dopóki autor go nie zamknie.
-    text: `${budgetHeadline(status)}: ${budgetSums(status)}${status.level === "near" ? ` (${status.percent}%)` : ""}. To ostrzeżenie, nie blokada: Claude działa dalej.`,
+    text: `${budgetHeadline(status)}: ${budgetSums(status)}${status.level === "near" ? ` (${status.percent}%)` : ""}. To ostrzeżenie, nie blokada: AI działa dalej.`,
     sticky: true,
     key: NOTICE,
     action: { label: "Ustawienia", run: () => go({ name: "settings", section: "claude" }) },

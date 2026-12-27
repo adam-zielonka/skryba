@@ -14,6 +14,29 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.30.0 — 2026-12-27
+
+### Nowe
+
+- **Modele GPT obok Claude.** Gdy serwer ma klucz OpenAI, w Ustawienia → AI i dyktowanie można wybrać także
+  GPT-6 Luna, GPT-6.1 Terra, GPT-6.2 Sol i GPT-6.3 Astra: do wszystkiego albo osobno do korekty, słownika,
+  spójności, pytań, opisu, zdjęć rękopisów i porządkowania zapisków. Koszt, szacunek przed sprawdzaniem książki
+  i próg wydatków liczą obie firmy razem.
+- **Widać, do kogo idzie tekst.** Narzędzia mówią „Claude” albo „GPT” zależnie od wybranego modelu, a notatka
+  z odpowiedzi podaje, czyja to odpowiedź. Tam, gdzie mowa o wszystkim naraz (koszt, statystyki, historia),
+  zamiast „Claude” jest teraz „AI”. Gdy serwer nie ma klucza firmy wybranego modelu, narzędzie to mówi
+  i niczego nie wysyła: Skryba nie odda tekstu drugiej firmie sama. Opis w Ustawienia → O projekcie →
+  Prywatność jest uzupełniony.
+
+### Dla prowadzących serwer
+
+- Nowa zmienna `OPENAI_API_KEY`. Może stać obok `ANTHROPIC_API_KEY` albo zamiast niego. Dopisanie jej nic samo
+  nie przełącza: domyślny zostaje Claude, dopóki nie wybierzesz inaczej albo nie ustawisz `SKRYBA_MODEL`.
+  Z samym kluczem OpenAI domyślny jest `gpt-6.2-sol`.
+- Nagrania dalej przepisuje program na serwerze; OpenAI ich nie dostaje.
+- Można wrócić do 0.29.x. Starsza wersja nie zna modeli GPT, więc zadania, którym je wybrano, wykona tam
+  domyślny Claude.
+
 ## 0.29.3 — 2026-12-27
 
 ### Poprawione

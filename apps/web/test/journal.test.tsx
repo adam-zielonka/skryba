@@ -1002,7 +1002,7 @@ test("pytanie na dziś: dziennik bez pytań niczego nie pokazuje, a przykładowe
   await click(button(/^Pytania na dziś/));
   await until(() => windowTitle() === "Pytania na dziś", "okno pytań");
   expect(top()?.textContent).toContain("Ten dziennik nie ma jeszcze pytań");
-  expect(top()?.textContent).toContain("Żadne nie pochodzi od Claude");
+  expect(top()?.textContent).toContain("Żadne nie pochodzi od AI");
   // Przykłady są tylko pokazane: dopóki autor ich nie doda, dziennik nie dostaje żadnego pytania.
   expect([...(top()?.querySelectorAll('ul[aria-label="Przykładowe pytania"] li') ?? [])].map((item) => item.textContent)).toEqual([...STARTER_QUESTIONS]);
   await settled();

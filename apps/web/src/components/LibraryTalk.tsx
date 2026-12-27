@@ -4,6 +4,7 @@ import { KEPT_ANSWER_SOURCE, type LibrarySource, MAX_LIBRARY_QUESTION } from "@s
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Textarea } from "@/components/ui/textarea";
+import { assistantName } from "../lib/assistant.ts";
 import { ASKED_LIBRARY } from "../lib/keep.ts";
 import { type LibraryTalk, type LibraryTurn, askLibraryTalk, closeLibraryTalk, keptLibraryAnswer, librarySent, restoreLibraryTalk, setLibraryDraft } from "../lib/libraryTalk.ts";
 import { formatFullDate, titleOf } from "../lib/meta.ts";
@@ -23,7 +24,7 @@ function Sources({ sources }: { sources: LibrarySource[] }) {
         const quote = source.quote.replace(/["„”“]/g, " ").trim();
         // Źródłem bywa notatka z wcześniejszą odpowiedzią Claude: lista mówi, że to nie tekst autora.
         const kept = library.works[source.workId]?.source === KEPT_ANSWER_SOURCE;
-        const where = [source.shelf, source.date ? formatFullDate(source.date) : null, kept ? "zachowana odpowiedź Claude" : null].filter(Boolean).join(" · ");
+        const where = [source.shelf, source.date ? formatFullDate(source.date) : null, kept ? "zachowana odpowiedź AI" : null].filter(Boolean).join(" · ");
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: źródła odpowiedzi mają stałą kolejność
           <li key={index}>
@@ -65,7 +66,7 @@ function Turn({ turn, closeLabel }: { turn: LibraryTurn; closeLabel: string | nu
       <Question text={turn.question} {...(closeLabel ? { onClose: closeLibraryTalk, closeLabel } : {})} />
       <Answer text={turn.reply.answer} />
       <Sources sources={turn.reply.sources} />
-      {turn.reply.queries.length > 0 && <p className="text-xs text-muted-foreground">Claude szukał słów: {turn.reply.queries.join(", ")}.</p>}
+      {turn.reply.queries.length > 0 && <p className="text-xs text-muted-foreground">{turn.by} szukał słów: {turn.reply.queries.join(", ")}.</p>}
       {turn.alone && <p className="text-xs leading-relaxed text-muted-foreground">Ta odpowiedź nie uwzględnia wcześniejszej rozmowy: serwer działa w starszej wersji, która nie zna dopytań.</p>}
       <KeepAnswer
         noteId={turn.noteId}
@@ -73,6 +74,7 @@ function Turn({ turn, closeLabel }: { turn: LibraryTurn; closeLabel: string | nu
         answer={() => ({
           question: turn.question,
           answer: turn.reply.answer,
+          by: turn.by,
           asked: ASKED_LIBRARY,
           sources: turn.reply.sources,
         })}
@@ -122,17 +124,17 @@ export function LibraryTalkCard({ talk, shelves, blocked }: { talk: LibraryTalk;
         <div key={turn.id} ref={index === turns.length - 1 && pending === null ? newest : undefined} className={index > 0 ? "flex scroll-mt-2 flex-col gap-2.5 border-t pt-3" : "flex scroll-mt-10 flex-col gap-2.5"} data-testid="library-turn">
           {index === sent.dropped && index > 0 && (
             <p className="text-xs leading-relaxed text-muted-foreground" data-testid="library-cut">
-              Rozmowa jest długa: tego, co powyżej, Claude nie dostanie już z następnym pytaniem.
+              Rozmowa jest długa: tego, co powyżej, {assistantName("library")} nie dostanie już z następnym pytaniem.
             </p>
           )}
           <Turn turn={turn} closeLabel={index === 0 ? (turns.length + (pending === null ? 0 : 1) > 1 ? "Zamknij rozmowę" : "Zamknij odpowiedź") : null} />
-          {index === turns.length - 1 && sent.clipped && <p className="text-xs leading-relaxed text-muted-foreground">Ta odpowiedź jest bardzo długa: z następnym pytaniem Claude dostanie tylko jej początek.</p>}
+          {index === turns.length - 1 && sent.clipped && <p className="text-xs leading-relaxed text-muted-foreground">Ta odpowiedź jest bardzo długa: z następnym pytaniem {assistantName("library")} dostanie tylko jej początek.</p>}
         </div>
       ))}
       {pending !== null && (
         <div ref={newest} className={lone ? "flex scroll-mt-10 flex-col gap-2.5" : "flex scroll-mt-2 flex-col gap-2.5 border-t pt-3"}>
           <Question text={pending} {...(lone ? { onClose: closeLibraryTalk, closeLabel: "Zamknij odpowiedź" } : {})} />
-          <Spinner label="Claude szuka w bibliotece i czyta fragmenty…" />
+          <Spinner label={`${assistantName("library")} szuka w bibliotece i czyta fragmenty…`} />
         </div>
       )}
       {failed && pending === null && lone && (

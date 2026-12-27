@@ -607,7 +607,7 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       }
       const budget = event.payload.aiBudget;
       if (budget !== undefined && budget !== null && (typeof budget !== "number" || !Number.isFinite(budget) || budget < MIN_AI_BUDGET || budget > MAX_AI_BUDGET)) {
-        return "Miesięczny próg wydatków na Claude to kwota od 0,01 do 100 000 dolarów.";
+        return "Miesięczny próg wydatków na AI to kwota od 0,01 do 100 000 dolarów.";
       }
       const ai = event.payload.ai;
       if (ai !== undefined && ai !== null) return aiPrefsError(ai);

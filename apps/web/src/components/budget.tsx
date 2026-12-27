@@ -45,8 +45,8 @@ export function BudgetNote({ compact, then = "zapytanie zostanie wysłane", clas
 export function budgetStanding(status: AiBudget): string {
   const { left, over } = budgetAmounts(status);
   if (status.level === "under") return `Do progu zostało ${usd(left)}.`;
-  if (status.level === "near") return `Blisko progu: zostało ${usd(left)}. ${BUDGET_IS_A_WARNING}: narzędzia Claude działają dalej.`;
-  return `${over > 0 ? `Próg przekroczony o ${usd(over)}` : "Próg osiągnięty"}. ${BUDGET_IS_A_WARNING}: narzędzia Claude działają dalej.`;
+  if (status.level === "near") return `Blisko progu: zostało ${usd(left)}. ${BUDGET_IS_A_WARNING}: narzędzia AI działają dalej.`;
+  return `${over > 0 ? `Próg przekroczony o ${usd(over)}` : "Próg osiągnięty"}. ${BUDGET_IS_A_WARNING}: narzędzia AI działają dalej.`;
 }
 
 /**

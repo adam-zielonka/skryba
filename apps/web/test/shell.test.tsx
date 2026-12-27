@@ -424,7 +424,7 @@ test("osie wykresów: każda linia siatki ma własny podpis, także przy jednym 
   await mount(withUsage([{ hour: new Date().toISOString().slice(0, 13), calls: 1, costUsd: 0.004 }]));
   await visit("#/statystyki");
   await until(() => dialog()?.querySelector('[data-testid="stats-total"]') != null, "statystyki");
-  await click(button("Claude"));
+  await click(button("AI"));
   expect(axes()).toEqual([["0,000", "0,001", "0,002", "0,003", "0,004"]]);
 });
 

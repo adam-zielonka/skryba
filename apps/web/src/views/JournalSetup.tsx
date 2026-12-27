@@ -386,7 +386,7 @@ function QuestionsDialog({ journal, onClose }: { journal: string; onClose(): voi
   return (
     <Modal
       title="Pytania na dziś"
-      description={`Dziennik „${shelf.name}”. Jedno z Twoich pytań każdego dnia: po kolei, na każdym urządzeniu to samo. Żadne nie pochodzi od Claude, a lista zostaje w Twojej bibliotece.`}
+      description={`Dziennik „${shelf.name}”. Jedno z Twoich pytań każdego dnia: po kolei, na każdym urządzeniu to samo. Żadne nie pochodzi od AI, a lista zostaje w Twojej bibliotece.`}
       onClose={leave}
     >
       <div className="flex min-w-0 flex-col gap-4">

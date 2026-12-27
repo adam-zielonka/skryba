@@ -56,7 +56,7 @@ function post<T>(path: string, body: unknown): Promise<T> {
 }
 
 /**
- * Zapytanie do Claude. Serwer podtrzymuje połączenie pustymi wierszami, a wynik przysyła
+ * Zapytanie do modelu. Serwer podtrzymuje połączenie pustymi wierszami, a wynik przysyła
  * w ostatnim; błąd, który wyszedł już po wysłaniu nagłówków, ma tam postać `{ error, status }`.
  */
 async function postSlow<T>(path: string, body: unknown): Promise<T> {
@@ -65,7 +65,7 @@ async function postSlow<T>(path: string, body: unknown): Promise<T> {
   try {
     text = await response.text();
   } catch {
-    throw new BackendError("Połączenie urwało się, zanim Claude skończył. Spróbuj ponownie.", 0);
+    throw new BackendError("Połączenie urwało się, zanim przyszła odpowiedź. Spróbuj ponownie.", 0);
   }
   let answer: unknown;
   try {

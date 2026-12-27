@@ -1,8 +1,8 @@
-import type { AiEffort } from "./assistant.ts";
+import { type AiEffort, aiProviderOf } from "./assistant.ts";
 import { type Library, entryOf } from "./state.ts";
 
 /**
- * Ceny Claude i szacunek kosztu, zanim cokolwiek do niego pójdzie. Z tej samej tabeli serwer liczy koszt
+ * Ceny modeli i szacunek kosztu, zanim cokolwiek do nich pójdzie. Z tej samej tabeli serwer liczy koszt
  * każdego wywołania (`ai.used`), a urządzenie mówi autorowi, ile może kosztować sprawdzenie wielu
  * rozdziałów naraz: gdyby tabele były dwie, szacunek i rachunek rozeszłyby się przy pierwszej zmianie cen.
  */
@@ -25,15 +25,22 @@ export const AI_PRICES: Readonly<Record<string, AiPrice>> = {
   "claude-opus-5": [5, 25, 0.5, 6.25],
   "claude-opus-4-8": [5, 25, 0.5, 6.25],
   "claude-sonnet-5": [2, 10, 0.2, 2.5],
+  "gpt-6.3-astra": [8, 40, 0.4, 10],
+  "gpt-6.2-sol": [2, 10, 0.1, 2.5],
+  "gpt-6.1-terra": [1, 5, 0.05, 1.25],
+  "gpt-6-luna": [0.1, 0.5, 0.01, 0.125],
 };
 
 /**
- * Claude Haiku 5.5 liczy drożej prośbę, której wejście (razem z odczytem i zapisem pamięci podręcznej)
- * przekracza 100 000 tokenów; pozostałe modele mają jedną cenę niezależnie od długości.
+ * Modele, które liczą drożej całą prośbę, gdy jej wejście (razem z odczytem i zapisem pamięci podręcznej)
+ * przekracza `over` tokenów: Claude Haiku 5.5 i modele OpenAI. Pozostałe mają jedną cenę niezależnie od długości.
  */
-export const AI_LONG_PROMPT_TOKENS = 100_000;
-export const AI_LONG_PROMPT_PRICES: Readonly<Record<string, AiPrice>> = {
-  "claude-haiku-5-5": [0.5, 2.5, 0.05, 0.625],
+export const AI_LONG_PROMPT: Readonly<Record<string, { over: number; price: AiPrice }>> = {
+  "claude-haiku-5-5": { over: 100_000, price: [0.5, 2.5, 0.05, 0.625] },
+  "gpt-6.3-astra": { over: 272_000, price: [16, 60, 0.8, 20] },
+  "gpt-6.2-sol": { over: 272_000, price: [4, 15, 0.2, 5] },
+  "gpt-6.1-terra": { over: 272_000, price: [2, 7.5, 0.1, 2.5] },
+  "gpt-6-luna": { over: 272_000, price: [0.2, 0.75, 0.02, 0.25] },
 };
 
 /** Cena dla modelu, którego tabela nie zna i którego nie zastępuje model serwera: lepiej policzyć coś niż nic. */
@@ -45,6 +52,13 @@ const UNKNOWN_MODEL_PRICE: AiPrice = [4, 20, 0.2, 5];
  */
 export const AI_MAX_TOKENS: Readonly<Record<AiEffort, number>> = { low: 16000, medium: 16000, high: 32000, xhigh: 64000, max: 64000 };
 
+/** OpenAI zaleca zostawić na rozumowanie i odpowiedź co najmniej tyle: poniżej odpowiedź bywa pusta, choć płatna. */
+const OPENAI_LEAST_TOKENS = 25_000;
+
+/** Limit odpowiedzi tego modelu przy tej głębokości rozumowania. */
+export const aiMaxTokens = (model: string, effort: AiEffort): number =>
+  aiProviderOf(model) === "openai" ? Math.max(OPENAI_LEAST_TOKENS, AI_MAX_TOKENS[effort]) : AI_MAX_TOKENS[effort];
+
 /** Tokeny jednej próby odpowiedzi, tak jak rozlicza je API. */
 export interface AiTokens {
   input: number;
@@ -55,8 +69,9 @@ export interface AiTokens {
 
 /** Cena, po której API policzy zapytanie tego modelu o takim wejściu; `known` to model, którego ceny wziąć dla nieznanego. */
 export function aiPriceOf(model: string, promptTokens: number, known?: string): AiPrice {
-  const long = promptTokens > AI_LONG_PROMPT_TOKENS ? entryOf(AI_LONG_PROMPT_PRICES, model) : undefined;
-  return long ?? entryOf(AI_PRICES, model) ?? entryOf(AI_PRICES, known) ?? UNKNOWN_MODEL_PRICE;
+  const long = entryOf(AI_LONG_PROMPT, model);
+  if (long && promptTokens > long.over) return long.price;
+  return entryOf(AI_PRICES, model) ?? entryOf(AI_PRICES, known) ?? UNKNOWN_MODEL_PRICE;
 }
 
 /** Koszt jednej próby w dolarach. */
@@ -66,7 +81,7 @@ export function aiCost(model: string, tokens: AiTokens, known?: string): number 
 }
 
 /**
- * Jedno wywołanie do oszacowania, w znakach. Liczby tokenów zna dopiero Claude (jego licznik wymaga wysłania
+ * Jedno wywołanie do oszacowania, w znakach. Liczby tokenów zna dopiero model (jego licznik wymaga wysłania
  * tekstu), więc urządzenie liczy z liczby znaków, w dwóch granicach.
  */
 export interface CallChars {
@@ -106,7 +121,7 @@ export interface CostRange {
  * i odpowie za niego inny, API policzy obie (`billedAttempts` na serwerze).
  */
 export function estimateCost(model: string, effort: AiEffort, calls: readonly CallChars[]): CostRange {
-  const answerLimit = AI_MAX_TOKENS[effort];
+  const answerLimit = aiMaxTokens(model, effort);
   let low = 0;
   let high = 0;
   for (const call of calls) {

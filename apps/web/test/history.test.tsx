@@ -305,11 +305,11 @@ test("lista z lukami: najstarsza wersja na liście nie uchodzi za pierwszą wers
   await openHistory();
   await until(() => rows().length === 1, "wersja z kolejki na liście");
   expect(page()).toContain("Na liście brakuje 3 wersji, których urządzenie nie pobrało.");
-  expect(rows()[0]?.textContent).toContain("poprawki Claude");
-  expect(page()).not.toContain("odpowiedź Claude");
+  expect(rows()[0]?.textContent).toContain("poprawki AI");
+  expect(page()).not.toContain("odpowiedź AI");
   await pick("5 słów");
-  expect(page()).toContain("poprawki Claude");
-  expect(page()).not.toContain("odpowiedź Claude");
+  expect(page()).toContain("poprawki AI");
+  expect(page()).not.toContain("odpowiedź AI");
 });
 
 test("historia zostaje na urządzeniu po przeładowaniu strony bez sieci", async () => {

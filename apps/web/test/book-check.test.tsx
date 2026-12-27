@@ -135,7 +135,7 @@ test("zapowiedź mówi, które rozdziały pójdą, ile słów, jakim modelem i z
   await openCheck();
   await until(() => plan().includes("Model:"), "zapowiedź z modelem");
   expect(plan()).toContain("Do Claude pójdą 3 rozdziały (26 słów), każdy osobnym zapytaniem, razem z uwagami na marginesie i przypisami.");
-  expect(plan()).toContain("Model: Claude Opus 5.6, rozumowanie: zwykłe. Zmienisz to w Ustawieniach → Claude i dyktowanie.");
+  expect(plan()).toContain("Model: Claude Opus 5.6, rozumowanie: zwykłe. Zmienisz to w Ustawieniach → AI i dyktowanie.");
   expect(plan()).toMatch(/Szacowany koszt: od 0,0\d USD do 0,9\d USD\./);
   expect(plan()).toContain("Dotąd jedna korekta tym modelem kosztowała średnio 0,06 USD (2 zapytania).");
   // Bez progu nie ma z czym porównywać.
@@ -182,7 +182,7 @@ test("próg przekroczony w trakcie serii: mówi o tym przebieg, a komunikat nie 
 
   await server.remote(used(2.5));
   await until(() => note() !== null, "ostrzeżenie w przebiegu");
-  expect(plain(note())).toContain("To ostrzeżenie, nie blokada: narzędzia Claude działają dalej.");
+  expect(plain(note())).toContain("To ostrzeżenie, nie blokada: narzędzia AI działają dalej.");
   expect(document.querySelector("[data-notice]")).toBeNull();
 
   // Koniec serii i zamknięcie okna też nie przywołują komunikatu: autor już to przeczytał.
@@ -216,7 +216,7 @@ test("seria idzie rozdział po rozdziale; nieudany nie zatrzymuje reszty i da si
   await until(() => status() === "ended", "koniec serii");
   expect(calls.map((call) => call.workId)).toEqual(["r1", "r2", "r3"]);
   expect(plain(runBox())).toContain("Sprawdzone 2 z 3, 1 nieudany.");
-  expect(plain(runBox())).toContain("Od początku tego sprawdzania Claude kosztował 0,04 USD.");
+  expect(plain(runBox())).toContain("Od początku tego sprawdzania pomoc AI kosztowała 0,04 USD.");
   expect(rows()).toEqual(["1. Przypłynięcie2 poprawki do przejrzenia · przed chwilą", "2. BrzegNie udało się: Odpowiedź nie zmieściła się w limicie.", "3. Ciemnośćbez błędów · przed chwilą"]);
 
   await click(button("Powtórz nieudane (1)"));
@@ -629,7 +629,7 @@ test("ustawienia urządzenia mówią, ile wyników leży na urządzeniu, i dają
   const line = [...document.querySelectorAll("p")].find((item) => item.textContent === "Wyniki korekty i spójności")?.closest("div.flex");
   expect(plain(line)).toContain("2 wyniki");
   await click(button("Usuń", line as HTMLElement));
-  expect(plain(line)).toContain("Wyników nie ma nigdzie indziej: nowy to nowe zapytanie do Claude.");
+  expect(plain(line)).toContain("Wyników nie ma nigdzie indziej: nowy to nowe, płatne zapytanie.");
   await click(button("Usuń mimo to", line as HTMLElement));
   expect(bases.data.size).toBe(0);
 });

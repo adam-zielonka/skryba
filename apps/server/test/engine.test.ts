@@ -160,6 +160,7 @@ test("zdjęcie kartki: po przepisaniu serwer dokłada datę i godzinę z kartki 
   let fail = false;
   const ai = {
     available: true,
+    ready: () => true,
     model: "próbny",
     choice: () => ({ model: "próbny", effort: "medium" }),
     transcribePhotos: async () => ({ entries: [{ text: "Znów latarnia, tym razem zgaszona.", date: "2026-03-12", time: "06:15", pages: [1] }] }),
@@ -199,6 +200,7 @@ test("nagranie z pliku: data i godzina z metadanych stają się propozycją po p
   const asked: { date: string | null; source?: string }[] = [];
   const ai = {
     available: true,
+    ready: () => true,
     model: "próbny",
     choice: () => ({ model: "próbny", effort: "low" }),
     tidyDictation: async (raw: string) => `${raw}.`,
@@ -237,6 +239,7 @@ test("nagranie podyktowane do tekstu: serwer nie pyta Claude o zbiór, a jego od
   let asked = 0;
   const ai = {
     available: true,
+    ready: () => true,
     model: "próbny",
     choice: () => ({ model: "próbny", effort: "low" }),
     tidyDictation: async (raw: string) => `${raw}.`,
@@ -295,6 +298,7 @@ test("podłączone urządzenie dostaje zdarzenia zapisku ze zdjęciem po kolei, 
   const blob = store.putBlob(Buffer.from("zdjęcie"), "image/jpeg", "kartka.jpg");
   const ai = {
     available: false,
+    ready: () => false,
     model: "próbny",
     choice: () => ({ model: "próbny", effort: "medium" }),
     transcribePhotos: async () => ({ entries: [{ text: "Przepisana kartka.", date: null, time: null, pages: [1] }] }),
@@ -320,6 +324,7 @@ test("seria zdjęć: każdy wpis z własną datą staje się osobnym zapiskiem z
   const asked: boolean[] = [];
   const ai = {
     available: true,
+    ready: () => true,
     model: "próbny",
     choice: () => ({ model: "próbny", effort: "medium" }),
     transcribePhotos: async (_images: unknown[], _today: string, split: boolean) => {
@@ -374,6 +379,7 @@ test("ponowne przepisanie serii: już podzielona nie dostaje tych samych zapisk�
   let asked = 0;
   const ai = {
     available: true,
+    ready: () => true,
     model: "próbny",
     choice: () => ({ model: "próbny", effort: "medium" }),
     transcribePhotos: async () => ({ entries: readings[asked++] ?? [] }),
@@ -427,6 +433,7 @@ test("ponowne przepisanie potwierdzone, zanim przyszła propozycja zbioru, rusza
   let release: (() => void) | null = null;
   const ai = {
     available: true,
+    ready: () => true,
     model: "próbny",
     choice: () => ({ model: "próbny", effort: "medium" }),
     transcribePhotos: async () => ({ entries: [{ text: `Odczyt ${++read}.`, date: null, time: null, pages: [1] }] }),

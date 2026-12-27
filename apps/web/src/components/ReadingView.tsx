@@ -35,9 +35,9 @@ const rateLabel = (rate: number) => `${String(rate).replace(".", ",")}×`;
  * gdy nie ma jej obok na liście wyboru.
  */
 function privacyNote(voice: SpeechSynthesisVoice, listed: boolean): string {
-  if (voice.localService) return `Czyta głos tego urządzenia${listed ? "" : ` (${voice.name})`}, od akapitu u góry ekranu. Tekst nie trafia do Claude ani na serwer.`;
+  if (voice.localService) return `Czyta głos tego urządzenia${listed ? "" : ` (${voice.name})`}, od akapitu u góry ekranu. Tekst nie trafia do AI ani na serwer.`;
   const lead = listed ? "Czytanie zaczyna się od akapitu u góry ekranu." : `Czyta głos ${voice.name}, od akapitu u góry ekranu.`;
-  return `${lead} Ten głos może działać przez internet: wtedy przeglądarka wysyła czytany tekst jego dostawcy. Do Claude ani na serwer Skryby tekst nie trafia.`;
+  return `${lead} Ten głos może działać przez internet: wtedy przeglądarka wysyła czytany tekst jego dostawcy. Do AI ani na serwer Skryby tekst nie trafia.`;
 }
 
 /** Głos, który nie działa na urządzeniu, mówi o tym już na liście: wysyła czytany tekst swojemu dostawcy. */

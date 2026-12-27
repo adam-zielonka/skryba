@@ -1,4 +1,5 @@
 import path from "node:path";
+import { AI_PROVIDER_META, type AiProvider } from "@skryba/core";
 
 export interface Config {
   host: string;
@@ -9,7 +10,8 @@ export interface Config {
   auth:
     | { mode: "cloudflare-access"; issuer: string; audience: string; ownerEmail: string | null }
     | { mode: "off" };
-  ai: { apiKeyPresent: boolean; model: string; authorNote: string };
+  /** `providers`: firmy, do których serwer ma klucz API. */
+  ai: { providers: AiProvider[]; model: string; authorNote: string };
   /** Polecenie przepisujące nagranie; `{file}` zastępuje ścieżka pliku, wynik na stdout. */
   whisperCommand: string | null;
   /**
@@ -35,7 +37,7 @@ function publicHost(value: string): string {
   return host.toLowerCase();
 }
 
-/** Kilka zdań o autorze i jego pisaniu, dołączanych do każdej prośby do Claude. */
+/** Kilka zdań o autorze i jego pisaniu, dołączanych do próśb do modelu. */
 const DEFAULT_AUTHOR_NOTE =
   "Autor pisze po polsku: prozę, krótkie formy, szkice pomysłów i dziennik. Zdarzają mu się błędy " +
   "ortograficzne i interpunkcyjne i chce je poprawiać.";
@@ -73,6 +75,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   } else {
     throw new Error("Ustaw CF_ACCESS_AUD (produkcja) albo SKRYBA_DEV_NO_AUTH=1 (lokalnie).");
   }
+  const providers: AiProvider[] = [];
+  if (env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN) providers.push("anthropic");
+  if (env.OPENAI_API_KEY) providers.push("openai");
   return {
     host,
     port,
@@ -80,8 +85,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     webDir: env.SKRYBA_WEB_DIR ? path.resolve(env.SKRYBA_WEB_DIR) : null,
     auth,
     ai: {
-      apiKeyPresent: Boolean(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN),
-      model: env.SKRYBA_MODEL ?? "claude-opus-5-6",
+      providers,
+      // Z oboma kluczami domyślny zostaje Claude: dopisanie klucza OpenAI samo niczego nie przekierowuje.
+      model: env.SKRYBA_MODEL?.trim() || AI_PROVIDER_META[providers[0] ?? "anthropic"].defaultModel,
       authorNote: env.SKRYBA_AUTHOR_NOTE?.trim() || DEFAULT_AUTHOR_NOTE,
     },
     whisperCommand: env.SKRYBA_WHISPER_CMD?.trim() || null,

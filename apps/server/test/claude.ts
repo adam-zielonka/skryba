@@ -69,7 +69,7 @@ export async function withClaude(answer: Reply, run: (context: { ai: Ai; engine:
   const store = new Store(tempDir("claude"));
   const engine = new Engine(store);
   try {
-    await run({ ai: new Ai(engine, "claude-opus-5-6", true, "Autor pisze prozę."), engine, store, requests: api.requests });
+    await run({ ai: new Ai(engine, "claude-opus-5-6", ["anthropic"], "Autor pisze prozę."), engine, store, requests: api.requests });
   } finally {
     api.close();
     store.close();

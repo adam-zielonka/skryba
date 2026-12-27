@@ -56,7 +56,7 @@ async function open() {
 
 test("panel „Styl” liczy zdania, powtórzenia i najczęstsze słowa bez serwera", async () => {
   const server = await open();
-  expect(panel()?.textContent).toContain("Policzone na tym urządzeniu, bez Claude i bez sieci");
+  expect(panel()?.textContent).toContain("Policzone na tym urządzeniu, bez AI i bez sieci");
   // Nagłówek nie jest zdaniem; pięć zdań prozy, z czego jedno bardzo długie.
   expect(panel()?.querySelector('[data-testid="style-summary"]')?.textContent).toBe("5 zdań · średnio 10,8 słowa · połowa ma najwyżej 5");
   expect(rows("Zdania")[0]).toMatch(/^Zdanie, 28 słów: Potem przyszła zima i długo, bardzo długo nic się nie działo/);

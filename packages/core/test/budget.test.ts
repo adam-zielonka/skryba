@@ -23,7 +23,7 @@ const prefs = (payload: Extract<AnyDraftEvent, { type: "prefs.set" }>["payload"]
 const used = (costUsd: number, at: string, kind = "korekta") =>
   ev("ai.used", { kind, model: "claude-opus-5-6", inputTokens: 1000, outputTokens: 200, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd }, at, "serwer");
 
-const REFUSAL = "Miesięczny próg wydatków na Claude to kwota od 0,01 do 100 000 dolarów.";
+const REFUSAL = "Miesięczny próg wydatków na AI to kwota od 0,01 do 100 000 dolarów.";
 
 test("próg wydatków: ustawienie, zmiana z drugiego urządzenia, wyłączenie i odmowy", () => {
   let lib = fold([prefs({ dailyGoal: 300, aiBudget: 5 })]);

@@ -32,7 +32,7 @@ afterEach(async () => {
 
 const TEXT = "Latarnik liczył fale przed burzą.";
 const WARNING = "To ostrzeżenie, nie blokada";
-const FIELD = "Miesięczny próg wydatków na Claude w dolarach";
+const FIELD = "Miesięczny próg wydatków na AI w dolarach";
 
 let stamp = 0;
 /** Zużycie zapisane przez serwer, domyślnie w marcu. */
@@ -76,7 +76,7 @@ test("ustawienia: próg wpisany w dolarach pokazuje od razu, ile z niego poszło
   await settled();
   expect(budgetsPosted(server)).toEqual([{ aiBudget: 5 }]);
   expect(status()?.getAttribute("data-level")).toBe("near");
-  expect(plain(status()?.textContent)).toBe(`82% progu. Blisko progu: zostało 0,90 USD. ${WARNING}: narzędzia Claude działają dalej.`);
+  expect(plain(status()?.textContent)).toBe(`82% progu. Blisko progu: zostało 0,90 USD. ${WARNING}: narzędzia AI działają dalej.`);
   // Skutek widać w wierszu, w którym autor wpisał próg: osobny komunikat byłby powtórzeniem.
   expect(notice()).toBeNull();
 
@@ -94,11 +94,11 @@ test("ustawienia: próg wpisany w dolarach pokazuje od razu, ile z niego poszło
 
   // Odmowa mówi dlaczego, a w polu zostaje próg, który obowiązuje.
   await enter("0");
-  expect(notice()).toBe("Miesięczny próg wydatków na Claude to kwota od 0,01 do 100 000 dolarów.");
+  expect(notice()).toBe("Miesięczny próg wydatków na AI to kwota od 0,01 do 100 000 dolarów.");
   expect(field()?.value).toBe("7,50");
   await act(async () => sync.clearNotice());
   await enter("1,5,5");
-  expect(notice()).toBe("Miesięczny próg wydatków na Claude to kwota od 0,01 do 100 000 dolarów.");
+  expect(notice()).toBe("Miesięczny próg wydatków na AI to kwota od 0,01 do 100 000 dolarów.");
   expect(server.library().prefs.aiBudget).toBe(7.5);
   await act(async () => sync.clearNotice());
 
@@ -106,7 +106,7 @@ test("ustawienia: próg wpisany w dolarach pokazuje od razu, ile z niego poszło
   await enter("3");
   await settled();
   expect(status()?.getAttribute("data-level")).toBe("over");
-  expect(plain(status()?.textContent)).toBe(`136% progu. Próg przekroczony o 1,10 USD. ${WARNING}: narzędzia Claude działają dalej.`);
+  expect(plain(status()?.textContent)).toBe(`136% progu. Próg przekroczony o 1,10 USD. ${WARNING}: narzędzia AI działają dalej.`);
   expect(notice()).toBeNull();
 
   // Puste pole wyłącza próg.
@@ -138,7 +138,7 @@ test("komunikat o progu pada raz przy 80% i raz przy 100%, a nie przy każdym za
   expect(notice()).toBeNull();
 
   await server.remote(used(1));
-  expect(notice()).toBe(`Blisko progu wydatków na Claude: 4,00 USD z 5,00 USD (80%). ${WARNING}: Claude działa dalej.`);
+  expect(notice()).toBe(`Blisko progu wydatków na AI: 4,00 USD z 5,00 USD (80%). ${WARNING}: AI działa dalej.`);
   // Pada raz, więc czeka, aż autor go zamknie, i prowadzi tam, gdzie próg się ustawia.
   expect(sync.getState().notice?.sticky).toBe(true);
   expect(sync.getState().notice?.action?.label).toBe("Ustawienia");
@@ -151,7 +151,7 @@ test("komunikat o progu pada raz przy 80% i raz przy 100%, a nie przy każdym za
   expect(notice()).toBeNull();
 
   await server.remote(used(0.25));
-  expect(notice()).toBe(`Próg wydatków na Claude osiągnięty: 5,00 USD przy progu 5,00 USD. ${WARNING}: Claude działa dalej.`);
+  expect(notice()).toBe(`Próg wydatków na AI osiągnięty: 5,00 USD przy progu 5,00 USD. ${WARNING}: AI działa dalej.`);
   await click(button("Ustawienia"));
   expect(location.hash).toBe("#/ustawienia/claude");
   expect(notice()).toBeNull();
@@ -178,21 +178,21 @@ test("nowy miesiąc i nowy próg zaczynają liczenie od nowa", async () => {
   await server.remote(used(1, "2026-04-02T07:00:00.000Z"));
   expect(notice()).toBeNull();
   await server.remote(used(3.2, "2026-04-02T07:10:00.000Z"));
-  expect(notice()).toBe(`Blisko progu wydatków na Claude: 4,20 USD z 5,00 USD (84%). ${WARNING}: Claude działa dalej.`);
+  expect(notice()).toBe(`Blisko progu wydatków na AI: 4,20 USD z 5,00 USD (84%). ${WARNING}: AI działa dalej.`);
   await act(async () => sync.clearNotice());
 
   // Autor podniósł próg na telefonie: 4,20 z 10 dolarów to znowu daleko, a 80% nowego progu pada osobno.
   await server.remote(draft("prefs.set", { aiBudget: 10 }, "telefon"));
   expect(notice()).toBeNull();
   await server.remote(used(3.9, "2026-04-02T07:20:00.000Z"));
-  expect(notice()).toBe(`Blisko progu wydatków na Claude: 8,10 USD z 10,00 USD (81%). ${WARNING}: Claude działa dalej.`);
+  expect(notice()).toBe(`Blisko progu wydatków na AI: 8,10 USD z 10,00 USD (81%). ${WARNING}: AI działa dalej.`);
 });
 
 test("urządzenie otwarte po przekroczeniu progu mówi o tym raz, od razu o pełnym progu", async () => {
   const server = serverWith(budgetSet(5), used(5.2));
   await launch(server.backend, "#/");
   await until(() => notice() !== null, "ostrzeżenie przy starcie");
-  expect(notice()).toBe(`Próg wydatków na Claude przekroczony: 5,20 USD przy progu 5,00 USD. ${WARNING}: Claude działa dalej.`);
+  expect(notice()).toBe(`Próg wydatków na AI przekroczony: 5,20 USD przy progu 5,00 USD. ${WARNING}: AI działa dalej.`);
   await act(async () => sync.clearNotice());
   await server.remote(used(0.4));
   expect(notice()).toBeNull();
@@ -217,7 +217,7 @@ test("przeglądarka, która nie daje pamięci urządzenia: ostrzeżenie pada raz
   await server.remote(used(0.5));
   expect(notice()).toBeNull();
   await server.remote(used(0.6));
-  expect(notice()).toContain("Próg wydatków na Claude przekroczony:");
+  expect(notice()).toContain("Próg wydatków na AI przekroczony:");
   await act(async () => sync.clearNotice());
   await server.remote(used(0.6));
   expect(notice()).toBeNull();
@@ -227,7 +227,7 @@ test("koszt tuż pod progiem nie stoi na ekranie jako równy progowi", async () 
   const server = serverWith(budgetSet(5), used(4.996));
   await launch(server.backend, "#/ustawienia/claude");
   await until(() => status() !== null, "stan progu");
-  expect(plain(status()?.textContent)).toBe(`99% progu. Blisko progu: zostało 0,01 USD. ${WARNING}: narzędzia Claude działają dalej.`);
+  expect(plain(status()?.textContent)).toBe(`99% progu. Blisko progu: zostało 0,01 USD. ${WARNING}: narzędzia AI działają dalej.`);
   expect(notice()).toContain("4,99 USD z 5,00 USD (99%)");
 });
 
@@ -243,7 +243,7 @@ test("narzędzia Claude ostrzegają przed wysłaniem, ale niczego nie zatrzymuj�
   const panel = (title: string) => document.querySelector(`aside[aria-label="${title}"]`);
   await until(() => panel("Korekta") !== null, "panel korekty");
   expect(note(panel("Korekta") ?? document)?.getAttribute("data-level")).toBe("near");
-  expect(plain(note()?.textContent)).toBe(`Blisko progu wydatków na Claude. W tym miesiącu Claude kosztował 4,10 USD, czyli 82% progu 5,00 USD. ${WARNING}: zapytanie zostanie wysłane.`);
+  expect(plain(note()?.textContent)).toBe(`Blisko progu wydatków na AI. W tym miesiącu pomoc AI kosztowała 4,10 USD, czyli 82% progu 5,00 USD. ${WARNING}: zapytanie zostanie wysłane.`);
   expect(button("Sprawdź tekst").disabled).toBe(false);
   await click(button("Sprawdź tekst"));
   await until(() => page().includes("Czysto."), "wynik korekty");
@@ -252,7 +252,7 @@ test("narzędzia Claude ostrzegają przed wysłaniem, ale niczego nie zatrzymuj�
   // Serwer dopisał koszt tego zapytania: próg jest przekroczony, a narzędzie działa dalej.
   await server.remote(used(1.2));
   expect(note()?.getAttribute("data-level")).toBe("over");
-  expect(plain(note()?.textContent)).toBe(`Próg wydatków na Claude przekroczony. W tym miesiącu Claude kosztował 5,30 USD przy progu 5,00 USD. ${WARNING}: zapytanie zostanie wysłane.`);
+  expect(plain(note()?.textContent)).toBe(`Próg wydatków na AI przekroczony. W tym miesiącu pomoc AI kosztowała 5,30 USD przy progu 5,00 USD. ${WARNING}: zapytanie zostanie wysłane.`);
   await act(async () => sync.clearNotice());
   expect(button("Sprawdź ponownie").disabled).toBe(false);
   await click(button("Sprawdź ponownie"));
@@ -262,20 +262,20 @@ test("narzędzia Claude ostrzegają przed wysłaniem, ale niczego nie zatrzymuj�
   for (const [tool, title] of [["Słownik", "Słownik"], ["Spójność", "Sens i spójność"], ["Zapytaj", "Zapytaj o tekst"]] as const) {
     await click(button(tool));
     await until(() => panel(title) !== null, `panel „${title}”`);
-    expect(plain(note(panel(title) ?? document)?.textContent), title).toContain("Próg wydatków na Claude przekroczony.");
+    expect(plain(note(panel(title) ?? document)?.textContent), title).toContain("Próg wydatków na AI przekroczony.");
   }
   await type(document.querySelector('textarea[aria-label="Pytanie o tekst"]'), "Czy latarnik zdążył?");
   await click(button("Zapytaj Claude", panel("Zapytaj o tekst") ?? document));
   await until(() => page().includes("Tak."), "odpowiedź");
   expect(ask).toHaveBeenCalledTimes(1);
   // Dopytanie też kosztuje: ostrzeżenie zostaje nad polem przez całą rozmowę.
-  expect(plain(note(panel("Zapytaj o tekst") ?? document)?.textContent)).toContain("Próg wydatków na Claude przekroczony.");
+  expect(plain(note(panel("Zapytaj o tekst") ?? document)?.textContent)).toContain("Próg wydatków na AI przekroczony.");
 });
 
 test("komunikat o progu schodzi, gdy to samo ostrzeżenie stoi w narzędziu Claude, i nie wraca po jego zamknięciu", async () => {
   const server = serverWith(budgetSet(5), used(4.1));
   await openWork(server.backend, "a");
-  expect(notice()).toContain("Blisko progu wydatków na Claude");
+  expect(notice()).toContain("Blisko progu wydatków na AI");
   // Nowszy komunikat o czymś innym leży na wierzchu i ma zostać: schodzi tylko ten o progu, spod niego.
   await act(async () => sync.notify({ text: "Coś innego.", sticky: true }));
 
@@ -309,7 +309,7 @@ test("próg przekroczony przy zamkniętych narzędziach ogłasza komunikat, cho�
   await click(button("Zamknij panel"));
   expect(notice()).toBeNull();
   await server.remote(used(1));
-  expect(notice()).toContain("Próg wydatków na Claude przekroczony");
+  expect(notice()).toContain("Próg wydatków na AI przekroczony");
 });
 
 test("propozycja opisu w szczegółach tekstu: ostrzeżenie stoi przy „Zaproponuj”, a prośba wychodzi", async () => {
@@ -322,7 +322,7 @@ test("propozycja opisu w szczegółach tekstu: ostrzeżenie stoi przy „Zapropo
   const bar = () => document.querySelector<HTMLElement>('[role="dialog"] [data-testid="propose"]');
   await until(() => bar() !== null, "szczegóły tekstu");
   expect(note(bar() ?? document)?.getAttribute("data-level")).toBe("near");
-  expect(plain(note(bar() ?? document)?.textContent)).toBe(`Blisko progu wydatków na Claude. W tym miesiącu Claude kosztował 4,10 USD, czyli 82% progu 5,00 USD. ${WARNING}: zapytanie zostanie wysłane.`);
+  expect(plain(note(bar() ?? document)?.textContent)).toBe(`Blisko progu wydatków na AI. W tym miesiącu pomoc AI kosztowała 4,10 USD, czyli 82% progu 5,00 USD. ${WARNING}: zapytanie zostanie wysłane.`);
   expect(button("Zaproponuj", bar() ?? document).disabled).toBe(false);
   await click(button("Zaproponuj", bar() ?? document));
   await until(() => describe.mock.calls.length === 1, "prośba o propozycję");
@@ -377,7 +377,7 @@ test("pytanie do biblioteki: ostrzeżenie stoi przy przycisku, a pytanie wychodz
   await launch(server.backend, "#/szukaj");
   await until(() => document.querySelector('input[aria-label="Szukaj w bibliotece"]') !== null, "pole wyszukiwania");
   // Krótsza postać niż w narzędziach tekstu: stoi nad wynikami, a kwoty chowa dopiero wąski ekran.
-  expect(plain(note()?.textContent)).toBe(`Blisko progu wydatków na Claude: 1,70 USD z 2,00 USD (85%). ${WARNING}: zapytanie zostanie wysłane.`);
+  expect(plain(note()?.textContent)).toBe(`Blisko progu wydatków na AI: 1,70 USD z 2,00 USD (85%). ${WARNING}: zapytanie zostanie wysłane.`);
   await type(document.querySelector('input[aria-label="Szukaj w bibliotece"]'), "kto liczył fale");
   const askButton = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Zapytaj Claude");
   expect(askButton?.disabled).toBe(false);
@@ -390,7 +390,7 @@ test("statystyki Claude: próg na ten miesiąc z kwotami, procentem i zdaniem o 
   const server = serverWith(used(4.1), used(9, "2026-02-20T09:00:00.000Z"));
   await launch(server.backend, "#/statystyki");
   await until(() => document.querySelector('[data-testid="stats-total"]') !== null, "statystyki");
-  await click(button("Claude"));
+  await click(button("AI"));
   await until(() => page().includes("Zestawienie"), "zużycie Claude");
   const section = () => document.querySelector('[data-testid="stats-budget"]');
   // Bez progu nie ma o czym mówić.
@@ -401,13 +401,13 @@ test("statystyki Claude: próg na ten miesiąc z kwotami, procentem i zdaniem o 
   const text = () => plain(section()?.textContent);
   expect(text()).toContain("Próg wydatków · marzec");
   expect(text()).toContain("4,10 USD z 5,00 USD · 82%");
-  expect(text()).toContain(`Blisko progu: zostało 0,90 USD. ${WARNING}: narzędzia Claude działają dalej.`);
+  expect(text()).toContain(`Blisko progu: zostało 0,90 USD. ${WARNING}: narzędzia AI działają dalej.`);
   expect(section()?.querySelector('[role="progressbar"]')?.getAttribute("aria-label")).toBe("Próg wydatków · marzec: 82% progu");
   expect(section()?.querySelector("a")?.getAttribute("href")).toBe("#/ustawienia/claude");
 
   await server.remote(used(1.2));
   expect(text()).toContain("5,30 USD z 5,00 USD · 106%");
-  expect(text()).toContain(`Próg przekroczony o 0,30 USD. ${WARNING}: narzędzia Claude działają dalej.`);
+  expect(text()).toContain(`Próg przekroczony o 0,30 USD. ${WARNING}: narzędzia AI działają dalej.`);
 
   // Zakres zestawienia nie zmienia progu: to zawsze miesiąc kalendarzowy.
   await click(button("7 dni"));

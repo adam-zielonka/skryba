@@ -104,7 +104,7 @@ test("czytaj na głos: start, wstrzymanie, wznowienie, tempo, zatrzymanie; czyta
   await key("\nDopisane teraz.\n");
   await openReading();
   expect(article()?.textContent).toContain("Dopisane teraz.");
-  expect(bar()?.textContent).toContain("Czyta głos tego urządzenia (Zosia), od akapitu u góry ekranu. Tekst nie trafia do Claude ani na serwer.");
+  expect(bar()?.textContent).toContain("Czyta głos tego urządzenia (Zosia), od akapitu u góry ekranu. Tekst nie trafia do AI ani na serwer.");
   expect(lit()).toEqual([]);
 
   await click(button("Czytaj na głos"));
@@ -238,7 +238,7 @@ test("kilka polskich głosów: wybór głosu zostaje na urządzeniu, a głos prz
   // Domyślnie głos, który działa na urządzeniu.
   expect(voice()?.textContent).toBe("Zosia");
   // Nazwa głosu stoi na liście wyboru, więc zdanie obok jej nie powtarza.
-  expect(bar()?.textContent).toContain("Czyta głos tego urządzenia, od akapitu u góry ekranu. Tekst nie trafia do Claude ani na serwer.");
+  expect(bar()?.textContent).toContain("Czyta głos tego urządzenia, od akapitu u góry ekranu. Tekst nie trafia do AI ani na serwer.");
 
   await click(button("Czytaj na głos"));
   expect(speech.last().voice?.name).toBe("Zosia");
@@ -249,7 +249,7 @@ test("kilka polskich głosów: wybór głosu zostaje na urządzeniu, a głos prz
   expect(speechPrefs().voice).toBe("voice:Polski sieciowy");
   await click(button("Zatrzymaj"));
   expect(bar()?.textContent).toContain(
-    "Czytanie zaczyna się od akapitu u góry ekranu. Ten głos może działać przez internet: wtedy przeglądarka wysyła czytany tekst jego dostawcy. Do Claude ani na serwer Skryby tekst nie trafia.",
+    "Czytanie zaczyna się od akapitu u góry ekranu. Ten głos może działać przez internet: wtedy przeglądarka wysyła czytany tekst jego dostawcy. Do AI ani na serwer Skryby tekst nie trafia.",
   );
 
   // Lista głosów przychodzi jeszcze raz z tymi samymi głosami: czytanie się nie zacina.
@@ -273,7 +273,7 @@ test("jedyny polski głos działa przez internet: zdanie przy przycisku mówi o 
   await openReading();
   expect(layer()?.querySelector('[role="combobox"]')).toBeNull();
   expect(bar()?.textContent).toContain(
-    "Czyta głos Polski sieciowy, od akapitu u góry ekranu. Ten głos może działać przez internet: wtedy przeglądarka wysyła czytany tekst jego dostawcy. Do Claude ani na serwer Skryby tekst nie trafia.",
+    "Czyta głos Polski sieciowy, od akapitu u góry ekranu. Ten głos może działać przez internet: wtedy przeglądarka wysyła czytany tekst jego dostawcy. Do AI ani na serwer Skryby tekst nie trafia.",
   );
 });
 

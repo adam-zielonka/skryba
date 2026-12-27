@@ -580,7 +580,7 @@ test("ustawienia: sekcje w oknie nad widokiem, wyszukiwarka i informacje o proje
   // pod oknem zostaje widok, z którego przyszedł autor
   expect(host.querySelector("h1")?.textContent).toContain("Sennik");
   const nav = [...(dialog()?.querySelectorAll('nav[aria-label="Sekcje ustawień"] a') ?? [])].map((a) => a.textContent?.trim());
-  expect(nav).toEqual(["Wygląd", "Pisanie", "To urządzenie", "Biblioteka", "Claude i dyktowanie", "Kosz", "O projekcie"]);
+  expect(nav).toEqual(["Wygląd", "Pisanie", "To urządzenie", "Biblioteka", "AI i dyktowanie", "Kosz", "O projekcie"]);
 
   const found = async (query: string) => {
     await type(dialog()?.querySelector('input[aria-label="Szukaj w ustawieniach"]'), query);
@@ -601,7 +601,7 @@ test("ustawienia: sekcje w oknie nad widokiem, wyszukiwarka i informacje o proje
   expect(group("Wersja")?.textContent).toContain("0.0.0 · abc1234 · pokazowa");
   expect(group("Prywatność")?.textContent).toContain("Teksty zostają w bazie tego serwera.");
   // każda droga, którą coś trafia do Claude, ma własny wiersz: narzędzia, zapiski ze zdjęć i nagrań, pytanie do biblioteki
-  expect(group("Prywatność")?.textContent).toMatch(/Serwer.*Claude.*Zdjęcia i nagrania.*Wyszukiwanie/s);
+  expect(group("Prywatność")?.textContent).toMatch(/Serwer.*Dostawca AI.*Narzędzia AI.*Zdjęcia i nagrania.*Wyszukiwanie/s);
   expect(group("Prywatność")?.textContent).toContain("pytanie do tekstu");
   expect(group("Prywatność")?.textContent).toContain("początki wcześniej odłożonych zapisków");
   expect(group("Prywatność")?.textContent).toContain("kilka zdań o autorze z konfiguracji serwera");
@@ -732,7 +732,7 @@ test("statystyki: słowa w zakresie, podział na zbiory, filtr zbioru i zużycie
   expect(total()).toBeGreaterThan(expected.total);
   expect(dialog()?.textContent).toContain("tydzień po tygodniu");
 
-  await click(button("Claude"));
+  await click(button("AI"));
   expect(dialog()?.textContent).toContain("Koszt w dolarach tydzień po tygodniu");
   expect(dialog()?.textContent).toContain("26 zapytań");
   expect(dialog()?.textContent).not.toContain("claude-opus-5-6");

@@ -7,6 +7,7 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { BackendError } from "../backend/types.ts";
 import { act, createShelf, today } from "../lib/actions.ts";
+import { aiMissing, assistantName } from "../lib/assistant.ts";
 import { useHold } from "../lib/busy.ts";
 import { formatDay, formatRelative, formatShortDate, plural, pluralForm } from "../lib/history.ts";
 import { localStamp } from "../lib/media.ts";
@@ -399,15 +400,15 @@ export function redoNote(capture: Pick<Capture, "kind" | "blobs" | "from" | "spl
     capture.kind !== "photo"
       ? "Nagranie zostanie przepisane od nowa."
       : pages === 1
-        ? "Kartka pójdzie do Claude jeszcze raz i przeczyta ją model wybrany teraz w ustawieniach."
-        : `${pages} ${pluralForm(pages, "kartka pójdzie", "kartki pójdą", "kartek pójdzie")} do Claude jeszcze raz i przeczyta je model wybrany teraz w ustawieniach.`;
+        ? `Kartka pójdzie do ${assistantName("photo")} jeszcze raz i przeczyta ją model wybrany teraz w ustawieniach.`
+        : `${pages} ${pluralForm(pages, "kartka pójdzie", "kartki pójdą", "kartek pójdzie")} do ${assistantName("photo")} jeszcze raz i przeczyta je model wybrany teraz w ustawieniach.`;
   const series = capture.from
-    ? ` To wpis wydzielony z serii zdjęć: Claude przeczyta ${pages === 1 ? "jego kartkę jako jeden tekst, razem z tym, co na niej" : "jego kartki jako jeden tekst, razem z tym, co na nich"} należy do sąsiedniego wpisu.`
+    ? ` To wpis wydzielony z serii zdjęć: ${assistantName("photo")} przeczyta ${pages === 1 ? "jego kartkę jako jeden tekst, razem z tym, co na niej" : "jego kartki jako jeden tekst, razem z tym, co na nich"} należy do sąsiedniego wpisu.`
     : !capture.split || capture.kind !== "photo"
       ? ""
       : alreadySplit
         ? " Dalsze wpisy tej serii są już osobnymi zapiskami i nie zmienią się: nowa treść dotyczy tylko tego zapisku."
-        : ` Jeśli Claude znajdzie teraz na ${pages === 1 ? "kartce" : "kartkach"} kilka wpisów, dalsze staną się osobnymi zapiskami.`;
+        : ` Jeśli ${assistantName("photo")} znajdzie teraz na ${pages === 1 ? "kartce" : "kartkach"} kilka wpisów, dalsze staną się osobnymi zapiskami.`;
   return `${sent}${series} Nowa treść stanie pod obecną, więc nic nie zniknie: zostaw lepszą, a drugą usuń. Gdy wynik niczym się nie różni, treść zostaje bez zmian.`;
 }
 
@@ -439,8 +440,8 @@ function CaptureCard({
   const [again, setAgain] = useState(false);
   const kind = KIND[capture.kind];
   // Gotowy zapisek ze zdjęciem albo nagraniem da się przepisać jeszcze raz, na przykład po wyborze innego modelu.
-  // Tylko gdy serwer to umie: bez Claude (kartki) albo bez programu do nagrań prośba zamieniłaby gotową kartę w nieudaną.
-  const serverCan = capture.kind === "photo" ? info?.ai.available === true : info?.transcription.available === true;
+  // Tylko gdy serwer to umie: bez klucza do modelu (kartki) albo bez programu do nagrań prośba zamieniłaby gotową kartę w nieudaną.
+  const serverCan = capture.kind === "photo" ? info?.ai.available === true && aiMissing("photo") === null : info?.transcription.available === true;
   const canRedo = capture.kind !== "text" && capture.status === "ready" && capture.blobs.length > 0 && serverCan;
   const field = useRef<HTMLTextAreaElement>(null);
   /** Tekst zapisku w bibliotece, o którym ta karta już wie: ostatni stąd zapisany albo ostatni, który przyszedł. */

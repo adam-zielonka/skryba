@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { LIBRARY_CONVERSATION_LIMITS, type LibraryAnswer, type LibraryExchange, MAX_CARRIED_SOURCES, MAX_LIBRARY_QUESTION, conversationWindow } from "@skryba/core";
 import { type Sync, sync } from "../sync.ts";
+import { assistantName } from "./assistant.ts";
 import { hold } from "./busy.ts";
 import { go } from "./router.ts";
 
@@ -22,6 +23,8 @@ export interface LibraryTurn {
   reply: LibraryAnswer;
   /** Odpowiedź nie uwzględnia wcześniejszej rozmowy: serwer jest sprzed dopytań i jej nie przekazał. */
   alone: boolean;
+  /** Czyj model odpowiedział: „Claude” albo „GPT”. */
+  by: string;
   /** Tekst, który autor założył z tej odpowiedzi. */
   noteId?: string;
 }
@@ -39,7 +42,7 @@ export interface LibraryTalk {
 }
 
 const EMPTY: LibraryTalk = { turns: [], pending: null, failed: null, draft: "", previous: null };
-const EMPTY_ANSWER = "Claude nie dał odpowiedzi na to pytanie. Spróbuj zadać je inaczej.";
+const emptyAnswer = (by: string) => `${by} nie dał odpowiedzi na to pytanie. Spróbuj zadać je inaczej.`;
 
 /** Biblioteka, do której rozmowa należy: inne połączenie (inny serwer, następny test) zaczyna od pustej. */
 let owner: Sync | null = null;
@@ -111,6 +114,7 @@ export function askLibraryTalk(question: string, shelves: string[] | null, fresh
   if (fresh) generation++;
   const mine = generation;
   const session = owner;
+  const by = assistantName("library");
   // Nowe pytanie odkłada rozmowę, którą zastępuje; dopytanie przesądza, że autor zostaje przy obecnej.
   const previous = !fresh ? null : talk.turns.length > 0 ? talk.turns : talk.previous;
   // Pytanie w drodze istnieje tylko w tej karcie: aplikacja nie przeładowuje się pod nim sama.
@@ -119,7 +123,7 @@ export function askLibraryTalk(question: string, shelves: string[] | null, fresh
   void sync()
     .backend.askLibrary(asked, shelves, earlier)
     .then<Outcome, Outcome>(
-      (reply) => (reply.answer.trim() ? { reply: { ...reply, answer: reply.answer.trim() } } : { error: EMPTY_ANSWER }),
+      (reply) => (reply.answer.trim() ? { reply: { ...reply, answer: reply.answer.trim() } } : { error: emptyAnswer(by) }),
       (error: unknown) => ({ error: error instanceof Error ? error.message : "Coś poszło nie tak." }),
     )
     .then((outcome) => {
@@ -130,12 +134,12 @@ export function askLibraryTalk(question: string, shelves: string[] | null, fresh
         // Dopytanie wraca do pola, chyba że autor zaczął już pisać następne.
         set({ ...state, pending: null, failed: { question: asked, error: outcome.error }, draft: fresh || state.draft.trim() ? state.draft : asked });
       } else {
-        const turn: LibraryTurn = { id: nextId++, question: asked, reply: outcome.reply, alone: earlier.length > 0 && (outcome.reply.earlier ?? 0) === 0 };
+        const turn: LibraryTurn = { id: nextId++, question: asked, reply: outcome.reply, alone: earlier.length > 0 && (outcome.reply.earlier ?? 0) === 0, by };
         set({ ...state, pending: null, turns: [...state.turns, turn] });
       }
       if (watchers > 0) return;
       sync().notify({
-        text: "error" in outcome ? "Pytanie do biblioteki zostało bez odpowiedzi." : "Claude odpowiedział na pytanie do biblioteki.",
+        text: "error" in outcome ? "Pytanie do biblioteki zostało bez odpowiedzi." : `${by} odpowiedział na pytanie do biblioteki.`,
         action: { label: "Pokaż", run: () => go({ name: "search" }) },
       });
     });
@@ -155,7 +159,7 @@ export function closeLibraryTalk(): void {
   generation++;
   const previous = talk.turns.length > 0 ? talk.turns : talk.previous;
   set({ ...EMPTY, previous });
-  if (talk.turns.length > 0) sync().notify({ text: "Rozmowa z Claude zamknięta.", action: { label: "Przywróć", run: restoreLibraryTalk } });
+  if (talk.turns.length > 0) sync().notify({ text: "Rozmowa z biblioteką zamknięta.", action: { label: "Przywróć", run: restoreLibraryTalk } });
 }
 
 /**

@@ -256,7 +256,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.get("/api/info", (c) => {
     const info: ServerInfo = {
       user: c.get("user"),
-      ai: { available: ai.available, model: ai.model },
+      ai: { available: ai.available, model: ai.model, providers: ai.providers },
       transcription: {
         available: captures.transcriptionAvailable,
         engine: captures.transcriptionAvailable ? "Whisper na serwerze" : "brak",

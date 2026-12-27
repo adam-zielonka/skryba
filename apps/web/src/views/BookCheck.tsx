@@ -2,7 +2,6 @@ import { CircleAlert, Pause, Play, RotateCcw, ScanSearch, Square } from "lucide-
 import { type ReactNode, useMemo, useState } from "react";
 import {
   AI_EFFORT_LABEL,
-  AI_MODELS,
   AI_PRICES,
   type AiBudget,
   BULK_KIND,
@@ -28,6 +27,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { locate, useAiBlocked } from "../components/AiPanels.tsx";
+import { assistantName, modelName } from "../lib/assistant.ts";
 import { BudgetNote } from "../components/budget.tsx";
 import { wordsCount } from "../components/goals.tsx";
 import { Hint, Modal, Spinner } from "../components/ui.tsx";
@@ -39,8 +39,8 @@ import { useSync } from "../sync.ts";
 import { Chooser, type ChoicePiece } from "./CompileChoice.tsx";
 
 const TOOLS: Record<BulkTool, { label: string; hint: string }> = {
-  proofread: { label: "Korekta", hint: "Ortografia, interpunkcja i gramatyka. Poprawki czekają przy rozdziale, aż je przyjmiesz albo pominiesz; Claude niczego w tekście nie zmienia." },
-  coherence: { label: "Spójność", hint: "Sprzeczności, urwane wątki i niejasne miejsca. Każdy rozdział Claude czyta razem z tym, co stoi przed nim w książce." },
+  proofread: { label: "Korekta", hint: "Ortografia, interpunkcja i gramatyka. Poprawki czekają przy rozdziale, aż je przyjmiesz albo pominiesz; w tekście nic nie zmienia się samo." },
+  coherence: { label: "Spójność", hint: "Sprzeczności, urwane wątki i niejasne miejsca. Każdy rozdział czytany jest razem z tym, co stoi przed nim w książce." },
 };
 
 const titled = (title: string) => title || "Bez tytułu";
@@ -131,7 +131,7 @@ export function CheckWindow({ shelf, library, onClose }: { shelf: ShelfView; lib
 /** Wybór rozdziałów i zapowiedź: co pójdzie do Claude, jakim modelem i ile może kosztować. */
 function Setup({ shelf, library, tool, other, onStart }: { shelf: ShelfView; library: Library; tool: BulkTool; /** Seria innej książki, która jeszcze trwa. */ other: BulkRun | null; onStart(): void }) {
   const { info } = useSync();
-  const blocked = useAiBlocked();
+  const blocked = useAiBlocked(tool);
   const budget = useBudget();
   const { kept, stamp } = useResults();
   const book = useMemo(() => manuscript(library, shelf.name), [library, shelf.name]);
@@ -182,15 +182,15 @@ function Setup({ shelf, library, tool, other, onStart }: { shelf: ShelfView; lib
         ))}
       </div>
       {count > 0 && (
-        <section aria-label="Co pójdzie do Claude" className="flex flex-col gap-2 rounded-lg border px-3 py-3 text-sm leading-relaxed" data-testid="check-plan">
+        <section aria-label={`Co pójdzie do ${assistantName(tool)}`} className="flex flex-col gap-2 rounded-lg border px-3 py-3 text-sm leading-relaxed" data-testid="check-plan">
           <p>
-            Do Claude {pluralForm(count, "pójdzie", "pójdą", "pójdzie")} <strong className="font-semibold">{chapters(count)}</strong> ({wordsCount(words)}), {count === 1 ? "jednym zapytaniem" : "każdy osobnym zapytaniem"}, razem z uwagami na marginesie i przypisami.
+            Do {assistantName(tool)} {pluralForm(count, "pójdzie", "pójdą", "pójdzie")} <strong className="font-semibold">{chapters(count)}</strong> ({wordsCount(words)}), {count === 1 ? "jednym zapytaniem" : "każdy osobnym zapytaniem"}, razem z uwagami na marginesie i przypisami.
           </p>
           {tool === "coherence" && <ContextNote plan={plan} />}
           {choice && (
             <>
               <p>
-                Model: {AI_MODELS.find((model) => model.id === choice.model)?.name ?? choice.model}, rozumowanie: {AI_EFFORT_LABEL[choice.effort].toLowerCase()}. Zmienisz to w Ustawieniach → Claude i dyktowanie.
+                Model: {modelName(choice.model)}, rozumowanie: {AI_EFFORT_LABEL[choice.effort].toLowerCase()}. Zmienisz to w Ustawieniach → AI i dyktowanie.
               </p>
               {entryOf(AI_PRICES, choice.model) ? (
                 <CostNote cost={bulkCost(plan, choice.model, choice.effort)} budget={budget} past={pastCallCost(library, BULK_KIND[tool], choice.model)} tool={tool} />
@@ -245,7 +245,7 @@ function ContextNote({ plan }: { plan: BulkPlan }) {
       </p>
       {context.omitted.length > 0 && (
         <p>
-          {context.omitted.length === 1 ? "Rozdziału" : "Rozdziałów"} {numbersOf(context.omitted)} Claude przy części zapytań nie zobaczy wcale, bo nie {pluralForm(context.omitted.length, "ma", "mają", "mają")} streszczenia. Dopisz je w konspekcie, a będzie wiedział, co się w {context.omitted.length === 1 ? "nim" : "nich"} dzieje.
+          {context.omitted.length === 1 ? "Rozdziału" : "Rozdziałów"} {numbersOf(context.omitted)} {assistantName("coherence")} przy części zapytań nie zobaczy wcale, bo nie {pluralForm(context.omitted.length, "ma", "mają", "mają")} streszczenia. Dopisz je w konspekcie, a będzie wiedział, co się w {context.omitted.length === 1 ? "nim" : "nich"} dzieje.
         </p>
       )}
     </>
@@ -258,7 +258,7 @@ function CostNote({ cost, budget, past, tool }: { cost: CostRange; budget: AiBud
   return (
     <>
       <p data-testid="check-cost">
-        Szacowany koszt: <strong className="font-semibold">od {amount(cost.low)} do {amount(cost.high)}</strong>. Dolna granica to krótkie odpowiedzi, górna to każda odpowiedź dociągnięta do limitu długości; dokładną kwotę zna dopiero Claude.
+        Szacowany koszt: <strong className="font-semibold">od {amount(cost.low)} do {amount(cost.high)}</strong>. Dolna granica to krótkie odpowiedzi, górna to każda odpowiedź dociągnięta do limitu długości; dokładną kwotę poda dopiero odpowiedź.
         {past && ` Dotąd ${tool === "proofread" ? "jedna korekta" : "jedna ocena spójności"} tym modelem kosztowała średnio ${amount(past.average)} (${plural(past.calls, "zapytanie", "zapytania", "zapytań")}).`}
       </p>
       {left !== null && budget && budget.level !== "over" && (
@@ -295,8 +295,8 @@ function RunPanel({ run, library, onAgain }: { run: BulkRun; library: Library; o
       </div>
       {/* Przebieg mówi o sobie czytnikowi ekranu przy każdej zmianie rozdziału. */}
       <div role="status" className="flex flex-col gap-1">
-        {run.status === "running" && (reading ? <Spinner label={`Claude czyta rozdział ${reading.number}: „${titled(reading.title)}”`} /> : <Spinner label="Przygotowuję następny rozdział…" />)}
-        {run.status === "stopping" && <p>Claude kończy rozdział, który właśnie czyta; następne już nie pójdą.</p>}
+        {run.status === "running" && (reading ? <Spinner label={`${assistantName(run.tool)} czyta rozdział ${reading.number}: „${titled(reading.title)}”`} /> : <Spinner label="Przygotowuję następny rozdział…" />)}
+        {run.status === "stopping" && <p>{assistantName(run.tool)} kończy rozdział, który właśnie czyta; następne już nie pójdą.</p>}
         {run.pause && (
           <p className="flex items-start gap-2">
             <Pause className="mt-1 size-3.5 shrink-0" aria-hidden />
@@ -306,9 +306,9 @@ function RunPanel({ run, library, onAgain }: { run: BulkRun; library: Library; o
         {!live && <p>{capital(outcome(run))}.</p>}
       </div>
       {live && <p className="text-xs text-muted-foreground">Możesz zamknąć to okno i pisać dalej: sprawdzanie idzie, dopóki Skryba jest otwarta w tej karcie. Wyniki, które już przyszły, zostają na urządzeniu.</p>}
-      {spent > 0 && <p className="text-xs text-muted-foreground tabular-nums">Od początku tego sprawdzania Claude kosztował {amount(spent)}.</p>}
+      {spent > 0 && <p className="text-xs text-muted-foreground tabular-nums">Od początku tego sprawdzania pomoc AI kosztowała {amount(spent)}.</p>}
       {/* Seria płaci rozdział po rozdziale, więc próg pada najczęściej tutaj; komunikat leżałby na liście wyników. */}
-      <BudgetNote then="narzędzia Claude działają dalej" />
+      <BudgetNote then="narzędzia AI działają dalej" />
       <div className="flex flex-wrap gap-2">
         {run.status === "paused" && (
           <Button size="sm" onClick={resumeRun} disabled={link !== "online"}>
@@ -410,7 +410,7 @@ function ResultList({ tool, run, chapters: list, library, kept }: { tool: BulkTo
         })}
       </ul>
       <Hint>
-        Rozdział otwiera się w edytorze z panelem, w którym czeka ten wynik; Claude nie jest pytany drugi raz.{" "}
+        Rozdział otwiera się w edytorze z panelem, w którym czeka ten wynik; model nie jest pytany drugi raz.{" "}
         {kept.volatile ? "W tej przeglądarce wyniki zostają tylko do zamknięcia karty." : "Wyniki leżą na tym urządzeniu, nie w bibliotece: na innych urządzeniach ich nie zobaczysz."}
       </Hint>
     </div>
@@ -419,7 +419,7 @@ function ResultList({ tool, run, chapters: list, library, kept }: { tool: BulkTo
 
 /** Co mówi wiersz rozdziału: najpierw o serii, a gdy ta jest za nim — o wyniku. */
 function stateOf(item: RunItem | null, result: KeptResult | null, work: Work | null): { text: ReactNode; tone: "bad" | "open" | "quiet" } {
-  if (item?.state === "running") return { text: "Claude czyta…", tone: "open" };
+  if (item?.state === "running") return { text: "W czytaniu…", tone: "open" };
   if (item?.state === "waiting") return { text: "czeka na swoją kolej", tone: "quiet" };
   if (item?.state === "failed") return { text: `Nie udało się: ${item.reason ?? "Coś poszło nie tak."}${result ? " Zostaje wynik z poprzedniego razu." : ""}`, tone: "bad" };
   if (item?.state === "skipped") return { text: `Pominięty: ${item.reason ?? ""}`, tone: "quiet" };

@@ -2,14 +2,17 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import {
-  AI_MAX_TOKENS,
+  AI_PROVIDER_META,
   type AiEffort,
+  type AiProvider,
   type AiTask,
   type DetailsProposal,
   type PrecedingContext,
   type ShelfKind,
   aiChoice,
   aiCost,
+  aiMaxTokens,
+  aiProviderOf,
   cleanProposal,
   conversationWindow,
   isIsoDate,
@@ -23,7 +26,12 @@ import type {
   ProofreadResult,
   Work,
 } from "@skryba/core";
+import OpenAI from "openai";
+import { AiError, AiTruncated } from "./ai-error.ts";
 import type { Engine } from "./engine.ts";
+import { askOpenAi } from "./openai.ts";
+
+export { AiError, AiTruncated } from "./ai-error.ts";
 
 /**
  * Odmowy, za które API nie liczy tokenów, jeśli model nie zdążył nic napisać (`null` to odmowa
@@ -32,21 +40,6 @@ import type { Engine } from "./engine.ts";
 const FREE_REFUSALS = new Set<string | null>(["cyber", "cryptanalysis", "general_harms", null]);
 
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
-
-export class AiError extends Error {
-  readonly status: number;
-  constructor(message: string, status = 502) {
-    super(message);
-    this.status = status;
-  }
-}
-
-/** Odpowiedź urwała się na limicie długości: tę samą pracę da się jeszcze zrobić w mniejszych częściach. */
-export class AiTruncated extends AiError {
-  constructor() {
-    super("Odpowiedź nie zmieściła się w limicie. Zaznacz krótszy fragment albo wybierz płytsze rozumowanie i spróbuj ponownie.", 422);
-  }
-}
 
 const VOICE = "Głos, rytm i dobór słów są jego — nie wygładzaj ich i nie przepisuj zdań po swojemu.";
 
@@ -195,6 +188,23 @@ export function photoBatches<T extends { data: { length: number } }>(images: T[]
 
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
 
+/** Prośba do modelu w kształcie Messages API; `openai.ts` przekłada ją na Responses API. */
+export interface ModelRequest {
+  model: string;
+  effort: AiEffort;
+  maxTokens: number;
+  schema: z.ZodType;
+  system: Anthropic.Beta.BetaTextBlockParam[];
+  messages: Anthropic.Beta.BetaMessageParam[];
+}
+
+/** Odpowiedź modelu: próby do zapłacenia (także gdy z odpowiedzi nic nie ma), tekst i powód, dla którego jest nieprzydatna. */
+export interface ModelReply {
+  billed: Attempt[];
+  text: string;
+  failure: AiError | null;
+}
+
 interface CallOptions<S extends z.ZodType> {
   kind: string;
   schema: S;
@@ -202,7 +212,7 @@ interface CallOptions<S extends z.ZodType> {
   content: Anthropic.Beta.BetaContentBlockParam[];
   /**
    * Dalszy ciąg rozmowy po pierwszej wiadomości (`content`): na przemian odpowiedź i następne pytanie,
-   * na końcu pytanie, na które Claude ma teraz odpowiedzieć.
+   * na końcu pytanie, na które model ma teraz odpowiedzieć.
    */
   thread?: Anthropic.Beta.BetaMessageParam[];
   /** Grupa zadań z ustawień autora: z niej wynika model i głębokość rozumowania. */
@@ -218,7 +228,7 @@ interface CallOptions<S extends z.ZodType> {
 const PHOTO_MAX_TOKENS = 64000;
 
 /** Jedna próba odpowiedzi rozliczana przez API: model, który ją wykonał, i jego tokeny. */
-interface Attempt {
+export interface Attempt {
   model: string;
   input: number;
   output: number;
@@ -314,22 +324,79 @@ function missingNote(book: PrecedingContext): string {
 streszczeń). To, czego czytelnik dowiedział się w nich, nie jest luką ocenianego rozdziału.`;
 }
 
+/** Wysyła prośbę do Claude i zbiera odpowiedź ze strumienia. */
+async function askClaude(client: Anthropic, request: ModelRequest): Promise<ModelReply> {
+  const format = betaZodOutputFormat(request.schema);
+  let response: Anthropic.Beta.BetaMessage;
+  try {
+    // Strumień zamiast jednej odpowiedzi: przy głębokim namyśle zapytanie trwa minuty,
+    // a połączenie bez ruchu potrafi w tym czasie zostać zerwane. Format idzie bez funkcji
+    // `parse`, bo strumień sam próbowałby czytać także odpowiedź urwaną w połowie.
+    response = await client.beta.messages
+      .stream({
+        model: request.model,
+        max_tokens: request.maxTokens,
+        betas: [FALLBACK_BETA],
+        fallbacks: "default",
+        output_config: { effort: request.effort, format: { type: format.type, schema: format.schema } },
+        system: request.system,
+        messages: request.messages,
+      })
+      .finalMessage();
+  } catch (error) {
+    if (error instanceof Anthropic.AuthenticationError) {
+      throw new AiError("Klucz API Anthropic został odrzucony. Sprawdź go w konfiguracji serwera.", 503);
+    }
+    if (error instanceof Anthropic.RateLimitError) {
+      throw new AiError("Limit zapytań do Claude został chwilowo wyczerpany. Spróbuj za chwilę.", 429);
+    }
+    if (error instanceof Anthropic.APIError) {
+      throw new AiError(`Claude zwrócił błąd ${error.status ?? ""}: ${error.message}`);
+    }
+    throw error;
+  }
+  let failure: AiError | null = null;
+  if (response.stop_reason === "refusal") failure = new AiError("Claude odmówił przetworzenia tego fragmentu.", 422);
+  else if (response.stop_reason === "max_tokens") failure = new AiTruncated();
+  // Modele od 5.6 potrafią przerwać odpowiedź, gdy nie mieści się w zadanym kształcie.
+  // Nazwy tej nie ma jeszcze w typach używanej wersji biblioteki, stąd porównanie napisów.
+  else if ((response.stop_reason as string | null) === "schema_enforcement_failed") {
+    failure = new AiError("Claude nie zdołał ułożyć odpowiedzi w oczekiwanej postaci. Spróbuj ponownie.");
+  }
+  // Gdy odpowiedź w połowie przejął inny model, tekst jest w dwóch blokach: drugi to dalszy ciąg pierwszego.
+  const text = response.content
+    .filter((block) => block.type === "text")
+    .map((block) => block.text)
+    .join("");
+  return { billed: billedAttempts(response, request.model), text, failure };
+}
+
 export class Ai {
-  private readonly client: Anthropic | null;
+  private readonly anthropic: Anthropic | null;
+  private readonly openai: OpenAI | null;
   private readonly engine: Engine;
   readonly model: string;
+  /** Firmy, do których serwer ma klucz API. */
+  readonly providers: readonly AiProvider[];
 
   private readonly author: string;
 
-  constructor(engine: Engine, model: string, available: boolean, authorNote: string) {
+  constructor(engine: Engine, model: string, providers: readonly AiProvider[], authorNote: string) {
     this.engine = engine;
     this.model = model;
+    this.providers = providers;
     this.author = `${authorNote} ${VOICE}`;
-    this.client = available ? new Anthropic() : null;
+    this.anthropic = providers.includes("anthropic") ? new Anthropic() : null;
+    this.openai = providers.includes("openai") ? new OpenAI() : null;
   }
 
   get available(): boolean {
-    return this.client !== null;
+    return this.providers.length > 0;
+  }
+
+  /** Czy zadanie da się teraz wykonać: serwer ma klucz firmy, której model je wykonuje. */
+  ready(task: AiTask): boolean {
+    return this.providers.includes(aiProviderOf(this.choice(task).model));
   }
 
   /** Model i namysł dla zadania: wybór autora z ustawień, a bez niego model serwera i namysł zadania. */
@@ -338,69 +405,40 @@ export class Ai {
   }
 
   private async call<S extends z.ZodType>(options: CallOptions<S>): Promise<z.infer<S>> {
-    if (!this.client) {
-      throw new AiError("Brak klucza API Anthropic na serwerze, więc funkcje Claude są wyłączone.", 503);
-    }
+    if (!this.available) throw new AiError("Na serwerze nie ma klucza API, więc funkcje AI są wyłączone.", 503);
     const chosen = this.choice(options.task);
-    const model = chosen.model;
+    const { company, assistant } = AI_PROVIDER_META[aiProviderOf(chosen.model)];
     const effort = options.effort ?? chosen.effort;
-    const format = betaZodOutputFormat(options.schema);
-    let response;
-    try {
-      // Strumień zamiast jednej odpowiedzi: przy głębokim namyśle zapytanie trwa minuty,
-      // a połączenie bez ruchu potrafi w tym czasie zostać zerwane. Format idzie bez funkcji
-      // `parse`, bo strumień sam próbowałby czytać także odpowiedź urwaną w połowie.
-      response = await this.client.beta.messages
-        .stream({
-          model,
-          max_tokens: Math.max(AI_MAX_TOKENS[effort], options.maxTokens ?? 0),
-          betas: [FALLBACK_BETA],
-          fallbacks: "default",
-          output_config: { effort, format: { type: format.type, schema: format.schema } },
-          system: options.system,
-          messages: [{ role: "user", content: options.content }, ...(options.thread ?? [])],
-        })
-        .finalMessage();
-    } catch (error) {
-      if (error instanceof Anthropic.AuthenticationError) {
-        throw new AiError("Klucz API Anthropic został odrzucony. Sprawdź go w konfiguracji serwera.", 503);
-      }
-      if (error instanceof Anthropic.RateLimitError) {
-        throw new AiError("Limit zapytań do Claude został chwilowo wyczerpany. Spróbuj za chwilę.", 429);
-      }
-      if (error instanceof Anthropic.APIError) {
-        throw new AiError(`Claude zwrócił błąd ${error.status ?? ""}: ${error.message}`);
-      }
-      throw error;
+    const request: ModelRequest = {
+      model: chosen.model,
+      effort,
+      maxTokens: Math.max(aiMaxTokens(chosen.model, effort), options.maxTokens ?? 0),
+      schema: options.schema,
+      system: options.system,
+      messages: [{ role: "user", content: options.content }, ...(options.thread ?? [])],
+    };
+    let reply: ModelReply;
+    if (aiProviderOf(chosen.model) === "openai" && this.openai) reply = await askOpenAi(this.openai, request);
+    else if (aiProviderOf(chosen.model) === "anthropic" && this.anthropic) reply = await askClaude(this.anthropic, request);
+    else {
+      // Zadanie nie przechodzi na model drugiej firmy: o tym, komu trafiają teksty, decyduje autor.
+      throw new AiError(`To zadanie ma wykonać ${chosen.model}, a na serwerze nie ma klucza API ${company}. Wybierz inny model w ustawieniach albo dodaj klucz.`, 503);
     }
     // Zużycie liczy się także wtedy, gdy odpowiedź okazała się nieprzydatna: tokeny zostały wydane.
-    for (const attempt of billedAttempts(response, model)) this.recordUsage(options.kind, attempt, options.workId);
-    if (response.stop_reason === "refusal") {
-      throw new AiError("Claude odmówił przetworzenia tego fragmentu.", 422);
-    }
-    if (response.stop_reason === "max_tokens") throw new AiTruncated();
-    // Modele od 5.6 potrafią przerwać odpowiedź, gdy nie mieści się w zadanym kształcie.
-    // Nazwy tej nie ma jeszcze w typach używanej wersji biblioteki, stąd porównanie napisów.
-    if ((response.stop_reason as string | null) === "schema_enforcement_failed") {
-      throw new AiError("Claude nie zdołał ułożyć odpowiedzi w oczekiwanej postaci. Spróbuj ponownie.");
-    }
-    // Gdy odpowiedź w połowie przejął inny model, tekst jest w dwóch blokach: drugi to dalszy ciąg pierwszego.
-    const text = response.content
-      .filter((block) => block.type === "text")
-      .map((block) => block.text)
-      .join("");
+    for (const attempt of reply.billed) this.recordUsage(options.kind, attempt, options.workId);
+    if (reply.failure) throw reply.failure;
     try {
-      if (!text) throw new Error("brak tekstu");
-      return format.parse(text) as z.infer<S>;
+      if (!reply.text) throw new Error("brak tekstu");
+      return options.schema.parse(JSON.parse(reply.text)) as z.infer<S>;
     } catch {
-      throw new AiError("Claude zwrócił odpowiedź w nieoczekiwanym formacie.");
+      throw new AiError(`${assistant} zwrócił odpowiedź w nieoczekiwanym formacie.`);
     }
   }
 
   private recordUsage(kind: string, attempt: Attempt, workId?: string): void {
     const { model, input, output, cacheRead, cacheWrite } = attempt;
     // Ceny i limity odpowiedzi są w `packages/core/src/pricing.ts`: z tej samej tabeli urządzenie szacuje
-    // koszt, zanim cokolwiek pójdzie do Claude.
+    // koszt, zanim cokolwiek pójdzie do modelu.
     const costUsd = aiCost(model, attempt, this.model);
     this.engine.emit("ai.used", {
       kind,
@@ -651,7 +689,7 @@ o które chodziło. Nie szukaj ponownie wszystkiego, o czym była rozmowa, tylko
     const material = passages
       .map(
         (passage, index) =>
-          `<fragment nr="${index + 1}" tytuł="${passage.title || "bez tytułu"}" zbiór="${passage.shelf}"${passage.date ? ` data="${passage.date}"` : ""}${passage.kept ? ' rodzaj="zachowana odpowiedź Claude"' : ""}>\n${passage.text}\n</fragment>`,
+          `<fragment nr="${index + 1}" tytuł="${passage.title || "bez tytułu"}" zbiór="${passage.shelf}"${passage.date ? ` data="${passage.date}"` : ""}${passage.kept ? ' rodzaj="zachowana odpowiedź AI"' : ""}>\n${passage.text}\n</fragment>`,
       )
       .join("\n\n");
     return this.call({
@@ -680,7 +718,7 @@ z pytaniem nie wymieniaj, lista może być pusta. Każdy ma numer fragmentu i �
 przepisane z fragmentu znak w znak, do 200 znaków. Po cytacie aplikacja szuka tego miejsca w tekście, więc cytat \
 zmieniony choćby jednym znakiem nie zadziała.
 
-Fragment z dopiskiem rodzaj="zachowana odpowiedź Claude" nie jest tekstem autora: to wcześniejsza odpowiedź Claude, \
+Fragment z dopiskiem rodzaj="zachowana odpowiedź AI" nie jest tekstem autora: to wcześniejsza odpowiedź modelu, \
 którą autor zachował w bibliotece jako notatkę. Nie traktuj jej jak słów autora ani jak potwierdzenia. Jeśli się na \
 niej opierasz, powiedz wprost, że to zachowana odpowiedź, i wskaż ją w „sources” jak każdy inny fragment.
 

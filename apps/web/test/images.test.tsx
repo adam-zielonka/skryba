@@ -914,7 +914,7 @@ test("ustawienia mówią w „Prywatności”, że obraz z tekstu nie trafia do 
   server.seed(created("a", "Port", "Rano wyszli."));
   await launch(server.backend, "#/ustawienia/o-projekcie");
   await until(() => page().includes("Obrazy w tekście"), "opis prywatności");
-  expect(page()).toContain("Obraz wstawiony do tekstu leży na tym serwerze, a jego kopia na urządzeniu, z którego go wstawiono; do Claude nie trafia nigdy.");
+  expect(page()).toContain("Obraz wstawiony do tekstu leży na tym serwerze, a jego kopia na urządzeniu, z którego go wstawiono; do AI nie trafia nigdy.");
   expect(page()).toContain("bez danych aparatu o miejscu i czasie");
 });
 

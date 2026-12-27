@@ -833,7 +833,7 @@ export function createDemoBackend(): Backend {
     demo: true,
     info: async () => ({
       user: "wersja pokazowa",
-      ai: { available: true, model: "claude-opus-5-6" },
+      ai: { available: true, model: "claude-opus-5-6", providers: ["anthropic", "openai"] },
       transcription: { available: true, engine: "przykładowe" },
     }),
     snapshot: async () => ({ library, seq: log.length }),

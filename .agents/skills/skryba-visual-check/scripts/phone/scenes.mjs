@@ -2301,7 +2301,7 @@ await scene("ksiazka-sprawdzanie-komunikat", book, async (s) => {
 });
 await scene("ksiazka-sprawdzanie-prog", "#/ustawienia/claude", async (s) => {
   // Próg niższy niż górna granica szacunku i długi tytuł rozdziału na liście wyników.
-  await s.fill("textbox", "Miesięczny próg wydatków na Claude w dolarach", "1");
+  await s.fill("textbox", "Miesięczny próg wydatków na AI w dolarach", "1");
   await s.page.keyboard.press("Enter");
   await settle(s.page, 300);
   await s.go("#/w/kp1");
@@ -2316,7 +2316,7 @@ await scene("ksiazka-sprawdzanie-prog", "#/ustawienia/claude", async (s) => {
 });
 
 await scene("prog-wydatkow", "#/ustawienia/claude", async (s) => {
-  const field = "Miesięczny próg wydatków na Claude w dolarach";
+  const field = "Miesięczny próg wydatków na AI w dolarach";
   const amount = (value) => value.toFixed(2).replace(".", ",");
   // Koszt miesiąca w wersji pokazowej zależy od dnia, więc próg liczy się z kwoty na ekranie: dwa centy ponad
   // nią dają stan „blisko progu”, a jedno zapytanie (korekta kosztuje tu ponad trzy centy) go przekracza.
@@ -2327,7 +2327,7 @@ await scene("prog-wydatkow", "#/ustawienia/claude", async (s) => {
   await settle(s.page, 300);
   await s.check("próg tuż nad kosztem miesiąca", { end: true });
   await s.go("#/statystyki");
-  await s.tap("radio", "Claude");
+  await s.tap("radio", "AI");
   await s.check("statystyki Claude: blisko progu");
   await s.go("#/szukaj");
   await s.check("wyszukiwanie: notka o progu nad wynikami");
@@ -2408,7 +2408,7 @@ await scene("eksport-csv", "#/statystyki", async (s) => {
   await panel("csv-writing");
   await s.check("nie ma czego zapisać");
   // Drugi plik: zużycie Claude.
-  await s.tap("radio", "Claude");
+  await s.tap("radio", "AI");
   await s.tap("radio", "30 dni");
   await panel("csv-claude");
   await s.check("plik ze zużyciem Claude");

@@ -197,7 +197,7 @@ export function StylePanel({ work, editor, onClose, onLeave }: { work: Work; edi
 
   return (
     <Panel title="Styl" onClose={onClose}>
-      <Hint>Policzone na tym urządzeniu, bez Claude i bez sieci. To miejsca do obejrzenia, a nie błędy: o tym, co zostaje, decydujesz Ty.</Hint>
+      <Hint>Policzone na tym urządzeniu, bez AI i bez sieci. To miejsca do obejrzenia, a nie błędy: o tym, co zostaje, decydujesz Ty.</Hint>
       {report.sentences === 0 ? (
         <Hint>W tym tekście nie ma jeszcze zdań do policzenia.</Hint>
       ) : (

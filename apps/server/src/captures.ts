@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import { promisify } from "node:util";
-import { type Library, entryOf, excerpt, joinTranscript, newId, shelfViews } from "@skryba/core";
+import { AI_PROVIDER_META, type Library, aiProviderOf, entryOf, excerpt, joinTranscript, newId, shelfViews } from "@skryba/core";
 import type { Ai, FilingExample, ShelfBrief } from "./ai.ts";
 import { AiError } from "./ai.ts";
 import type { Engine } from "./engine.ts";
@@ -52,8 +52,8 @@ function localToday(): string {
 }
 
 /**
- * Zamienia zapiski ze zdjęć i nagrań na tekst. Zdjęcia czyta Claude; nagrania
- * przepisuje lokalne polecenie (Whisper), a Claude porządkuje interpunkcję.
+ * Zamienia zapiski ze zdjęć i nagrań na tekst. Zdjęcia czyta model wybrany przez autora; nagrania
+ * przepisuje lokalne polecenie (Whisper), a model porządkuje interpunkcję.
  */
 export class CaptureProcessor {
   private readonly queue: string[] = [];
@@ -141,10 +141,11 @@ export class CaptureProcessor {
       });
       if (capture.kind === "photo") {
         const images = files.map((f) => ({ mime: f.ref.mime, data: fs.readFileSync(f.path) }));
+        const { model } = this.ai.choice("photo");
+        const engineName = `${AI_PROVIDER_META[aiProviderOf(model)].assistant} (${model})`;
         const reading = await this.ai.transcribePhotos(images, localToday(), capture.split === true);
-        const engineName = `Claude (${this.ai.choice("photo").model})`;
         const [first, ...rest] = reading.entries;
-        if (!first) throw new AiError("Claude nie zwrócił żadnego tekstu.");
+        if (!first) throw new AiError("Model nie zwrócił żadnego tekstu.");
         // Seria raz już podzielona ma swoje dalsze wpisy jako osobne zapiski (także odłożone i odrzucone).
         // Przepisana ponownie nie dokłada ich drugi raz: z nowego odczytu zostaje tylko jej własny wpis.
         const alreadySplit = Object.values(this.engine.state.captures).some((other) => other.from === captureId);
@@ -169,10 +170,11 @@ export class CaptureProcessor {
       for (const file of files) parts.push(await this.whisper(file.path));
       let text = parts.join("\n\n").trim();
       let engineName = "Whisper";
-      if (text && this.ai.available) {
+      if (text && this.ai.ready("filing")) {
+        const { model } = this.ai.choice("filing");
         try {
           text = await this.ai.tidyDictation(text);
-          engineName = "Whisper + Claude";
+          engineName = `Whisper + ${AI_PROVIDER_META[aiProviderOf(model)].assistant}`;
         } catch (error) {
           console.error("Porządkowanie dyktowania nie powiodło się, zostaje surowy zapis:", error);
         }
@@ -200,7 +202,7 @@ export class CaptureProcessor {
    */
   private async suggest(captureId: string, text: string, date: string | null, time: string | null, source: "kartka" | "nagranie", place = true): Promise<void> {
     let filing = { shelf: null as string | null, title: "", reason: "" };
-    if (place && text.trim() && this.ai.available) {
+    if (place && text.trim() && this.ai.ready("filing")) {
       try {
         const { shelves, examples } = filingContext(this.engine.state);
         filing = await this.ai.suggestFiling(text, shelves, examples, { date, source });

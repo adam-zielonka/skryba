@@ -3,6 +3,7 @@ import { type BulkTool, type Library, type Work, entryOf, manuscript, shelfView,
 import { BackendError } from "../backend/types.ts";
 import { type Sync, sync } from "../sync.ts";
 import { saveOpenWork } from "./actions.ts";
+import { assistantName } from "./assistant.ts";
 import { hold } from "./busy.ts";
 import { plural } from "./history.ts";
 import { printOf, results } from "./results.ts";
@@ -207,7 +208,7 @@ export function takeResultRequest(workId: string): BulkTool | null {
   return tool;
 }
 
-const TOO_LONG = "Rozdział jest za długi, żeby wysłać go do Claude w jednym zapytaniu. Podziel go na dwa teksty.";
+const TOO_LONG = "Rozdział jest za długi, żeby wysłać go w jednym zapytaniu. Podziel go na dwa teksty.";
 
 /** Dlaczego rozdział z serii nie pójdzie do Claude, choć był wybrany; `null`, gdy może iść. */
 function skipReason(library: Library, shelf: string, work: Work | undefined): string | null {
@@ -250,18 +251,21 @@ const isOnline = (): boolean => sync().getState().link === "online";
  */
 const cutAlone = (item: RunItem, inFlight: boolean): boolean => inFlight && item.cut < 2 && isOnline();
 
+/** Kto czyta rozdziały tej serii: „Claude” albo „GPT”. */
+const reader = (): string => assistantName(state.run?.tool ?? "proofread");
+
 /** Rozdział, przy którym urwało się połączenie, idzie jeszcze raz, a Claude mógł go już policzyć. */
-const sentAgain = (item: RunItem): string => ` Rozdział „${item.title || "bez tytułu"}” pójdzie do Claude jeszcze raz; jeśli Claude zdążył go przeczytać, policzy go ponownie.`;
+const sentAgain = (item: RunItem): string => ` Rozdział „${item.title || "bez tytułu"}” pójdzie do ${reader()} jeszcze raz; jeśli ${reader()} zdążył go przeczytać, policzy go ponownie.`;
 
 function pauseText(kind: PauseKind, item: RunItem, error: unknown, inFlight: boolean): string {
   if (kind === "offline") {
     const again = inFlight ? sentAgain(item) : "";
     if (item.cut >= 2) return `Połączenie z serwerem urwało się drugi raz przy tym samym rozdziale. Wznów sprawdzanie, gdy będzie stabilne.${again}`;
-    if (cutAlone(item, inFlight)) return `Połączenie urwało się, zanim Claude skończył. Sprawdzanie ruszy dalej samo za chwilę.${again}`;
+    if (cutAlone(item, inFlight)) return `Połączenie urwało się, zanim ${reader()} skończył. Sprawdzanie ruszy dalej samo za chwilę.${again}`;
     return `Nie ma połączenia z serwerem. Sprawdzanie czeka i ruszy dalej samo, gdy połączenie wróci.${again}`;
   }
   if (kind === "auth") return "Logowanie wygasło. Zaloguj się ponownie; wyniki, które już przyszły, zostają na urządzeniu.";
-  if (kind === "limit") return "Claude chwilowo nie przyjmuje kolejnych zapytań (limit). Wznów sprawdzanie za chwilę.";
+  if (kind === "limit") return `${reader()} chwilowo nie przyjmuje kolejnych zapytań (limit). Wznów sprawdzanie za chwilę.`;
   return `${error instanceof Error && error.message ? error.message : "Serwer nie może teraz sprawdzać tekstów."} Sprawdzanie czeka.`;
 }
 
@@ -271,7 +275,7 @@ function pause(kind: PauseKind, item: RunItem, error: unknown, inFlight: boolean
   patchRun({ status: "paused", pause: { kind, text } });
   const run = state.run;
   // Komunikat poza oknem zostaje na ekranie dłużej niż ta chwila, więc nie mówi, że seria czeka.
-  if (run) tell(alone ? `${titled(run)}: połączenie urwało się, zanim Claude skończył.${sentAgain(item)}` : `${titled(run)} czeka. ${text}`, run);
+  if (run) tell(alone ? `${titled(run)}: połączenie urwało się, zanim ${reader()} skończył.${sentAgain(item)}` : `${titled(run)} czeka. ${text}`, run);
   if (alone) retrySoon(item);
 }
 

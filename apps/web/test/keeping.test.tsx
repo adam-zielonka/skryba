@@ -101,9 +101,9 @@ test("odpowiedź o rozdziale staje się notatką tej samej książki, a jej sło
   await key(" Sprawdzić w rozdziale drugim.");
   await click(button("Historia"));
   const history = () => host.querySelector('aside[aria-label="Historia zmian"]') as HTMLElement | null;
-  await until(() => (history()?.textContent ?? "").includes("odpowiedź Claude"), "historia notatki");
+  await until(() => (history()?.textContent ?? "").includes("odpowiedź AI"), "historia notatki");
   // Pierwsza wersja to odpowiedź Claude, nie „poprawki”.
-  expect(history()?.textContent).not.toContain("poprawki Claude");
+  expect(history()?.textContent).not.toContain("poprawki AI");
   await until(() => streaks(sync.getState().library, day).today === 4, "cztery słowa autora");
   expect(writingStats(sync.getState().library, { from: day, to: day }).bySource).toEqual({ editor: 4, capture: 0, import: 0, ai: 0 });
 });

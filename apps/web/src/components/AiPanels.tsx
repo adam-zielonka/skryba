@@ -1,6 +1,7 @@
 import { BookOpen, Check, ExternalLink, ScanSearch, SpellCheck, X } from "lucide-react";
 import { type RefObject, useEffect, useMemo, useRef, useState } from "react";
-import { type CoherenceResult, type DefinitionResult, type FindingSeverity, type Suggestion, type SuggestionCategory, type Work, precedingChapters } from "@skryba/core";
+import { type AiTask, type CoherenceResult, type DefinitionResult, type FindingSeverity, type Suggestion, type SuggestionCategory, type Work, precedingChapters } from "@skryba/core";
+import { aiMissing, assistantName } from "../lib/assistant.ts";
 import { formatRelative, plural, pluralForm } from "../lib/history.ts";
 import { type KeptResult, isCurrent, openSuggestions, printOf, results, useKeptResult } from "../lib/results.ts";
 import { sync, useSync } from "../sync.ts";
@@ -24,12 +25,11 @@ export function useEditorTick(editor: RefObject<EditorHandle | null>, selection 
   return tick;
 }
 
-/** Wspólny komunikat, gdy funkcje Claude nie są teraz dostępne. */
-export function useAiBlocked(): string | null {
-  const { link, info } = useSync();
+/** Wspólny komunikat, gdy tego zadania nie da się teraz zlecić. */
+export function useAiBlocked(task: AiTask): string | null {
+  const { link, info, library } = useSync();
   if (link !== "online") return "Do tej funkcji potrzebne jest połączenie z serwerem. Pisać możesz bez niego.";
-  if (info && !info.ai.available) return "Na serwerze nie ustawiono klucza API Anthropic, więc funkcje Claude są wyłączone.";
-  return null;
+  return aiMissing(task, { library, info });
 }
 
 const CATEGORY_TONE: Record<SuggestionCategory, "del" | "warn" | "accent" | "plain"> = {
@@ -74,7 +74,7 @@ function KeptNote({ kept, text }: { kept: KeptResult; text: string }) {
 }
 
 export function ProofreadPanel({ work, editor, onClose, onApplied }: PanelProps & { onApplied(count: number): void }) {
-  const blocked = useAiBlocked();
+  const blocked = useAiBlocked("proofread");
   const [error, setError] = useState<string | null>(null);
   const { kept, busy } = useKeptResult("proofread", work.id);
   const result = kept?.proofread ?? null;
@@ -132,7 +132,7 @@ export function ProofreadPanel({ work, editor, onClose, onApplied }: PanelProps 
   return (
     <Panel title="Korekta" onClose={onClose}>
       <Hint>
-        Claude wskaże błędy ortograficzne, interpunkcyjne i gramatyczne. Każdą poprawkę przyjmujesz albo pomijasz osobno;
+        {assistantName("proofread")} wskaże błędy ortograficzne, interpunkcyjne i gramatyczne. Każdą poprawkę przyjmujesz albo pomijasz osobno;
         tekst zmienia się dopiero po Twojej decyzji.
       </Hint>
       {blocked ? (
@@ -145,7 +145,7 @@ export function ProofreadPanel({ work, editor, onClose, onApplied }: PanelProps 
           </button>
         </>
       )}
-      {busy && <Spinner label="Claude czyta tekst…" />}
+      {busy && <Spinner label={`${assistantName("proofread")} czyta tekst…`} />}
       {error && <ErrorNote>{error}</ErrorNote>}
       {result && !busy && (
         <>
@@ -208,7 +208,7 @@ const DICTIONARIES = [
 ];
 
 export function DictionaryPanel({ editor, onClose }: PanelProps) {
-  const blocked = useAiBlocked();
+  const blocked = useAiBlocked("define");
   const [word, setWord] = useState("");
   const [context, setContext] = useState("");
   /** Miejsce słowa wziętego z tekstu razem z tym, co tam wtedy stało. */
@@ -386,7 +386,7 @@ function contextLine(context: CoherenceResult["context"]): string {
 }
 
 export function CoherencePanel({ work, editor, onClose }: PanelProps) {
-  const blocked = useAiBlocked();
+  const blocked = useAiBlocked("coherence");
   const { library } = useSync();
   const { kept, busy } = useKeptResult("coherence", work.id);
   const [withShelf, setWithShelf] = useState(false);
@@ -437,7 +437,7 @@ export function CoherencePanel({ work, editor, onClose }: PanelProps) {
   return (
     <Panel title="Sens i spójność" onClose={onClose}>
       <Hint>
-        Claude przeczyta tekst jak redaktor: szuka sprzeczności, urwanych wątków i zdań, których sensu nie da się
+        {assistantName("coherence")} przeczyta tekst jak redaktor: szuka sprzeczności, urwanych wątków i zdań, których sensu nie da się
         odtworzyć. Niczego nie zmienia — dostajesz listę uwag.
       </Hint>
       <fieldset className="space-y-2 text-sm">
@@ -486,7 +486,7 @@ export function CoherencePanel({ work, editor, onClose }: PanelProps) {
           </button>
         </>
       )}
-      {busy && <Spinner label="Claude czyta uważnie; to może potrwać minutę…" />}
+      {busy && <Spinner label={`${assistantName("coherence")} czyta uważnie; to może potrwać minutę…`} />}
       {error && <ErrorNote>{error}</ErrorNote>}
       {result && !busy && (
         <>

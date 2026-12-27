@@ -108,7 +108,7 @@ test("pisanie dzień po dniu: każdy dzień zakresu ma wiersz, a źródła dają
   ]);
   const file = writingCsv(lib, { from: "2026-03-08", to: "2026-03-13" });
   assert.deepEqual(table(file), [
-    ["Data", "Słowa", "Pisane w edytorze", "Z zapisków i dyktowania", "Z importu", "Poprawki Claude", "Zapisy", "Czas pisania (min)"],
+    ["Data", "Słowa", "Pisane w edytorze", "Z zapisków i dyktowania", "Z importu", "Poprawki AI", "Zapisy", "Czas pisania (min)"],
     ["2026-03-08", "0", "0", "0", "0", "0", "0", ""],
     ["2026-03-09", "120", "120", "0", "0", "0", "2", ""],
     // 100 i 3 słowa przeskalowane do 73 dają 70,87 i 2,13: po zaokrągleniu 71 i 2, razem dalej 73.

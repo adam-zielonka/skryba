@@ -59,7 +59,7 @@ test("złe wartości nowych pól dostają odmowę z powodem, a poprawne zmiany z
     [
       "Tygodniowy cel to liczba słów od 1 do 1 000 000.",
       "Przynajmniej jeden dzień tygodnia musi zostać dniem pisania.",
-      "Miesięczny próg wydatków na Claude to kwota od 0,01 do 100 000 dolarów.",
+      "Miesięczny próg wydatków na AI to kwota od 0,01 do 100 000 dolarów.",
       "Limit tekstu to liczba większa od zera.",
     ],
   );

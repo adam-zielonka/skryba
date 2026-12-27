@@ -129,7 +129,7 @@ async function withAi(model: string, script: (asked: Asked) => Step[], run: (ai:
     if (event.type === "ai.used") used.push(event.payload);
   });
   try {
-    await run(new Ai(engine, model, true, ""), used, api.requests, engine);
+    await run(new Ai(engine, model, ["anthropic"], ""), used, api.requests, engine);
   } finally {
     api.close();
     store.close();

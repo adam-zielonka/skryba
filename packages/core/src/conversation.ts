@@ -73,7 +73,8 @@ export function conversationWindow<T extends Exchange>(history: readonly T[], li
 /**
  * Pole `source` tekstu, który autor założył z odpowiedzi Claude („Zachowaj jako notatkę”). Po nim serwer
  * poznaje, że fragment podawany z pytaniem do biblioteki to wcześniejsza odpowiedź, a nie tekst autora;
- * pole przechodzi też przez kopię do pliku i wgranie jej z powrotem.
+ * pole przechodzi też przez kopię do pliku i wgranie jej z powrotem. To znacznik, nie podpis: leży już
+ * w dziennikach, więc jest ten sam także dla odpowiedzi innego modelu, a czyja to odpowiedź, mówi treść notatki.
  */
 export const KEPT_ANSWER_SOURCE = "odpowiedź Claude";
 

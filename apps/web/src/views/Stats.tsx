@@ -59,7 +59,7 @@ const RANGES: { id: Range; label: string; short?: string; long: string }[] = [
 const KIND_COLOR: Record<ShelfKind, string> = { book: "var(--chart-book)", journal: "var(--chart-journal)", collection: "var(--chart-collection)" };
 /** Jedna barwa dla wykresów, które nie dzielą słów na rodzaje zbiorów. */
 const SINGLE = "var(--chart-extra)";
-const SOURCE_LABEL = { editor: "Pisane w edytorze", capture: "Z zapisków i dyktowania", import: "Z importu", ai: "Poprawki Claude" } as const;
+const SOURCE_LABEL = { editor: "Pisane w edytorze", capture: "Z zapisków i dyktowania", import: "Z importu", ai: "Poprawki AI" } as const;
 const WEEKDAY_LONG = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"];
 const WEEKDAY_SHORT = ["pon", "wt", "śr", "czw", "pt", "sob", "nd"];
 const ALL = "__wszystko__";
@@ -206,7 +206,7 @@ export function StatsView({ library, shelves, year = null, onClose }: { library:
               onChange={setMode}
               options={[
                 { id: "writing", label: "Pisanie" },
-                { id: "claude", label: "Claude" },
+                { id: "claude", label: "AI" },
               ]}
               label="Co pokazać"
             />
@@ -263,7 +263,7 @@ export function StatsView({ library, shelves, year = null, onClose }: { library:
         {mode === "claude" && (
           <>
             <Crumb />
-            <span className="px-1.5 font-medium">Pomoc Claude</span>
+            <span className="px-1.5 font-medium">Pomoc AI</span>
           </>
         )}
       </OverlayHeader>
@@ -904,10 +904,10 @@ function Claude({ library, from, to, rangeLong }: { library: Library; from: stri
               ))}
             </ul>
           ) : (
-            <p className="text-sm text-muted-foreground">W tym okresie Claude nie był używany.</p>
+            <p className="text-sm text-muted-foreground">W tym okresie pomoc AI nie była używana.</p>
           )}
         </section>
-        <Panel title={`Koszt w dolarach ${perUnit}`} hint="Szacunek z liczby tokenów według cennika; dokładny rachunek pokazuje konsola Anthropic.">
+        <Panel title={`Koszt w dolarach ${perUnit}`} hint="Szacunek z liczby tokenów według cennika; dokładny rachunek pokazuje konsola dostawcy (Anthropic albo OpenAI).">
           <ColumnChart
             height={264}
             columns={list.map((bucket) => ({
@@ -918,7 +918,7 @@ function Claude({ library, from, to, rangeLong }: { library: Library; from: stri
             }))}
             format={money}
             axisFormat={(value, digits) => value.toLocaleString("pl-PL", { minimumFractionDigits: Math.max(2, digits), maximumFractionDigits: Math.max(2, digits) })}
-            label={`Koszt pomocy Claude ${perUnit}, ${rangeLong}: razem ${money(stats.costUsd)}.`}
+            label={`Koszt pomocy AI ${perUnit}, ${rangeLong}: razem ${money(stats.costUsd)}.`}
             unit="koszt"
           />
         </Panel>
@@ -928,7 +928,7 @@ function Claude({ library, from, to, rangeLong }: { library: Library; from: stri
         <Tile label="Koszt" value={money(stats.costUsd)} />
         <Tile label="Zapytania" value={formatCount(stats.calls)} hint={stats.calls > 0 ? `średnio ${money(stats.costUsd / stats.calls)}` : undefined} />
         <Tile label="Tokeny wejściowe" value={formatCount(stats.inputTokens)} hint="Twój tekst i polecenia" />
-        <Tile label="Tokeny wyjściowe" value={formatCount(stats.outputTokens)} hint="odpowiedzi Claude" />
+        <Tile label="Tokeny wyjściowe" value={formatCount(stats.outputTokens)} hint="odpowiedzi modeli" />
       </section>
 
       <Panel
@@ -967,8 +967,8 @@ function Claude({ library, from, to, rangeLong }: { library: Library; from: stri
         id="csv-claude"
         hint="Dzień po dniu, osobno dla każdego rodzaju pomocy i modelu: zapytania, tokeny i koszt w dolarach."
         scope={`Zakres pliku: ${spanOf(from, to, stats.days.length)}. Dni bez zapytań nie mają wierszy.`}
-        empty={usageRows > 0 ? null : "W tym okresie Claude nie był używany, więc plik byłby pusty."}
-        onSave={() => saveCsv(`skryba-claude-${from}_${to}.csv`, aiUsageCsv(library, from, to), `Zużycie Claude (${plural(usageRows, "wiersz", "wiersze", "wierszy")})`)}
+        empty={usageRows > 0 ? null : "W tym okresie pomoc AI nie była używana, więc plik byłby pusty."}
+        onSave={() => saveCsv(`skryba-ai-${from}_${to}.csv`, aiUsageCsv(library, from, to), `Zużycie AI (${plural(usageRows, "wiersz", "wiersze", "wierszy")})`)}
       />
     </>
   );

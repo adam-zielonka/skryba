@@ -335,7 +335,7 @@ Interfejs i komunikaty są po polsku.
   nią, zamiast zakrywać pole, w którym autor pisze (`App.tsx`).
 - Autor ma coś w toku (niezapisany akapit, otwarty zapisek, nagranie): zgłasza to `hold` albo
   `useHold` z `apps/web/src/lib/busy.ts`. Aplikacja nie przeładowuje się sama, dopóki `isBusy()`.
-- Model i głębokość rozumowania Claude wybiera autor (`prefs.set` z polem `ai`, raz dla wszystkich
+- Model i głębokość rozumowania wybiera autor (`prefs.set` z polem `ai`, raz dla wszystkich
   zadań albo osobno dla każdej grupy z `AI_TASKS`). Lista modeli, grup i domyślnych poziomów jest
   w `packages/core/src/assistant.ts`; serwer pyta o nie przy każdym wywołaniu (`Ai.choice`).
   Nowe wywołanie Claude podaje `task`, nie własny poziom namysłu. Odpowiedzi narzędzi wracają
@@ -344,11 +344,24 @@ Interfejs i komunikaty są po polsku.
   a poprzednie trafia do `AI_SUCCESSORS`: dziennik i kolejki urządzeń mogą dalej nieść stary
   identyfikator, więc `validate` go przyjmuje, a `apply` i `aiChoice` zamieniają na następcę.
   Przy takiej zmianie dopisz ceny w `AI_PRICES` (`packages/core/src/pricing.ts`), także dla modeli, na które
-  API przechodzi po odmowie, i sprawdź identyfikatory w Models API zamiast je zgadywać.
+  API przechodzi po odmowie, i sprawdź identyfikatory w Models API (u OpenAI w dokumentacji modeli) zamiast je zgadywać; droższe długie prośby ma `AI_LONG_PROMPT`.
   Z tej samej tabeli serwer liczy `ai.used`, a okno sprawdzania rozdziałów szacuje koszt (`estimateCost`):
   od krótkiej odpowiedzi do odpowiedzi dociągniętej do `AI_MAX_TOKENS`. Szacunek to zawsze przedział.
   Jedno wywołanie bywa kilkoma płatnymi podejściami (model odmówił, odpowiedział następny):
   `billedAttempts` zapisuje `ai.used` dla każdego, które API policzyło, w cenie jego modelu.
+- Modele są od dwóch firm (`AI_PROVIDERS`), a czyj jest model, mówi jego nazwa (`aiProviderOf`). „Claude” w tym
+  pliku i w komentarzach kodu znaczy zwykle model wybrany do zadania, także GPT. `Ai` układa każdą prośbę raz,
+  w kształcie Messages API (`ModelRequest`); `askClaude` wysyła ją wprost, a `apps/server/src/openai.ts` przekłada
+  na Responses API. Nowe narzędzie nie wie więc, kto je wykona, ale nowy rodzaj bloku trzeba dopisać w `contentOf`.
+  Trzy rzeczy w `openai.ts` są celowe: `store: false` (bez tego OpenAI trzyma treść co najmniej 30 dni), jawne
+  znaczniki pamięci podręcznej (domyślny tryb dopłaca za zapis całej prośby) i czytanie strumienia bez
+  `responses.stream`, który na odpowiedzi urwanej w połowie rzuca błąd, zanim policzymy jej koszt.
+  Bez klucza firmy wybranego modelu zadanie kończy się błędem 503 i nigdy nie przechodzi na drugą firmę: o tym,
+  komu trafiają teksty, decyduje autor. Zdanie w interfejsie przy konkretnym narzędziu nazywa odbiorcę przez
+  `assistantName(zadanie)` (`apps/web/src/lib/assistant.ts`: „Claude” albo „GPT”, oba nieodmienne), a zdanie
+  o wszystkich zadaniach naraz (koszt, statystyki, historia) mówi „AI”. Narzędzie pyta o dostępność przez
+  `useAiBlocked(zadanie)`, nie przez samo `info.ai.available`. `KEPT_ANSWER_SOURCE` zostaje „odpowiedź Claude” także
+  dla GPT, bo to znacznik leżący w dziennikach.
 - Korekta i spójność wielu rozdziałów (`views/BookCheck.tsx`, seria w `lib/bulk.ts`, wyniki w `lib/results.ts`,
   plan i tło w `packages/core/src/preceding.ts`). Serię prowadzi urządzenie, poza drzewem widoków: rozdział po
   rozdziale, przez te same wejścia co narzędzie przy jednym tekście, więc serwer o serii nic nie wie i nic z niej
@@ -445,8 +458,8 @@ Interfejs i komunikaty są po polsku.
   przed sobą, zaczynając: zmiana z innego urządzenia nie ginie pod polem, którego autor nie zmienił.
 - Testy wywołań Claude nie dotykają prawdziwego API. W aplikacji odpowiedzi na pytania o tekst podstawia
   `fakeClaude` z `apps/web/test/harness.tsx`; testy serwera stawiają API Anthropic na niby
-  (`apps/server/test/claude.ts`) i widzą całe żądanie, które SDK wysyła do Claude: polecenia, wiadomości
-  i wymagany kształt odpowiedzi.
+  (`apps/server/test/claude.ts`; OpenAI w `openai.test.ts`) i widzą całe żądanie, które SDK wysyła: polecenia,
+  wiadomości i wymagany kształt odpowiedzi.
 - Ustawienia są dwojakie: wspólne dla urządzeń (zdarzenie `prefs.set`, np. dzienny cel)
   i lokalne dla urządzenia (`apps/web/src/lib/prefs.ts`: paleta, skład tekstu w edytorze, godzina
   przypomnienia). Lokalne czyta się z pamięci przeglądarki raz, przy wczytaniu modułu (`read`), i ten
@@ -845,7 +858,7 @@ Interfejs i komunikaty są po polsku.
   streszczenie, etykiety), który autor przyjmuje albo pomija. Nic od Claude nie trafia do treści tekstu
   ani do jego opisu bez działania autora, które znaczy dokładnie to; słowa Claude zachowane w bibliotece
   są podpisane i nie liczą się jako pisanie autora.
-- Wywołania Claude idą przez oficjalny SDK w `apps/server/src/ai.ts`; każde
+- Wywołania modeli idą przez oficjalne SDK obu firm (`apps/server/src/ai.ts`, `openai.ts`); każde
   zużycie jest zapisywane zdarzeniem `ai.used`.
 - Co i kiedy trafia do Claude, mówi autorowi grupa „Prywatność” w Ustawieniach → O projekcie
   (`About` w `apps/web/src/views/Settings.tsx`). Nowe wywołanie Claude albo nowa treść dołączana
