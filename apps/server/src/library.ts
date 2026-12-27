@@ -1,4 +1,4 @@
-import { LIBRARY_CONVERSATION_LIMITS, type Library, type LibraryAnswer, type LibraryExchange, type LibrarySource, type SearchIndex, conversationWindow, findPassages, locateQuote } from "@skryba/core";
+import { LIBRARY_CONVERSATION_LIMITS, type Library, type LibraryAnswer, type LibraryExchange, type LibrarySource, type SearchIndex, bareQuote, conversationWindow, findPassages, locateQuote } from "@skryba/core";
 import type { Ai } from "./ai.ts";
 
 /**
@@ -33,10 +33,11 @@ export async function askLibrary(ai: Ai, index: SearchIndex, library: () => Libr
     if (!passage || !work) continue;
     // Claude czytał fragment, więc cytat wskazuje miejsce w nim: to samo zdanie może stać w tekście
     // także wcześniej. Dopiero gdy we fragmencie go nie ma, liczy się cały tekst.
-    const within = locateQuote(passage.text, source.quote);
-    const found = within >= 0 ? passage.from + within : locateQuote(work.text, source.quote);
+    const cited = bareQuote(work.text, source.quote);
+    const within = locateQuote(passage.text, cited);
+    const found = within >= 0 ? passage.from + within : locateQuote(work.text, cited);
     // Cytat, którego nie ma w tekście, nie jest cytatem: zostaje samo wskazanie fragmentu.
-    const quote = found >= 0 ? source.quote.trim() : "";
+    const quote = found >= 0 ? cited.trim() : "";
     const at = found >= 0 ? found : passage.from;
     // Bez cytatu źródła odróżnia tylko miejsce: dwa fragmenty jednego tekstu to dwa źródła.
     if (sources.some((other) => other.workId === work.id && other.quote === quote && (quote !== "" || other.at === at))) continue;

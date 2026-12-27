@@ -128,7 +128,7 @@ test("prośba do GPT: Responses API, bez zapisywania na koncie, polecenia jako w
   );
 });
 
-test("rozmowa o tekście: wcześniejsze odpowiedzi idą jako asystent, a znaczniki pamięci podręcznej zostają na miejscu", async () => {
+test("rozmowa o tekście: wcześniejsze odpowiedzi idą jako asystent, a znacznik pamięci podręcznej ma każdy blok do ostatniego oznaczonego", async () => {
   await withOpenAi(
     () => says({ answer: "Tak." }),
     async ({ ai, requests }) => {
@@ -138,7 +138,31 @@ test("rozmowa o tekście: wcześniejsze odpowiedzi idą jako asystent, a znaczni
       assert.deepEqual(input.map((message) => message.role), ["developer", "user", "assistant", "user"]);
       assert.equal(input[2]?.content, JSON.stringify({ answer: "Latarnik." }));
       const marks = input.map((message) => (typeof message.content === "string" ? 0 : message.content.filter((part) => part.prompt_cache_breakpoint?.mode === "explicit").length));
-      assert.deepEqual(marks, [0, 1, 0, 1]);
+      assert.deepEqual(marks, [1, 2, 0, 1]);
+    },
+  );
+});
+
+/** Miejsca, w których OpenAI zapisuje i szuka pamięci podręcznej: początek prośby, razem ze znacznikami, do każdego znacznika. */
+function cachePrefixes(asked: Asked): string[] {
+  const parts = asked.input.flatMap((message) => (typeof message.content === "string" ? [{ type: message.role, text: message.content } as Part] : message.content));
+  return parts.flatMap((part, at) => (part.prompt_cache_breakpoint ? [JSON.stringify(parts.slice(0, at + 1))] : []));
+}
+
+test("następny rozdział i następne dopytanie zaczynają się od tego, co poprzednia prośba zapisała w pamięci podręcznej", async () => {
+  await withOpenAi(
+    (asked) => says(asked.input.some((message) => JSON.stringify(message.content).includes("utwór-oceniany")) ? { findings: [], summary: "Trzyma się." } : { answer: "Tak." }),
+    async ({ ai, requests }) => {
+      const pieces = [1, 2, 3, 4].map((number) => ({ workId: `r${number}`, number, title: `Rozdział ${number}`, form: "whole" as const, text: `Treść rozdziału ${number}.` }));
+      // Ostatnia prośba przeskakuje jeden rozdział: autor nie musi zaznaczyć wszystkich po kolei.
+      for (const before of [1, 2, 4]) await ai.coherence(work, work.text, null, [], { number: before + 1, pieces: pieces.slice(0, before), omitted: [] });
+      const talk = [{ question: "Kto gasi światło?", answer: "Latarnik." }, { question: "A zimą?", answer: "Nikt." }, { question: "Dlaczego?", answer: "Bo mróz." }];
+      for (const earlier of [0, 1, 2, 3]) await ai.ask(work, work.text, talk[earlier]?.question ?? "I co dalej?", talk.slice(0, earlier));
+      const prefixes = requests.map(cachePrefixes);
+      for (const [previous, next] of [[0, 1], [1, 2], [3, 4], [4, 5], [5, 6]] as const) {
+        const written = prefixes[previous]?.at(-1);
+        assert.ok(written && prefixes[next]?.includes(written), `prośba ${next + 1} nie sięga do zapisu prośby ${previous + 1}`);
+      }
     },
   );
 });
@@ -253,4 +277,11 @@ test("konfiguracja: klucz OpenAI włącza GPT, a model domyślny zmienia tylko w
   assert.deepEqual(ai({ OPENAI_API_KEY: "o" }), { providers: ["openai"], model: "gpt-6.2-sol" });
   assert.deepEqual(ai({ ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o" }), { providers: ["anthropic", "openai"], model: "claude-opus-5-6" });
   assert.deepEqual(ai({ ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o", SKRYBA_MODEL: "gpt-6-luna" }).model, "gpt-6-luna");
+});
+
+test("cytat, który model zamknął w cudzysłowie, wskazuje miejsce w tekście", async () => {
+  await withOpenAi(
+    () => says({ findings: [{ quote: "„zeszła nad ranem”", severity: "drobiazg", issue: "Kiedy?", suggestion: "" }], summary: "" }),
+    async ({ ai }) => assert.equal((await ai.coherence(work, work.text, null, [])).findings[0]?.quote, "zeszła nad ranem"),
+  );
 });

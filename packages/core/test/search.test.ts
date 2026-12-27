@@ -3,7 +3,7 @@ process.env.TZ = "Europe/Warsaw";
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type Capture, type Library, SearchIndex, type Work, emptyLibrary, findPassages, locateQuote, matchRanges, parseQuery, replaceWord, stemPl } from "../src/index.ts";
+import { type Capture, type Library, SearchIndex, type Work, bareQuote, emptyLibrary, findPassages, locateQuote, matchRanges, parseQuery, replaceWord, stemPl } from "../src/index.ts";
 
 function work(id: string, shelf: string, title: string, text: string, extra: Partial<Work> = {}): Work {
   return {
@@ -864,4 +864,8 @@ test("fragmenty do odpowiedzi: krótki tekst w całości, z długiego okno wokó
   assert.equal(locateQuote(LATARNIA.text, "kuter z pocztą"), LATARNIA.text.indexOf("kuter z pocztą"));
   assert.equal(locateQuote(LATARNIA.text, "sto czterdzieści dwa.  Po południu"), LATARNIA.text.indexOf("sto czterdzieści dwa"));
   assert.equal(locateQuote(LATARNIA.text, "tego tu nie ma"), -1);
+  // Model bywa, że sam zamyka cytat w cudzysłowie; cudzysłów autora zostaje.
+  assert.equal(bareQuote(LATARNIA.text, "„kuter z pocztą”"), "kuter z pocztą");
+  assert.equal(bareQuote("Napis „Olszyny” zbladł.", "„Olszyny”"), "„Olszyny”");
+  assert.equal(bareQuote(LATARNIA.text, "„tego tu nie ma”"), "„tego tu nie ma”");
 });

@@ -354,7 +354,8 @@ Interfejs i komunikaty są po polsku.
   w kształcie Messages API (`ModelRequest`); `askClaude` wysyła ją wprost, a `apps/server/src/openai.ts` przekłada
   na Responses API. Nowe narzędzie nie wie więc, kto je wykona, ale nowy rodzaj bloku trzeba dopisać w `contentOf`.
   Trzy rzeczy w `openai.ts` są celowe: `store: false` (bez tego OpenAI trzyma treść co najmniej 30 dni), jawne
-  znaczniki pamięci podręcznej (domyślny tryb dopłaca za zapis całej prośby) i czytanie strumienia bez
+  znaczniki pamięci podręcznej (domyślny tryb dopłaca za zapis całej prośby; stoją na każdym bloku aż do ostatniego
+  oznaczonego, bo OpenAI szuka zapisu tylko w miejscach ze znacznikiem i porównuje początek razem z nimi) i czytanie strumienia bez
   `responses.stream`, który na odpowiedzi urwanej w połowie rzuca błąd, zanim policzymy jej koszt.
   Bez klucza firmy wybranego modelu zadanie kończy się błędem 503 i nigdy nie przechodzi na drugą firmę: o tym,
   komu trafiają teksty, decyduje autor. Zdanie w interfejsie przy konkretnym narzędziu nazywa odbiorcę przez

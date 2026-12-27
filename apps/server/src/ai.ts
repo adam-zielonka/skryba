@@ -13,6 +13,7 @@ import {
   aiCost,
   aiMaxTokens,
   aiProviderOf,
+  bareQuote,
   cleanProposal,
   conversationWindow,
   isIsoDate,
@@ -507,7 +508,7 @@ słowo mogło chodzić.`,
    * Spójność: czy tekst ma sens i zgadza się z tłem. Tło jest jedno z dwóch: inne teksty z tego samego
    * zbioru (`context`) albo, dla rozdziału książki, to, co stoi przed nim (`book` z `precedingChapters`).
    */
-  coherence(work: Work, text: string, focus: string | null, context: Work[], book: PrecedingContext | null = null): Promise<CoherenceResult> {
+  async coherence(work: Work, text: string, focus: string | null, context: Work[], book: PrecedingContext | null = null): Promise<CoherenceResult> {
     const related = context
       .map((w) => `<utwór tytuł="${w.title}"${w.date ? ` data="${w.date}"` : ""}>\n${w.text}\n</utwór>`)
       .join("\n\n");
@@ -542,7 +543,7 @@ czy całość się trzyma. Jeśli nie ma zastrzeżeń, zwróć pustą listę i p
     // wtedy tak samo i czyta się z pamięci podręcznej. Sam rozdział książki znacznika nie dostaje, bo następne
     // wywołanie serii ma już inne tło i jego zapis byłby tylko dopłatą.
     const place = book ? `\nTo rozdział ${book.number} książki.${missingNote(book)}` : "";
-    return this.call({
+    const result = await this.call({
       kind: "spójność",
       schema: Coherence,
       task: "coherence",
@@ -553,6 +554,7 @@ czy całość się trzyma. Jeśli nie ma zastrzeżeń, zwróć pustą listę i p
         { type: "text", text: task },
       ],
     });
+    return { ...result, findings: result.findings.map((finding) => ({ ...finding, quote: bareQuote(text, finding.quote) })) };
   }
 
   /**

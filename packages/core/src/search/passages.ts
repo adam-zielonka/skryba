@@ -127,6 +127,13 @@ export function findPassages(index: SearchIndex, library: Library, queries: read
   return passages;
 }
 
+/** Cytat bez cudzysłowu, w który model sam go zamknął. Cudzysłów, który stoi w tekście, zostaje. */
+export function bareQuote(text: string, quote: string): string {
+  if (locateQuote(text, quote) >= 0) return quote;
+  const bare = quote.trim().replace(/^[„”“"«»]/, "").replace(/[„”“"«»]$/, "").trim();
+  return bare && locateQuote(text, bare) >= 0 ? bare : quote;
+}
+
 /** Położenie cytatu w tekście; wybacza różnice w odstępach i końcach linii. -1, gdy cytatu nie ma. */
 export function locateQuote(text: string, quote: string): number {
   const clean = quote.trim();

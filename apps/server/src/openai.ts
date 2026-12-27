@@ -13,10 +13,9 @@ type Input = OpenAI.Responses.ResponseInput;
 type Content = OpenAI.Responses.ResponseInputContent;
 type Block = Anthropic.Beta.BetaContentBlockParam;
 
-/** Znacznik pamięci podręcznej stoi w tych samych miejscach co u Claude; obie firmy przyjmują najwyżej cztery. */
-function contentOf(block: Block): Content {
+function contentOf(block: Block, marked: boolean): Content {
   if (block.type === "text") {
-    return { type: "input_text", text: block.text, ...(block.cache_control ? { prompt_cache_breakpoint: { mode: "explicit" as const } } : {}) };
+    return { type: "input_text", text: block.text, ...(marked ? { prompt_cache_breakpoint: { mode: "explicit" as const } } : {}) };
   }
   if (block.type === "image" && block.source.type === "base64") {
     return { type: "input_image", detail: "high", image_url: `data:${block.source.media_type};base64,${block.source.data}` };
@@ -24,16 +23,28 @@ function contentOf(block: Block): Content {
   throw new Error(`Prośby do OpenAI nie przenoszą bloku „${block.type}”.`);
 }
 
+/**
+ * Znacznik pamięci podręcznej dostaje każdy blok aż do ostatniego, który ma go u Claude, a nie tylko tamte miejsca.
+ * Claude sam szuka zapisu kilkanaście bloków wstecz; OpenAI sprawdza wyłącznie miejsca ze znacznikiem w tej prośbie
+ * i porównuje początek razem ze znacznikami. Znacznik, który wędruje z każdym rozdziałem albo dopytaniem, nie trafiłby
+ * więc nigdy (sprawdzone na API 27.12.2026). Płaci się za tokeny zapisu, nie za liczbę znaczników.
+ */
 function inputOf(request: ModelRequest): Input {
-  // Polecenia idą wiadomością, nie polem `instructions`: tego pola nowsze modele nie czytają z pamięci podręcznej.
-  const input: Input = [{ role: "developer", content: request.system.map(contentOf) }];
-  for (const message of request.messages) {
-    const blocks: Block[] = typeof message.content === "string" ? [{ type: "text", text: message.content }] : (message.content ?? []);
-    if (message.role === "assistant") {
-      input.push({ role: "assistant", phase: "final_answer", content: blocks.map((block) => (block.type === "text" ? block.text : "")).join("") });
-    } else input.push({ role: "user", content: blocks.map(contentOf) });
-  }
-  return input;
+  const groups = [
+    // Polecenia idą wiadomością, nie polem `instructions`: tego pola nowsze modele nie czytają z pamięci podręcznej.
+    { role: "developer" as const, blocks: request.system as Block[] },
+    ...request.messages.map((message) => ({
+      role: message.role === "assistant" ? ("assistant" as const) : ("user" as const),
+      blocks: typeof message.content === "string" ? [{ type: "text", text: message.content } satisfies Block] : (message.content ?? []),
+    })),
+  ];
+  const lastMark = groups.flatMap((group) => group.blocks).findLastIndex((block) => block.type === "text" && !!block.cache_control);
+  let at = 0;
+  return groups.map(({ role, blocks }) => {
+    const content = blocks.map((block) => contentOf(block, at++ <= lastMark));
+    if (role !== "assistant") return { role, content };
+    return { role, phase: "final_answer" as const, content: blocks.map((block) => (block.type === "text" ? block.text : "")).join("") };
+  });
 }
 
 const REFUSED = "GPT odmówił przetworzenia tego fragmentu.";
