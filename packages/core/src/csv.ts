@@ -64,6 +64,8 @@ export interface AiUsageRow {
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
+  /** Równowartość próśb przez subskrypcję według cennika API. */
+  worthUsd: number;
 }
 
 /** Zużycie Claude w zakresie dni (czas urządzenia), po jednym wierszu na dzień, rodzaj pomocy i model. */
@@ -76,11 +78,12 @@ export function aiUsageRows(lib: Library, from: string, to: string): AiUsageRow[
       const day = dayKey(date);
       if (day < from || day > to) continue;
       const key = `${day}|${entry.kind}|${entry.model}`;
-      const row = rows.get(key) ?? { day, kind: entry.kind, model: entry.model, calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0 };
+      const row = rows.get(key) ?? { day, kind: entry.kind, model: entry.model, calls: 0, inputTokens: 0, outputTokens: 0, costUsd: 0, worthUsd: 0 };
       row.calls += entry.calls;
       row.inputTokens += entry.inputTokens;
       row.outputTokens += entry.outputTokens;
       row.costUsd += entry.costUsd;
+      row.worthUsd += entry.worthUsd ?? 0;
       rows.set(key, row);
     }
   }
@@ -89,8 +92,8 @@ export function aiUsageRows(lib: Library, from: string, to: string): AiUsageRow[
 
 /** Zużycie Claude jako plik: dzień, rodzaj pomocy, model, tokeny i koszt. Dni bez zapytań nie mają wierszy. */
 export function aiUsageCsv(lib: Library, from: string, to: string): string {
-  const rows: CsvCell[][] = [["Data", "Rodzaj pomocy", "Model", "Zapytania", "Tokeny wejściowe", "Tokeny wyjściowe", "Koszt (USD)"]];
+  const rows: CsvCell[][] = [["Data", "Rodzaj pomocy", "Model", "Zapytania", "Tokeny wejściowe", "Tokeny wyjściowe", "Koszt (USD)", "Subskrypcja według cennika API (USD)"]];
   // Koszt w milionowych częściach dolara: suma wielu drobnych kwot nie zostawia w pliku ogona po przecinku.
-  for (const row of aiUsageRows(lib, from, to)) rows.push([row.day, row.kind, row.model, row.calls, row.inputTokens, row.outputTokens, Math.round(row.costUsd * 1e6) / 1e6]);
+  for (const row of aiUsageRows(lib, from, to)) rows.push([row.day, row.kind, row.model, row.calls, row.inputTokens, row.outputTokens, Math.round(row.costUsd * 1e6) / 1e6, Math.round(row.worthUsd * 1e6) / 1e6]);
   return csv(rows);
 }

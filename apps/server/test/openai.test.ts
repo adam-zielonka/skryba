@@ -225,6 +225,9 @@ test("błędy zapytania: zły klucz, puste konto, limit, niedostępny model", as
       await assert.rejects(ai.define("x", ""), failsWith(503, /Klucz API OpenAI/));
       end = { http: 429, code: "insufficient_quota" };
       await assert.rejects(ai.define("x", ""), failsWith(503, /skończyły się środki/));
+      // Konto przedpłacone bez środków ma własny kod; status bywa inny niż „za dużo zapytań”.
+      end = { http: 402, code: "credit_balance_exhausted" };
+      await assert.rejects(ai.define("x", ""), failsWith(503, /skończyły się środki/));
       end = { http: 429, code: "rate_limit_exceeded" };
       await assert.rejects(ai.define("x", ""), failsWith(429, /Limit zapytań do OpenAI/));
       end = { http: 404, code: "model_not_found" };

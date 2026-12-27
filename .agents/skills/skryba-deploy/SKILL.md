@@ -84,6 +84,9 @@ prints the service status and exits 1 with the new release still linked.
   `sudo -H -u <service user>` and the right `CLAUDE_CONFIG_DIR`; run from another
   account it leaves files the service cannot read); do not automate it and do not move sign-in files from
   another account into the data directory.
+- From 0.32.0 `ai.used` may carry `worthUsd` (what a subscription request would
+  have cost at API prices). Releases from 0.31.0 replay such a log unchanged and
+  simply do not show the figure, so rolling back across 0.32.0 is safe.
 - Rolling back to 0.30.x leaves these files unused; the server goes back to the
   keys in the environment file. A model the author added in the app is unknown
   to the older release, which then uses the server's default model.

@@ -352,6 +352,11 @@ export interface EventPayloads {
     cacheReadTokens: number;
     cacheWriteTokens: number;
     costUsd: number;
+    /**
+     * Prośba poszła przez subskrypcję autora, więc `costUsd` jest zerem: tyle kosztowałaby według cennika API.
+     * To miara zużycia, nie wydatek: do kosztu i progu wydatków się nie liczy.
+     */
+    worthUsd?: number;
     workId?: string;
   };
 }

@@ -59,6 +59,8 @@ const RANGES: { id: Range; label: string; short?: string; long: string }[] = [
 const KIND_COLOR: Record<ShelfKind, string> = { book: "var(--chart-book)", journal: "var(--chart-journal)", collection: "var(--chart-collection)" };
 /** Jedna barwa dla wykresów, które nie dzielą słów na rodzaje zbiorów. */
 const SINGLE = "var(--chart-extra)";
+/** Druga seria na wykresie kosztu: prośby przez subskrypcję w cenach API. Kolor z tej samej, sprawdzonej palety. */
+const PLAN = "var(--chart-collection)";
 const SOURCE_LABEL = { editor: "Pisane w edytorze", capture: "Z zapisków i dyktowania", import: "Z importu", ai: "Poprawki AI" } as const;
 const WEEKDAY_LONG = ["poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota", "niedziela"];
 const WEEKDAY_SHORT = ["pon", "wt", "śr", "czw", "pt", "sob", "nd"];
@@ -865,8 +867,13 @@ function Claude({ library, from, to, rangeLong }: { library: Library; from: stri
   const perUnit = UNITS[unit].each;
   const money = (value: number) => (value > 0 && value < 0.01 ? usdFine.format(value) : usd.format(value));
   const capital = (name: string) => name.charAt(0).toLocaleUpperCase("pl") + name.slice(1);
+  // Prośby przez subskrypcję nie kosztują od tokenu: ich równowartość według cennika API stoi obok kosztu,
+  // nigdy w nim, i tylko wtedy, gdy w zakresie coś tą drogą poszło.
+  const plan = stats.worthUsd > 0;
   const groupRows = (groups: AiGroup[], rename = (name: string) => name) =>
-    groups.map((group) => [rename(group.name), String(group.calls), formatCount(group.inputTokens + group.outputTokens), share(group.costUsd, stats.costUsd), money(group.costUsd)]);
+    groups.map((group) => [rename(group.name), String(group.calls), formatCount(group.inputTokens + group.outputTokens), ...(plan ? [money(group.worthUsd)] : []), share(group.costUsd, stats.costUsd), money(group.costUsd)]);
+  // Koszt zostaje ostatnią, wyróżnioną kolumną: to on jest rachunkiem.
+  const groupHead = (first: string) => [first, "Zapytania", "Tokeny", ...(plan ? ["Subskrypcja"] : []), "Udział", "Koszt"];
 
   return (
     <>
@@ -888,6 +895,11 @@ function Claude({ library, from, to, rangeLong }: { library: Library; from: stri
             <p className="mt-2 text-sm text-muted-foreground">
               {rangeLong} · {plural(stats.calls, "zapytanie", "zapytania", "zapytań")}
             </p>
+            {plan && (
+              <p className="mt-2 text-sm text-muted-foreground" data-testid="stats-plan-worth">
+                Przez subskrypcję poszło tyle, ile kluczem API kosztowałoby <span className="font-semibold text-foreground tabular-nums">{money(stats.worthUsd)}</span>. Rachunku za to nie ma: to miara zużycia planu.
+              </p>
+            )}
           </div>
           {stats.kinds.length > 0 ? (
             <ul className="flex flex-col gap-3">
@@ -897,6 +909,7 @@ function Claude({ library, from, to, rangeLong }: { library: Library; from: stri
                     <span className="block truncate font-medium first-letter:uppercase">{kind.name}</span>
                     <span className="text-xs text-muted-foreground">
                       {plural(kind.calls, "zapytanie", "zapytania", "zapytań")} · {share(kind.costUsd, stats.costUsd)} kosztu
+                      {kind.worthUsd > 0 && ` · subskrypcja ${money(kind.worthUsd)}`}
                     </span>
                   </span>
                   <span className="font-semibold tabular-nums">{money(kind.costUsd)}</span>
@@ -907,25 +920,41 @@ function Claude({ library, from, to, rangeLong }: { library: Library; from: stri
             <p className="text-sm text-muted-foreground">W tym okresie pomoc AI nie była używana.</p>
           )}
         </section>
-        <Panel title={`Koszt w dolarach ${perUnit}`} hint="Szacunek z liczby tokenów według cennika; dokładny rachunek pokazuje konsola dostawcy (Anthropic albo OpenAI).">
+        <Panel
+          title={`Koszt w dolarach ${perUnit}`}
+          hint={`Szacunek z liczby tokenów według cennika; dokładny rachunek pokazuje konsola dostawcy (Anthropic albo OpenAI).${plan ? " Druga seria to prośby przez subskrypcję w cenach API: tyle by kosztowały, ale nikt nie wystawi za nie rachunku." : ""}`}
+          tools={
+            plan ? (
+              <Legend
+                items={[
+                  { name: "koszt", color: SINGLE },
+                  { name: "subskrypcja według cennika API", color: PLAN },
+                ]}
+              />
+            ) : undefined
+          }
+        >
           <ColumnChart
             height={264}
             columns={list.map((bucket) => ({
               key: bucket.key,
               label: bucket.label,
               tick: bucket.tick,
-              segments: [{ name: "koszt", color: SINGLE, value: bucket.days.reduce((sum, day) => sum + day.costUsd, 0) }],
+              segments: [
+                { name: "koszt", color: SINGLE, value: bucket.days.reduce((sum, day) => sum + day.costUsd, 0) },
+                ...(plan ? [{ name: "subskrypcja według cennika API", color: PLAN, value: bucket.days.reduce((sum, day) => sum + day.worthUsd, 0) }] : []),
+              ],
             }))}
             format={money}
             axisFormat={(value, digits) => value.toLocaleString("pl-PL", { minimumFractionDigits: Math.max(2, digits), maximumFractionDigits: Math.max(2, digits) })}
-            label={`Koszt pomocy AI ${perUnit}, ${rangeLong}: razem ${money(stats.costUsd)}.`}
-            unit="koszt"
+            label={`Koszt pomocy AI ${perUnit}, ${rangeLong}: razem ${money(stats.costUsd)}.${plan ? ` Prośby przez subskrypcję w cenach API: ${money(stats.worthUsd)}.` : ""}`}
+            unit={plan ? "według cennika API" : "koszt"}
           />
         </Panel>
       </div>
 
       <section className="grid grid-cols-2 gap-x-4 gap-y-5 rounded-xl border bg-card p-4 sm:grid-cols-4 md:p-5">
-        <Tile label="Koszt" value={money(stats.costUsd)} />
+        <Tile label="Koszt" value={money(stats.costUsd)} hint={plan ? `subskrypcja w cenach API: ${money(stats.worthUsd)}` : undefined} />
         <Tile label="Zapytania" value={formatCount(stats.calls)} hint={stats.calls > 0 ? `średnio ${money(stats.costUsd / stats.calls)}` : undefined} />
         <Tile label="Tokeny wejściowe" value={formatCount(stats.inputTokens)} hint="Twój tekst i polecenia" />
         <Tile label="Tokeny wyjściowe" value={formatCount(stats.outputTokens)} hint="odpowiedzi modeli" />
@@ -947,17 +976,22 @@ function Claude({ library, from, to, rangeLong }: { library: Library; from: stri
         }
       >
         <div className="-mx-1 overflow-x-auto">
-          {breakdown === "kind" && <Table numeric={1} head={["Rodzaj pomocy", "Zapytania", "Tokeny", "Udział", "Koszt"]} rows={groupRows(stats.kinds, capital)} />}
-          {breakdown === "model" && <Table numeric={1} head={["Model", "Zapytania", "Tokeny", "Udział", "Koszt"]} rows={groupRows(stats.models)} />}
+          {breakdown === "kind" && <Table numeric={1} head={groupHead("Rodzaj pomocy")} rows={groupRows(stats.kinds, capital)} />}
+          {breakdown === "model" && <Table numeric={1} head={groupHead("Model")} rows={groupRows(stats.models)} />}
           {breakdown === "day" && (
             <Table
               numeric={1}
-              head={[UNITS[unit].name, "Zapytania", "Koszt"]}
+              head={[UNITS[unit].name, "Zapytania", ...(plan ? ["Subskrypcja"] : []), "Koszt"]}
               rows={[...list]
                 .reverse()
-                .map((bucket) => ({ bucket, calls: bucket.days.reduce((sum, day) => sum + day.calls, 0), cost: bucket.days.reduce((sum, day) => sum + day.costUsd, 0) }))
+                .map((bucket) => ({
+                  bucket,
+                  calls: bucket.days.reduce((sum, day) => sum + day.calls, 0),
+                  cost: bucket.days.reduce((sum, day) => sum + day.costUsd, 0),
+                  worth: bucket.days.reduce((sum, day) => sum + day.worthUsd, 0),
+                }))
                 .filter((row) => row.calls > 0)
-                .map((row) => [row.bucket.label, String(row.calls), money(row.cost)])}
+                .map((row) => [row.bucket.label, String(row.calls), ...(plan ? [money(row.worth)] : []), money(row.cost)])}
             />
           )}
         </div>
@@ -965,7 +999,7 @@ function Claude({ library, from, to, rangeLong }: { library: Library; from: stri
 
       <CsvExport
         id="csv-claude"
-        hint="Dzień po dniu, osobno dla każdego rodzaju pomocy i modelu: zapytania, tokeny i koszt w dolarach."
+        hint="Dzień po dniu, osobno dla każdego rodzaju pomocy i modelu: zapytania, tokeny, koszt w dolarach i osobno prośby przez subskrypcję w cenach API."
         scope={`Zakres pliku: ${spanOf(from, to, stats.days.length)}. Dni bez zapytań nie mają wierszy.`}
         empty={usageRows > 0 ? null : "W tym okresie pomoc AI nie była używana, więc plik byłby pusty."}
         onSave={() => saveCsv(`skryba-ai-${from}_${to}.csv`, aiUsageCsv(library, from, to), `Zużycie AI (${plural(usageRows, "wiersz", "wiersze", "wierszy")})`)}

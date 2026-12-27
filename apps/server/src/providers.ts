@@ -2,9 +2,10 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { AI_PROVIDERS, type AiChannel, type AiLogin, type AiProvider, type AiProviderChange, type AiProviderStatus, type AiSubscriptionStatus } from "@skryba/core";
+import { AI_PROVIDERS, type AiChannel, type AiLimits, type AiLogin, type AiProvider, type AiProviderChange, type AiProviderStatus, type AiSubscriptionStatus } from "@skryba/core";
 import { AiError } from "./ai-error.ts";
 import { type CodexRpc, codexRpc } from "./codex-rpc.ts";
+import { codexLimits } from "./limits.ts";
 
 /**
  * Którędy serwer dociera do modeli: kluczem API albo przez subskrypcję autora, którą niesie oficjalne narzędzie
@@ -26,6 +27,10 @@ export interface ChannelSource {
   tool?(provider: AiProvider): Tool;
   /** Prośba wróciła z „niezalogowany”: stan narzędzia trzeba odczytać od nowa. */
   recheck?(provider: AiProvider): void;
+  /** Narzędzie subskrypcji podało przy prośbie stan limitu planu. */
+  limits?(provider: AiProvider, limits: AiLimits): void;
+  /** Prośba kluczem: firma odpowiedziała (`true`) albo odmówiła, bo konto nie ma środków (`false`). */
+  funds?(provider: AiProvider, ok: boolean): void;
 }
 
 /** Polecenie narzędzia i zmienne, z którymi serwer je uruchamia. */
@@ -87,6 +92,9 @@ const PROBE_FRESH_MS = 5_000;
 /** Autor loguje Claude Code w terminalu, poza aplikacją: serwer zagląda więc do narzędzi także sam, co jakiś czas. */
 const PROBE_STALE_MS = 60_000;
 const PROBE_TIMEOUT_MS = 15_000;
+/** Limit planu Codex czyta u OpenAI: odpowiedź służy przez minutę, a pytanie nie wstrzymuje Ustawień dłużej niż tyle. */
+const LIMITS_FRESH_MS = 60_000;
+const LIMITS_TIMEOUT_MS = 8_000;
 /** Tyle czeka rozpoczęte logowanie, zanim serwer je porzuci. */
 const LOGIN_TIMEOUT_MS = 15 * 60_000;
 /** Pod tym adresem Codex czeka na powrót przeglądarki z logowania; innego serwer nie odpyta. */
@@ -130,6 +138,15 @@ export class Providers implements ChannelSource {
   private login: LoginRun | null = null;
   /** Ostatnie nieudane logowanie: zostaje do następnej próby, żeby autor zobaczył powód. */
   private loginFailure: AiLogin | null = null;
+  /**
+   * Limit planu, tak jak ostatnio podało go narzędzie. Tylko w pamięci serwera: to stan z chwili, nie ustawienie,
+   * a po restarcie Codex poda go na pytanie, Claude Code przy pierwszej prośbie.
+   */
+  private readonly planLimits = new Map<AiProvider, AiLimits>();
+  private limitsAsked = 0;
+  private askingLimits: Promise<void> | null = null;
+  /** Kiedy firma ostatnio odmówiła kluczowi z braku środków; znika po prośbie, która przeszła, i ze zmianą klucza. */
+  private readonly unfunded = new Map<AiProvider, string>();
 
   constructor(options: ProvidersOptions) {
     this.options = options;
@@ -225,6 +242,46 @@ export class Providers implements ChannelSource {
     void this.probe(provider, true);
   }
 
+  limits(provider: AiProvider, limits: AiLimits): void {
+    this.planLimits.set(provider, limits);
+  }
+
+  funds(provider: AiProvider, ok: boolean): void {
+    if (ok) this.unfunded.delete(provider);
+    else this.unfunded.set(provider, new Date().toISOString());
+  }
+
+  /**
+   * Pyta Codex o limit planu ChatGPT. Narzędzie czyta go u OpenAI, więc pytanie pada tylko, gdy autor patrzy na
+   * Ustawienia, najwyżej raz na minutę; gdy się nie uda, zostaje to, co serwer wiedział wcześniej.
+   */
+  private readCodexLimits(): Promise<void> {
+    if (Date.now() - this.limitsAsked < LIMITS_FRESH_MS) return Promise.resolve();
+    if (this.askingLimits) return this.askingLimits;
+    // Nieudane pytanie też liczy się do odstępu: inaczej każde wejście w Ustawienia czekałoby na nie od nowa.
+    this.limitsAsked = Date.now();
+    const open: { rpc?: CodexRpc; timer?: ReturnType<typeof setTimeout>; over?: boolean } = {};
+    const asked = (async () => {
+      open.rpc = await codexRpc(this.tool("openai"));
+      // Narzędzie wystartowało po czasie: nikt już nie czeka, więc nie zostaje w tle.
+      if (open.over) return open.rpc.close();
+      const limits = codexLimits(await open.rpc.call("account/rateLimits/read", undefined, LIMITS_TIMEOUT_MS));
+      if (limits) this.planLimits.set("openai", limits);
+    })();
+    const late = new Promise<void>((resolve) => {
+      open.timer = setTimeout(resolve, LIMITS_TIMEOUT_MS);
+    });
+    this.askingLimits = Promise.race([asked, late])
+      .catch(() => {})
+      .finally(() => {
+        clearTimeout(open.timer);
+        open.over = true;
+        open.rpc?.close();
+        this.askingLimits = null;
+      });
+    return this.askingLimits;
+  }
+
   /** Odświeża w tle stan narzędzi, o który dawno nikt nie pytał; niczego nie wstrzymuje. */
   refresh(): void {
     for (const provider of AI_PROVIDERS) {
@@ -298,17 +355,27 @@ export class Providers implements ChannelSource {
       const login = this.login?.state ?? this.loginFailure;
       if (login) status.login = login;
     }
+    // Limit należy do zalogowanego konta: po wylogowaniu nie ma czyjego stanu pokazywać.
+    const limits = probe.status.signedIn ? this.planLimits.get(provider) : undefined;
+    if (limits) status.limits = limits;
+    else if (!probe.status.signedIn) {
+      this.planLimits.delete(provider);
+      // Następne zalogowanie to może być inne konto: o jego limit serwer zapyta od razu, nie po minucie.
+      if (provider === "openai") this.limitsAsked = 0;
+    }
     return status;
   }
 
   async status(fresh = false): Promise<AiProviderStatus[]> {
     const probes = await Promise.all(AI_PROVIDERS.map((provider) => this.probe(provider, fresh)));
+    if (probes[AI_PROVIDERS.indexOf("openai")]?.status.signedIn) await this.readCodexLimits();
     return AI_PROVIDERS.map((provider, index) => {
       const source = this.keySource(provider);
       const prefer = this.saved[provider]?.prefer;
+      const noFunds = source ? this.unfunded.get(provider) : undefined;
       return {
         provider,
-        key: { source, ...(source === "app" ? { hint: (this.saved[provider]?.apiKey ?? "").slice(-4) } : {}) },
+        key: { source, ...(source === "app" ? { hint: (this.saved[provider]?.apiKey ?? "").slice(-4) } : {}), ...(noFunds ? { noFunds } : {}) },
         subscription: this.subscription(provider, probes[index] as Probe),
         channel: this.channel(provider)?.via ?? null,
         ...(prefer ? { prefer } : {}),
@@ -332,6 +399,8 @@ export class Providers implements ChannelSource {
       else if (change.prefer === "key" || change.prefer === "subscription") next.prefer = change.prefer;
       else throw new AiError("Nieznana droga do modeli.", 400);
     }
+    // Inny klucz to może być inne konto: odmowa z braku środków dotyczyła poprzedniego.
+    if (change.apiKey !== undefined) this.unfunded.delete(provider);
     this.saved = { ...this.saved, [provider]: next };
     this.write();
   }

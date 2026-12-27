@@ -1,13 +1,15 @@
-import { AI_PROVIDER_META, AI_SUBSCRIPTION_META, type AiChannel, type AiLogin, type AiProvider, type AiProviderStatus, type AiProvidersReport } from "@skryba/core";
+import { AI_PROVIDER_META, AI_SUBSCRIPTION_META, type AiChannel, type AiLimits, type AiLogin, type AiProvider, type AiProviderStatus, type AiProvidersReport } from "@skryba/core";
 import { Check, ChevronDown, Copy, ExternalLink, KeyRound, LogIn, LogOut, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { BackendError } from "../backend/types.ts";
 import { channelLabel } from "../lib/assistant.ts";
+import { limitsSummary, momentLabel, windowLine } from "../lib/limits.ts";
 import { sync, useSync } from "../sync.ts";
 import { Group, Row } from "./settings-parts.tsx";
 
@@ -16,6 +18,10 @@ import { Group, Row } from "./settings-parts.tsx";
  * narzędziu firmy na serwerze. Stan zna tylko serwer (`GET /api/ai/providers`); klucz po zapisaniu nie wraca
  * do przeglądarki, widać jego końcówkę. Logowanie do ChatGPT prowadzi narzędzie Codex, a aplikacja pokazuje
  * adres i kod; logowania do claude.ai aplikacja nie prowadzi (Anthropic na to nie pozwala), podaje polecenie.
+ *
+ * Przy subskrypcji karta pokazuje limit planu, tak jak podało go narzędzie firmy. Przy kluczu nie pokazuje salda:
+ * żadna z firm nie podaje go kluczowi API. Mówi za to, gdy firma odmówiła prośbie z braku środków, i prowadzi do
+ * strony rozliczeń.
  */
 
 /** Tak często aplikacja pyta serwer, czy autor dokończył logowanie na stronie dostawcy. */
@@ -41,6 +47,16 @@ function headline(status: AiProviderStatus): string {
     return `Połączono: ${channelLabel(status.provider, "subscription")}${account ? ` · ${account}` : ""}${plan ? ` · plan ${plan}` : ""}`;
   }
   return status.key.source === "app" ? `Połączono: klucz API wpisany tutaj (…${status.key.hint ?? ""})` : "Połączono: klucz API ze zmiennych serwera";
+}
+
+/** Drugie zdanie nagłówka: to, co o drodze, którą idą zadania, warto wiedzieć bez rozwijania karty. */
+function caution(status: AiProviderStatus, now: Date): string {
+  if (status.channel === "key" && status.key.noFunds) return "Konto API bez środków albo po limicie wydatków";
+  if (status.channel === "subscription" && status.subscription.limits) {
+    const summary = limitsSummary(status.subscription.limits, now);
+    return summary ? `Limit planu: ${summary}` : "";
+  }
+  return "";
 }
 
 export function ProvidersGroup() {
@@ -125,6 +141,7 @@ function ProviderCard({ status, online, onChange }: { status: AiProviderStatus; 
   const both = status.key.source !== null && status.subscription.signedIn;
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const warning = caution(status, new Date());
 
   /** Jedna zmiana naraz; odpowiedź serwera jest nowym stanem, a błąd zdaniem w wierszu. */
   const run = (work: () => Promise<AiProvidersReport>, done = "") => {
@@ -157,6 +174,11 @@ function ProviderCard({ status, online, onChange }: { status: AiProviderStatus; 
             <span className={cn("mt-[0.45em] size-2 shrink-0 rounded-full", status.channel ? "bg-add" : "bg-ink-3")} aria-hidden />
             <span className="min-w-0 break-words">{headline(status)}</span>
           </p>
+          {warning && (
+            <p className="mt-0.5 pl-4 text-[0.8125rem] leading-relaxed text-muted-foreground" data-testid="provider-caution">
+              {warning}
+            </p>
+          )}
         </div>
         <Button variant="outline" size="sm" aria-expanded={open} aria-controls={details} onClick={() => setOpen(!open)}>
           {open ? "Zwiń" : "Ustaw"} <ChevronDown className={cn("transition-transform", open && "rotate-180")} />
@@ -167,6 +189,7 @@ function ProviderCard({ status, online, onChange }: { status: AiProviderStatus; 
           <div className="divide-y">
             <KeyRow status={status} disabled={!online || busy} stack={mobile} run={run} />
             <SubscriptionRow status={status} disabled={!online || busy} run={run} />
+            {status.subscription.signedIn && <LimitsRow provider={provider} limits={status.subscription.limits} />}
             {both && (
               <Row title="Zadania idą przez" hint="Działa i klucz, i subskrypcja. Kluczem płacisz od tokenu; subskrypcja zużywa limit Twojego planu.">
                 <ToggleGroup
@@ -196,6 +219,58 @@ function ProviderCard({ status, online, onChange }: { status: AiProviderStatus; 
 
 type Run = (work: () => Promise<AiProvidersReport>, done?: string) => Promise<boolean>;
 
+/** Limit planu zalogowanej subskrypcji: okna, ile z każdego zużyto i kiedy liczy się od nowa. */
+function LimitsRow({ provider, limits }: { provider: AiProvider; limits: AiLimits | undefined }) {
+  const tool = AI_SUBSCRIPTION_META[provider].tool;
+  const now = new Date();
+  // Claude Code nie odpowiada na pytanie o limit: mówi o nim tylko przy okazji prośby, więc stan bywa dawny.
+  const onlyWithRequests = provider === "anthropic";
+  if (!limits) {
+    return (
+      <Row
+        stack
+        title="Limit planu"
+        hint={
+          onlyWithRequests
+            ? `${tool} podaje limit tylko razem z odpowiedzią na prośbę: pokaże się tutaj po pierwszym zadaniu wysłanym przez subskrypcję.`
+            : `${tool} nie podał teraz limitu planu. „Sprawdź ponownie” zapyta jeszcze raz.`
+        }
+      />
+    );
+  }
+  const lines = limits.windows.map((window) => windowLine(window, now));
+  return (
+    <Row
+      stack
+      title="Limit planu"
+      hint={
+        <>
+          {limits.reached && !lines.some((line) => line.stale) && <span className="font-medium text-foreground">Limit jest wyczerpany: zadania tą drogą nie przejdą, dopóki okno się nie odnowi. </span>}
+          Stan {momentLabel(limits.at, now)}
+          {onlyWithRequests ? `, z ostatniej prośby wysłanej tą drogą: ${tool} podaje go tylko razem z odpowiedzią.` : ", prosto od OpenAI."}
+        </>
+      }
+    >
+      {lines.length > 0 && (
+        <ul className="flex w-full flex-col gap-2.5" data-testid="provider-limits">
+          {lines.map((line) => (
+            <li key={line.name} className="flex flex-col gap-1 text-[0.8125rem] leading-relaxed">
+              <span className="flex flex-wrap items-baseline justify-between gap-x-4">
+                <span className="font-medium first-letter:uppercase">{line.name}</span>
+                <span className="text-muted-foreground tabular-nums">
+                  {line.stale ? `było ${line.used}%` : `zużyte ${line.used}%`}
+                  {line.reset && ` · ${line.reset}`}
+                </span>
+              </span>
+              <Progress value={line.stale ? 0 : line.used} aria-label={`${line.name}: zużyte ${line.used}%`} className="h-1.5" />
+            </li>
+          ))}
+        </ul>
+      )}
+    </Row>
+  );
+}
+
 function KeyRow({ status, disabled, stack, run }: { status: AiProviderStatus; disabled: boolean; stack: boolean; run: Run }) {
   const { provider } = status;
   const company = AI_PROVIDER_META[provider].company;
@@ -211,8 +286,31 @@ function KeyRow({ status, disabled, stack, run }: { status: AiProviderStatus; di
     if (!value) return;
     void run(() => sync().backend.changeAiProvider(provider, { apiKey: value }), "Klucz zapisany.").then((saved) => saved && setKey(""));
   };
+  const billing = (
+    <a className="font-medium text-foreground underline underline-offset-2" href={AI_PROVIDER_META[provider].billing} target="_blank" rel="noreferrer">
+      rozliczeniach {company}
+    </a>
+  );
   return (
-    <Row stack={stack} title="Klucz API" hint={__DEMO__ ? `${hint} W wersji pokazowej klucz nigdzie nie idzie i znika z kartą.` : hint}>
+    <Row
+      stack={stack}
+      title="Klucz API"
+      hint={
+        <>
+          {__DEMO__ ? `${hint} W wersji pokazowej klucz nigdzie nie idzie i znika z kartą.` : hint}
+          {status.key.source !== null && (
+            <span className="mt-1.5 block" data-testid="provider-funds">
+              {status.key.noFunds && (
+                <span className="font-medium text-foreground">
+                  Ostatnia prośba wysłana tym kluczem wróciła z odmową ({momentLabel(status.key.noFunds, new Date())}): na koncie skończyły się środki albo osiągnęło ono limit wydatków.{" "}
+                </span>
+              )}
+              Salda konta {company} nie podaje kluczowi API, więc Skryba go nie pokaże: sprawdzisz je w {billing}. Ile poszło przez Skrybę w tym miesiącu, mówi „Zużycie” niżej.
+            </span>
+          )}
+        </>
+      }
+    >
       <Input
         type="password"
         autoComplete="off"

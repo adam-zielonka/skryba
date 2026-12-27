@@ -129,7 +129,9 @@ Zamiast klucza zadania mogą iść w ramach subskrypcji autora, przez oficjalne 
 na serwerze: Codex (logowanie do ChatGPT przyciskiem w aplikacji) albo Claude Code (logowanie poleceniem
 w terminalu serwera, które aplikacja podaje; Anthropic nie pozwala innym programom prowadzić logowania
 claude.ai). Tą drogą prośby podlegają ustawieniom konta u dostawcy, bez zastrzeżenia `store: false`,
-a zużycie jest zapisywane bez kosztu.
+a zużycie jest zapisywane bez kosztu, z osobno podaną równowartością według cennika API. Karta dostawcy
+pokazuje limit planu, tak jak podaje go narzędzie; salda konta API żadna z firm kluczowi nie podaje, więc
+karta prowadzi do strony rozliczeń i mówi, gdy firma odmówiła prośbie z braku środków.
 
 Nagrań Skryba nie wysyła do żadnej z tych firm, dlatego dyktowanie wymaga osobnego
 programu. Bez niego nadal można dyktować klawiaturą telefonu — tekst trafia

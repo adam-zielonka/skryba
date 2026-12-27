@@ -275,10 +275,10 @@ test("statystyki Claude: plik CSV ze zużyciem ma wiersz na dzień, rodzaj pomoc
   expect(file.type).toBe("text/csv;charset=utf-8");
   expect(file.head).toEqual([0xef, 0xbb, 0xbf]);
   expect(file.lines).toEqual([
-    "Data;Rodzaj pomocy;Model;Zapytania;Tokeny wejściowe;Tokeny wyjściowe;Koszt (USD)",
-    "2026-03-02;korekta;claude-opus-5-6;2;2300;300;0,02",
-    "2026-03-02;słownik;claude-haiku-5-5;1;120;30;0,0004",
-    "2026-03-04;zdjęcie;claude-opus-5-6;1;40000;2500;1,25",
+    "Data;Rodzaj pomocy;Model;Zapytania;Tokeny wejściowe;Tokeny wyjściowe;Koszt (USD);Subskrypcja według cennika API (USD)",
+    "2026-03-02;korekta;claude-opus-5-6;2;2300;300;0,02;0",
+    "2026-03-02;słownik;claude-haiku-5-5;1;120;30;0,0004;0",
+    "2026-03-04;zdjęcie;claude-opus-5-6;1;40000;2500;1,25;0",
   ]);
   expect(notice()).toBe("Zużycie AI (3 wiersze) w pliku skryba-ai-2026-02-03_2026-03-04.csv.");
 
@@ -289,7 +289,7 @@ test("statystyki Claude: plik CSV ze zużyciem ma wiersz na dzień, rodzaj pomoc
   await click(save("csv-claude"));
   file = await last();
   expect(file.name).toBe("skryba-ai-2026-01-01_2026-03-04.csv");
-  expect(file.lines[1]).toBe("2026-01-10;pytanie;claude-opus-5-6;1;9000;1200;0,4");
+  expect(file.lines[1]).toBe("2026-01-10;pytanie;claude-opus-5-6;1;9000;1200;0,4;0");
   expect(file.lines.length).toBe(5);
   expect(notice()).toBe("Zużycie AI (4 wiersze) w pliku skryba-ai-2026-01-01_2026-03-04.csv.");
 
@@ -299,6 +299,6 @@ test("statystyki Claude: plik CSV ze zużyciem ma wiersz na dzień, rodzaj pomoc
   await until(() => scope("csv-claude").includes("7 dni"), "zakres siedmiu dni");
   await click(save("csv-claude"));
   file = await last();
-  expect(file.lines.at(-1)).toBe("2026-03-04;zdjęcie;claude-opus-5-6;2;60000;3500;2");
+  expect(file.lines.at(-1)).toBe("2026-03-04;zdjęcie;claude-opus-5-6;2;60000;3500;2;0");
   await visit("#/");
 });

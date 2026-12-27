@@ -203,17 +203,17 @@ test("zużycie Claude: wiersz na dzień, rodzaj pomocy i model, w dniach urządz
   assert.equal(
     aiUsageCsv(lib, "2026-03-09", "2026-03-10"),
     [
-      "\uFEFFData;Rodzaj pomocy;Model;Zapytania;Tokeny wejściowe;Tokeny wyjściowe;Koszt (USD)",
-      "2026-03-09;korekta;claude-haiku-5-5;1;300;50;0,001",
+      "\uFEFFData;Rodzaj pomocy;Model;Zapytania;Tokeny wejściowe;Tokeny wyjściowe;Koszt (USD);Subskrypcja według cennika API (USD)",
+      "2026-03-09;korekta;claude-haiku-5-5;1;300;50;0,001;0",
       // 0,0123 + 0,0077 w liczbach zmiennoprzecinkowych nie daje równo 0,02; w pliku ma dać.
-      "2026-03-09;korekta;claude-opus-5-6;2;2300;300;0,02",
-      "2026-03-09;słownik;claude-haiku-5-5;1;120;30;0,0004",
-      "2026-03-10;pytanie;claude-opus-5-6;1;4000;900;0,05",
+      "2026-03-09;korekta;claude-opus-5-6;2;2300;300;0,02;0",
+      "2026-03-09;słownik;claude-haiku-5-5;1;120;30;0,0004;0",
+      "2026-03-10;pytanie;claude-opus-5-6;1;4000;900;0,05;0",
       "",
     ].join("\r\n"),
   );
   // Zakres bez zapytań i pusta biblioteka: sam nagłówek.
-  const head = "\uFEFFData;Rodzaj pomocy;Model;Zapytania;Tokeny wejściowe;Tokeny wyjściowe;Koszt (USD)\r\n";
+  const head = "\uFEFFData;Rodzaj pomocy;Model;Zapytania;Tokeny wejściowe;Tokeny wyjściowe;Koszt (USD);Subskrypcja według cennika API (USD)\r\n";
   assert.equal(aiUsageCsv(lib, "2026-04-01", "2026-04-30"), head);
   assert.equal(aiUsageCsv(emptyLibrary(), "2026-03-01", "2026-03-31"), head);
 });
@@ -221,7 +221,7 @@ test("zużycie Claude: wiersz na dzień, rodzaj pomocy i model, w dniach urządz
 test("zużycie Claude: nazwa pomocy albo modelu, która wygląda jak formuła, nie staje się formułą", () => {
   const lib = fold([used("2026-03-09T10:00:00.000Z", "=cmd|' /C calc'!A0", "+model; z średnikiem", 0.5), used("2026-03-10T11:00:00.000Z", "@zadanie", "-model", 0.25)]);
   const file = aiUsageCsv(lib, "2026-03-09", "2026-03-10");
-  assert.deepEqual(lines(file).slice(1), ["2026-03-09;'=cmd|' /C calc'!A0;\"'+model; z średnikiem\";1;1000;200;0,5", "2026-03-10;'@zadanie;'-model;1;1000;200;0,25"]);
+  assert.deepEqual(lines(file).slice(1), ["2026-03-09;'=cmd|' /C calc'!A0;\"'+model; z średnikiem\";1;1000;200;0,5;0", "2026-03-10;'@zadanie;'-model;1;1000;200;0,25;0"]);
   // Żadna komórka pliku nie zaczyna się znakiem, od którego arkusz zaczyna formułę.
   for (const line of lines(file)) {
     for (const cell of line.split(";")) assert.doesNotMatch(cell.replace(/^"/, ""), /^[=+@]|^-\D/, cell);

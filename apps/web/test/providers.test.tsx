@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { AI_PROVIDERS, AI_PROVIDER_META, type AiChannel, type AiLogin, type AiProvider, type AiProviderChange, type AiProvidersReport, type ServerInfo } from "@skryba/core";
+import { AI_PROVIDERS, AI_PROVIDER_META, type AiChannel, type AiLimits, type AiLogin, type AiProvider, type AiProviderChange, type AiProvidersReport, type ServerInfo } from "@skryba/core";
 import { createDemoBackend } from "../src/backend/demo.ts";
 import { BackendError } from "../src/backend/types.ts";
 import { channelLabel, serverChannel, viaSubscription } from "../src/lib/assistant.ts";
@@ -37,6 +37,8 @@ interface Linked {
   signedIn: boolean;
   prefer?: AiChannel;
   login?: AiLogin;
+  limits?: AiLimits;
+  noFunds?: string;
 }
 
 /** Serwer z połączeniami, które ustawia test; zapamiętuje, o co aplikacja prosiła. */
@@ -57,7 +59,7 @@ function serving(start: Partial<Record<AiProvider, Partial<Linked>>> = {}) {
       const linked = state[provider];
       return {
         provider,
-        key: { source: linked.key, ...(linked.hint ? { hint: linked.hint } : {}) },
+        key: { source: linked.key, ...(linked.hint ? { hint: linked.hint } : {}), ...(linked.noFunds ? { noFunds: linked.noFunds } : {}) },
         subscription: {
           installed: linked.installed,
           ...(linked.installed ? { version: "1.2.3" } : {}),
@@ -66,6 +68,7 @@ function serving(start: Partial<Record<AiProvider, Partial<Linked>>> = {}) {
           canSignIn: provider === "openai" && linked.installed,
           ...(provider === "anthropic" ? { commands: { signIn: "sudo -H -u skryba env CLAUDE_CONFIG_DIR=/dane/ai/claude claude auth login", signOut: "sudo -H -u skryba env CLAUDE_CONFIG_DIR=/dane/ai/claude claude auth logout", as: "skryba" } } : {}),
           ...(linked.login ? { login: linked.login } : {}),
+          ...(linked.limits ? { limits: linked.limits } : {}),
         },
         channel: channel(provider),
         ...(linked.prefer ? { prefer: linked.prefer } : {}),
@@ -187,7 +190,7 @@ test("logowanie do ChatGPT: kod do wpisania, a po zalogowaniu wybór między klu
   await until(() => card("openai").querySelector('[data-testid="provider-login"]') !== null, "kroki logowania");
   expect(asked.at(-1)).toEqual({ what: "login", provider: "openai", body: { method: "code" } });
   expect(card("openai").querySelector('[data-testid="provider-code"]')?.textContent).toBe("ABCD-1234");
-  const link = card("openai").querySelector("a[target=_blank]") as HTMLAnchorElement;
+  const link = card("openai").querySelector('[data-testid="provider-login"] a[target=_blank]') as HTMLAnchorElement;
   expect(link.href).toBe("https://auth.openai.com/codex/device");
   expect(link.rel).toBe("noreferrer");
   // Kod stoi przed odnośnikiem: strona logowania w aplikacji na telefonie zasłania Skrybę, więc kod trzeba mieć wcześniej.
@@ -210,7 +213,7 @@ test("logowanie do ChatGPT: kod do wpisania, a po zalogowaniu wybór między klu
   await click(button("Inny sposób: przez adres strony", card("openai")));
   await until(() => (card("openai").querySelector('[data-testid="provider-login"]') as HTMLElement | null)?.dataset.method === "browser", "drugi sposób");
   expect(card("openai").textContent).toContain("http://localhost:1455/");
-  expect(card("openai").querySelector("a[target=_blank]")?.textContent).toContain("Otwórz stronę logowania");
+  expect(card("openai").querySelector('[data-testid="provider-login"] a[target=_blank]')?.textContent).toContain("Otwórz stronę logowania");
   await click(button("Inny sposób: kodem", card("openai")));
   await until(() => card("openai").querySelector('[data-testid="provider-code"]') !== null, "kod");
 
@@ -256,6 +259,54 @@ test("subskrypcja Claude: aplikacja nie prowadzi logowania, podaje polecenie dla
   expect(headline("anthropic")).toBe("Połączono: subskrypcja Claude (Claude Code) · autorka@example.org · plan plus");
   expect(card("anthropic").querySelector('[data-testid="provider-command"]')?.textContent).toBe("sudo -H -u skryba env CLAUDE_CONFIG_DIR=/dane/ai/claude claude auth logout");
   expect(hasButton("Wyloguj", card("anthropic"))).toBe(false);
+});
+
+test("limit planu przy subskrypcji i konto API bez środków: widać je w nagłówku karty i po rozwinięciu", async () => {
+  const soon = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+  const { server, state } = serving({
+    openai: { signedIn: true, limits: { at: soon(-2), windows: [{ minutes: 300, used: 37, resetsAt: soon(140) }, { minutes: 10080, used: 81, resetsAt: soon(4 * 24 * 60) }] } },
+    anthropic: { key: "env", signedIn: true, noFunds: soon(-30) },
+  });
+  await open(server);
+  const caution = (provider: AiProvider) => card(provider).querySelector('[data-testid="provider-caution"]')?.textContent ?? "";
+  // Bez rozwijania karty: to, co dotyczy drogi, którą idą teraz zadania.
+  expect(caution("openai")).toBe("Limit planu: 5 godzin 37%, tydzień 81%");
+  expect(caution("anthropic")).toBe("Konto API bez środków albo po limicie wydatków");
+
+  await click(button("Ustaw", card("openai")));
+  const rows = () => [...card("openai").querySelectorAll('[data-testid="provider-limits"] li')].map((row) => row.textContent ?? "");
+  expect(rows()).toHaveLength(2);
+  expect(rows()[0]).toMatch(/^5 godzinzużyte 37% · odnowi się (dziś|jutro) o \d{1,2}:\d{2}$/);
+  expect(rows()[1]).toMatch(/^tydzieńzużyte 81% · odnowi się .+ o \d{1,2}:\d{2}$/);
+  expect([...card("openai").querySelectorAll('[role="progressbar"]')].map((bar) => bar.getAttribute("aria-label"))).toEqual(["5 godzin: zużyte 37%", "tydzień: zużyte 81%"]);
+  expect(card("openai").textContent).toContain("prosto od OpenAI.");
+  // Bez klucza nie ma konta API, więc nie ma też zdania o jego saldzie.
+  expect(card("openai").querySelector('[data-testid="provider-funds"]')).toBeNull();
+
+  await click(button("Ustaw", card("anthropic")));
+  const funds = card("anthropic").querySelector('[data-testid="provider-funds"]') as HTMLElement;
+  expect(funds.textContent).toMatch(/^Ostatnia prośba wysłana tym kluczem wróciła z odmową \(.+ o \d{1,2}:\d{2}\): na koncie skończyły się środki albo osiągnęło ono limit wydatków\. Salda konta Anthropic nie podaje kluczowi API/);
+  const billing = funds.querySelector("a") as HTMLAnchorElement;
+  expect([billing.href, billing.target, billing.rel]).toEqual(["https://platform.claude.com/spending/billing", "_blank", "noreferrer"]);
+  // Claude Code nie odpowiada na pytanie o limit: przed pierwszą prośbą aplikacja mówi, skąd się weźmie.
+  expect(card("anthropic").querySelector('[data-testid="provider-limits"]')).toBeNull();
+  expect(card("anthropic").textContent).toContain("Claude Code podaje limit tylko razem z odpowiedzią na prośbę");
+
+  // Wyczerpany limit i okno, które tymczasem się odnowiło: stan z ostatniej prośby nie udaje bieżącego.
+  state.anthropic.prefer = "subscription";
+  state.anthropic.limits = { at: soon(-400), reached: true, windows: [{ minutes: 300, used: 100, resetsAt: soon(-90) }, { minutes: 10080, used: 64, resetsAt: soon(2 * 24 * 60) }] };
+  delete state.anthropic.noFunds;
+  await click(button("Sprawdź ponownie"));
+  await until(() => caution("anthropic") === "Limit planu: tydzień 64%", "limit po odnowieniu okna");
+  const claude = [...card("anthropic").querySelectorAll('[data-testid="provider-limits"] li')].map((row) => row.textContent ?? "");
+  expect(claude[0]).toMatch(/^5 godzinbyło 100% · odnowiło się .+ o \d{1,2}:\d{2}$/);
+  expect(card("anthropic").textContent).not.toContain("Limit jest wyczerpany");
+  expect(card("anthropic").textContent).toContain("z ostatniej prośby wysłanej tą drogą");
+
+  state.anthropic.limits = { at: soon(-1), reached: true, windows: [{ minutes: 300, used: 100, resetsAt: soon(45) }] };
+  await click(button("Sprawdź ponownie"));
+  await until(() => caution("anthropic") === "Limit planu: limit planu wyczerpany", "wyczerpany limit");
+  expect(card("anthropic").textContent).toContain("Limit jest wyczerpany: zadania tą drogą nie przejdą, dopóki okno się nie odnowi.");
 });
 
 test("serwer bez narzędzia subskrypcji mówi, czego brakuje, a starszy serwer, że połączeń w aplikacji nie zna", async () => {
@@ -321,6 +372,12 @@ test("wersja pokazowa: stan połączeń jest zmyślony, a logowanie do ChatGPT u
     const after = await read();
     expect(after.providers[1]?.subscription).toMatchObject({ signedIn: true, account: "autorka@example.org" });
     expect(after.providers[1]?.subscription.login).toBeUndefined();
+    // Zalogowana subskrypcja ma na niby limit planu, z oknami, które jeszcze się nie odnowiły.
+    expect(after.providers[1]?.subscription.limits?.windows.map((window) => [window.minutes, window.used])).toEqual([
+      [300, 37],
+      [10080, 81],
+    ]);
+    expect(after.providers[0]?.subscription.limits).toBeUndefined();
     const saved = demo.changeAiProvider("openai", { apiKey: "sk-nowy-klucz-pokazowy-9z9z" });
     await vi.advanceTimersByTimeAsync(1000);
     expect(JSON.stringify(await saved)).not.toContain("sk-nowy-klucz");

@@ -25,9 +25,10 @@ export const AI_PROVIDERS = ["anthropic", "openai"] as const;
 export type AiProvider = (typeof AI_PROVIDERS)[number];
 
 /** `company`: komu trafia tekst; `assistant`: jak nazywają go zdania w aplikacji (nieodmienne: „do Claude”, „GPT czyta”). */
-export const AI_PROVIDER_META: Record<AiProvider, { company: string; assistant: string; defaultModel: string }> = {
-  anthropic: { company: "Anthropic", assistant: "Claude", defaultModel: "claude-opus-5-6" },
-  openai: { company: "OpenAI", assistant: "GPT", defaultModel: "gpt-6.2-sol" },
+export const AI_PROVIDER_META: Record<AiProvider, { company: string; assistant: string; defaultModel: string; billing: string }> = {
+  // `billing`: strona rozliczeń konta API. Salda żadna z firm nie podaje kluczowi API, więc autor sprawdza je tam.
+  anthropic: { company: "Anthropic", assistant: "Claude", defaultModel: "claude-opus-5-6", billing: "https://platform.claude.com/spending/billing" },
+  openai: { company: "OpenAI", assistant: "GPT", defaultModel: "gpt-6.2-sol", billing: "https://platform.openai.com/account/billing" },
 };
 
 /**

@@ -3,7 +3,7 @@ process.env.TZ = "Europe/Warsaw";
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type AnyDraftEvent, type Library, aiBudget, aiMonthCost, aiStats, apply, emptyLibrary, validate } from "../src/index.ts";
+import { type AnyDraftEvent, type Library, aiBudget, aiMonthCost, aiStats, aiUsageCsv, apply, emptyLibrary, validate } from "../src/index.ts";
 
 let n = 0;
 function ev<T extends AnyDraftEvent["type"]>(type: T, payload: Extract<AnyDraftEvent, { type: T }>["payload"], at: string, device = "Komputer"): AnyDraftEvent {
@@ -62,6 +62,39 @@ test("bez progu nie ma czego pokazać, a z progiem liczy się koszt tego miesią
   assert.deepEqual(aiBudget(lib, "2026-04-01"), { month: "2026-04", budget: 5, spent: 0, percent: 0, level: "under" });
   // Suma zgadza się z zestawieniem kosztów za ten sam miesiąc.
   assert.equal(aiMonthCost(lib, "2026-03-31"), aiStats(lib, "2026-03-01", "2026-03-31").costUsd);
+});
+
+test("prośby przez subskrypcję: równowartość według cennika stoi obok kosztu i nie liczy się do progu", () => {
+  const viaPlan = (worthUsd: number, at: string, kind = "korekta") =>
+    ev("ai.used", { kind, model: "claude-opus-5-6", inputTokens: 1000, outputTokens: 200, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, worthUsd }, at, "serwer");
+  const lib = fold([prefs({ aiBudget: 5 }), used(1, "2026-03-10T10:00:00.000Z"), viaPlan(2.5, "2026-03-10T10:20:00.000Z"), viaPlan(0.25, "2026-03-11T09:00:00.000Z", "pytanie"), used(0.5, "2026-03-12T09:00:00.000Z", "pytanie")]);
+  // Próg pilnuje pieniędzy: prośby, za które nikt nie wystawi rachunku, go nie ruszają.
+  assert.equal(aiMonthCost(lib, "2026-03-31"), 1.5);
+  assert.equal(aiBudget(lib, "2026-03-31")?.percent, 30);
+  const stats = aiStats(lib, "2026-03-01", "2026-03-31");
+  assert.deepEqual({ costUsd: stats.costUsd, worthUsd: stats.worthUsd, calls: stats.calls }, { costUsd: 1.5, worthUsd: 2.75, calls: 4 });
+  assert.deepEqual(
+    stats.kinds.map((kind) => [kind.name, kind.costUsd, kind.worthUsd, kind.calls]),
+    [
+      ["korekta", 1, 2.5, 2],
+      ["pytanie", 0.5, 0.25, 2],
+    ],
+  );
+  assert.deepEqual(stats.models.map((model) => [model.name, model.worthUsd]), [["claude-opus-5-6", 2.75]]);
+  // Godzina z samymi prośbami kluczem nie dostaje pola: wpisy sprzed tej miary i po niej wyglądają tak samo.
+  const entries = Object.values(lib.aiLog["2026-03"] ?? {});
+  assert.deepEqual(entries.map((entry) => entry.worthUsd).sort(), [0.25, 2.5, undefined]);
+  // W pliku dla arkusza równowartość ma własną kolumnę.
+  assert.deepEqual(aiUsageCsv(lib, "2026-03-10", "2026-03-11").split("\r\n").slice(0, 3), [
+    "\uFEFFData;Rodzaj pomocy;Model;Zapytania;Tokeny wejściowe;Tokeny wyjściowe;Koszt (USD);Subskrypcja według cennika API (USD)",
+    "2026-03-10;korekta;claude-opus-5-6;2;2000;400;1;2,5",
+    "2026-03-11;pytanie;claude-opus-5-6;1;1000;200;0;0,25",
+  ]);
+  // Zła równowartość to złe zdarzenie, jak zły koszt.
+  for (const worthUsd of [-1, Number.NaN, "dużo"]) {
+    const bad = ev("ai.used", { kind: "korekta", model: "m", inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, worthUsd: worthUsd as number }, "2026-03-10T10:00:00.000Z", "serwer");
+    assert.equal(validate(lib, bad, false), "Zły opis zużycia.");
+  }
 });
 
 test("ostrzeżenie zaczyna się od 80% progu, a próg jest pełny dopiero przy 100%", () => {

@@ -160,6 +160,8 @@ export interface AiEntry {
   costUsd: number;
   inputTokens: number;
   outputTokens: number;
+  /** Równowartość próśb wysłanych przez subskrypcję według cennika API; brak pola to zero. */
+  worthUsd?: number;
 }
 
 /** Ustawienia autora wspólne dla wszystkich urządzeń. */
@@ -619,6 +621,7 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       for (const count of [p.inputTokens, p.outputTokens, p.cacheReadTokens, p.cacheWriteTokens, p.costUsd]) {
         if (typeof count !== "number" || !Number.isFinite(count) || count < 0) return "Zły opis zużycia.";
       }
+      if (p.worthUsd !== undefined && (typeof p.worthUsd !== "number" || !Number.isFinite(p.worthUsd) || p.worthUsd < 0)) return "Zły opis zużycia.";
       return null;
     }
     default:
@@ -922,6 +925,8 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
               costUsd: entry.costUsd + p.costUsd,
               inputTokens: entry.inputTokens + p.inputTokens + p.cacheReadTokens + p.cacheWriteTokens,
               outputTokens: entry.outputTokens + p.outputTokens,
+              // Pole jest tylko tam, gdzie coś poszło przez subskrypcję: wpisy sprzed tej miary zostają, jakie były.
+              ...(p.worthUsd || entry.worthUsd ? { worthUsd: (entry.worthUsd ?? 0) + (p.worthUsd ?? 0) } : {}),
             },
           },
         },

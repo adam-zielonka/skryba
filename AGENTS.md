@@ -374,13 +374,25 @@ Interfejs i komunikaty są po polsku.
   przełączyłyby narzędzie z subskrypcji na klucz. Prośba jest ta sama co dla klucza (`ModelRequest`); rozmowa idzie
   jedną wiadomością (`oneMessage`), a polecenia zadania do Codeksa w treści prośby, bo własnych poleceń tego
   narzędzia nie da się trwale zastąpić. Ta droga nie ma znaczników pamięci podręcznej ani przejścia na inny model
-  po odmowie; zużycie zapisuje `ai.used` z tokenami i kosztem zero (`Attempt.free`). Logowanie do ChatGPT prowadzi
+  po odmowie; zużycie zapisuje `ai.used` z tokenami, kosztem zero (`Attempt.free`) i polem `worthUsd`: tyle ta
+  prośba kosztowałaby według cennika API. To miara zużycia planu, nie wydatek: `aiStats` niesie ją osobno
+  (`worthUsd`), a `aiMonthCost` i próg wydatków jej nie liczą. Statystyki, Ustawienia i plik CSV pokazują ją obok
+  kosztu, nigdy w nim, i tylko tam, gdzie coś poszło przez subskrypcję. Logowanie do ChatGPT prowadzi
   `codex app-server` (`codex-rpc.ts`: kod urządzenia albo adres powrotu wklejony przez autora, odpytywany tylko
   pod stałym adresem narzędzia). Logowania do claude.ai aplikacja nie prowadzi i nie wolno tego dodać: Anthropic
   nie pozwala cudzym programom oferować logowania claude.ai ani trzymać jego żetonów, więc aplikacja podaje
   polecenie dla terminala serwera i tylko czyta stan (`claude auth status`). Stan narzędzi serwer pamięta
   (`probes`), bo `channel` jest pytany przy każdym zadaniu: odświeża go start (`warm`), wejście w Ustawienia,
-  `/api/info` co minutę i prośba, która wróciła z „niezalogowany” (`recheck`). Urządzenie zna drogę z
+  `/api/info` co minutę i prośba, która wróciła z „niezalogowany” (`recheck`). Polecenie logowania Claude
+  przełącza się samo na konto usługi (`sudo -H -u …`), gdy serwer działa na koncie bez powłoki (`serviceAccount`):
+  logowanie z konta administratora zostawia pliki, których serwer nie przeczyta.
+  Limit planu (`AiLimits`, `apps/server/src/limits.ts`) serwer trzyma tylko w pamięci: Codex odpowiada na pytanie
+  (`account/rateLimits/read`, najwyżej raz na minutę i tylko gdy autor patrzy na Ustawienia), a Claude Code mówi
+  o limicie wyłącznie przy okazji prośby (wiersz `rate_limit_event`), więc stan Claude bywa dawny i karta to mówi
+  (`windowLine` w `apps/web/src/lib/limits.ts`: okno, które się tymczasem odnowiło, nie udaje bieżącego). Okno
+  o nazwie, której serwer nie zna, nie jest pokazywane. Salda konta API żadna z firm kluczowi nie podaje: karta
+  prowadzi do strony rozliczeń (`AI_PROVIDER_META.billing`) i pamięta do pierwszej udanej prośby, że firma odmówiła
+  z braku środków (`AiError.reason === "funds"`, `key.noFunds`; status 503, więc seria rozdziałów staje). Urządzenie zna drogę z
   `info.ai.channels` (`serverChannel`, `viaSubscription`): gdzie mowa o koszcie przed wysłaniem, subskrypcja
   dostaje zdanie o limicie planu zamiast szacunku. Po każdej zmianie w grupie „Dostawcy” aplikacja pyta o `info`
   od nowa (`Sync.reloadInfo`). W testach narzędzia udają dwa małe programy z `apps/server/test/tools.ts`.

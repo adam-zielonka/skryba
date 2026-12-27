@@ -989,7 +989,8 @@ function Claude({ library }: { library: Library }) {
       <Group title="Zużycie">
         <Row
           title="Ten miesiąc"
-          hint="Szacunek z liczby tokenów według cennika; dokładny rachunek pokazuje konsola dostawcy (Anthropic albo OpenAI). Zapytania przez subskrypcję liczą się tu bez kosztu: nie płacisz za nie od tokenu, zużywają limit planu."
+          hint="Szacunek z liczby tokenów według cennika; dokładny rachunek pokazuje konsola dostawcy (Anthropic albo OpenAI). Zapytania przez subskrypcję liczą się tu bez kosztu: nie płacisz za nie od tokenu, zużywają limit planu. Ile kosztowałyby kluczem API, stoi osobno i do progu wydatków się nie liczy."
+          status={usage.worthUsd > 0 ? `Przez subskrypcję: równowartość ${usd.format(usage.worthUsd)} według cennika API.` : ""}
         >
           <span className="text-sm font-medium tabular-nums">{usage.calls > 0 ? `${usd.format(usage.costUsd)} · ${plural(usage.calls, "zapytanie", "zapytania", "zapytań")}` : "jeszcze nic"}</span>
           <Button asChild variant="outline" size="sm">
@@ -1447,7 +1448,7 @@ function About() {
         {/* Zgadza się z `apps/server/src/subscription.ts` i `providers.ts`: którędy idzie prośba, mówi `info.ai.channels`. */}
         <Row
           title="Subskrypcja zamiast klucza"
-          hint="Gdy firma jest połączona Twoją subskrypcją, tę samą treść co kluczem wysyła oficjalne narzędzie tej firmy uruchamiane na serwerze: Claude Code do Anthropic, Codex do OpenAI. Prośba podlega wtedy ustawieniom Twojego konta u tej firmy (w tym zgodzie na uczenie modeli na Twoich rozmowach), a zastrzeżenia „nie zapisuj” z drogi kluczem tu nie ma. Narzędzie dokłada do prośby własne polecenia i może wysyłać firmie dane o swoim działaniu. Zdjęcia kartek narzędzie Codex dostaje jako pliki w katalogu tymczasowym serwera, usuwane po odpowiedzi."
+          hint="Gdy firma jest połączona Twoją subskrypcją, tę samą treść co kluczem wysyła oficjalne narzędzie tej firmy uruchamiane na serwerze: Claude Code do Anthropic, Codex do OpenAI. Prośba podlega wtedy ustawieniom Twojego konta u tej firmy (w tym zgodzie na uczenie modeli na Twoich rozmowach), a zastrzeżenia „nie zapisuj” z drogi kluczem tu nie ma. Narzędzie dokłada do prośby własne polecenia i może wysyłać firmie dane o swoim działaniu. Zdjęcia kartek narzędzie Codex dostaje jako pliki w katalogu tymczasowym serwera, usuwane po odpowiedzi. Gdy otwierasz „AI i dyktowanie”, Codex pyta OpenAI o limit Twojego planu; w tym pytaniu nie ma niczego z biblioteki."
         />
         <Row
           title="Klucze i logowanie"

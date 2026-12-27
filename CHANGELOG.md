@@ -14,6 +14,37 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.32.0 — 2026-12-27
+
+### Nowe
+
+- **Limit planu przy subskrypcji.** Karta dostawcy w Ustawieniach → AI i dyktowanie pokazuje, jaka część limitu
+  Twojego planu jest zużyta i kiedy okno liczy się od nowa: osobno dla każdego okna, które podaje narzędzie
+  (zwykle pięć godzin i tydzień). Najważniejsze widać bez rozwijania karty. Codex odpowiada na pytanie o limit,
+  więc przy ChatGPT stan jest bieżący. Claude Code mówi o limicie tylko razem z odpowiedzią na prośbę, więc przy
+  Claude widzisz stan z ostatniego zadania wysłanego tą drogą, a aplikacja mówi, z której godziny pochodzi
+  i które okno zdążyło się odnowić.
+- **Zużycie subskrypcji w cenach API.** Prośby wysłane przez subskrypcję dalej nic nie kosztują, ale Skryba
+  zapisuje przy nich, ile kosztowałyby kluczem API według tego samego cennika. Statystyki AI pokazują tę
+  równowartość osobno od kosztu: zdaniem przy sumie, drugą serią na wykresie, kolumną „Subskrypcja” w zestawieniu
+  i w pliku dla arkusza; Ustawienia podają ją przy zużyciu z tego miesiąca. Do progu wydatków się nie liczy, bo
+  nikt nie wystawi za nią rachunku. Liczona jest od tej wersji: wcześniejsze prośby przez subskrypcję zostają
+  bez niej.
+- **Konto API bez środków.** Gdy Anthropic albo OpenAI odmawia prośbie, bo na koncie skończyły się środki albo
+  osiągnęło limit wydatków, dostajesz o tym zdanie zamiast kodu błędu, sprawdzanie rozdziałów staje, zamiast
+  odbijać się od pustego konta rozdział po rozdziale, a karta dostawcy pamięta odmowę do pierwszej prośby, która
+  przejdzie. Samego salda Skryba nie pokaże: żadna z firm nie podaje go kluczowi API. Karta prowadzi więc prosto
+  do strony rozliczeń dostawcy.
+
+### Dla prowadzących serwer
+
+- Zdarzenie `ai.used` ma nowe, opcjonalne pole `worthUsd`. Serwer 0.31.x odtwarza taki dziennik bez przeszkód
+  (pola nie zna i go pomija), więc cofnięcie wersji jest bezpieczne; równowartości wtedy nie widać.
+- Limit planu i pamięć o odmowie z braku środków leżą tylko w pamięci serwera: po restarcie Codex poda limit
+  przy pierwszym wejściu w Ustawienia, a Claude Code przy pierwszej prośbie.
+- Gdy otwierasz Ustawienia → AI i dyktowanie, zalogowany Codex pyta OpenAI o limit planu (najwyżej raz na
+  minutę). To pytanie o konto, bez treści z biblioteki; opis w „Prywatności” to mówi.
+
 ## 0.31.1 — 2026-12-27
 
 ### Poprawione

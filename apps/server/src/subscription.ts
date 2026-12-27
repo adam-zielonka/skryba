@@ -7,6 +7,7 @@ import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { zodTextFormat } from "openai/helpers/zod";
 import type { Attempt, ModelReply, ModelRequest } from "./ai.ts";
 import { AiError, AiTruncated } from "./ai-error.ts";
+import { claudeLimits } from "./limits.ts";
 import type { Tool } from "./providers.ts";
 
 /**
@@ -161,7 +162,10 @@ export function askClaudeCode(tool: Tool, request: ModelRequest): Promise<ModelR
       dir,
       { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(request.maxTokens) },
     );
-    const result = jsonLines(ran.stdout).findLast((line) => line.type === "result");
+    const lines = jsonLines(ran.stdout);
+    const result = lines.findLast((line) => line.type === "result");
+    // Stan limitu planu narzędzie dopisuje do każdej odpowiedzi; innej drogi, żeby go poznać bez prośby, nie ma.
+    const limits = claudeLimits(lines.findLast((line) => line.type === "rate_limit_event")?.rate_limit_info);
     if (!result) {
       const said = tail(ran.stderr) || tail(ran.stdout);
       if (NOT_SIGNED_IN.test(said)) throw new AiError("Claude Code na serwerze nie jest zalogowany. Zaloguj go w terminalu serwera: polecenie podają Ustawienia → AI i dyktowanie.", 503);
@@ -179,7 +183,7 @@ export function askClaudeCode(tool: Tool, request: ModelRequest): Promise<ModelR
     } else if (result.stop_reason === "refusal") failure = new AiError("Claude odmówił przetworzenia tego fragmentu.", 422);
     else if (result.stop_reason === "max_tokens") failure = new AiTruncated();
     const text = result.structured_output !== undefined && result.structured_output !== null ? JSON.stringify(result.structured_output) : said;
-    return { billed, text, failure };
+    return { billed, text, failure, ...(limits ? { limits } : {}) };
   });
 }
 

@@ -6,6 +6,7 @@ import {
   AI_PROVIDER_META,
   type AiChannel,
   type AiEffort,
+  type AiLimits,
   type AiProvider,
   type AiTask,
   type DetailsProposal,
@@ -208,6 +209,8 @@ export interface ModelReply {
   billed: Attempt[];
   text: string;
   failure: AiError | null;
+  /** Stan limitu planu, gdy prośba szła przez subskrypcję, a narzędzie go przy niej podało. */
+  limits?: AiLimits;
 }
 
 interface CallOptions<S extends z.ZodType> {
@@ -331,6 +334,9 @@ function missingNote(book: PrecedingContext): string {
 streszczeń). To, czego czytelnik dowiedział się w nich, nie jest luką ocenianego rozdziału.`;
 }
 
+/** Zdania, którymi API Anthropic odmawia kontu bez środków albo po limicie wydatków. */
+const NO_FUNDS = /credit balance is too low|reached your (specified )?API usage limits/i;
+
 /** Wysyła prośbę do Claude i zbiera odpowiedź ze strumienia. */
 async function askClaude(client: Anthropic, request: ModelRequest): Promise<ModelReply> {
   const format = betaZodOutputFormat(request.schema);
@@ -353,6 +359,11 @@ async function askClaude(client: Anthropic, request: ModelRequest): Promise<Mode
   } catch (error) {
     if (error instanceof Anthropic.AuthenticationError) {
       throw new AiError("Klucz API Anthropic został odrzucony. Sprawdź go w Ustawieniach → AI i dyktowanie albo w konfiguracji serwera.", 503);
+    }
+    // Konto bez środków: API mówi o nim zdaniem, pod różnymi statusami (402, 400, a przy limicie wydatków 429),
+    // więc sprawdzenie stoi przed „za dużo zapytań”. Czekanie tu nic nie da, stąd status jak przy braku klucza.
+    if (error instanceof Anthropic.APIError && (error.status === 402 || NO_FUNDS.test(error.message))) {
+      throw new AiError("Na koncie Anthropic skończyły się środki albo osiągnięto jego limit wydatków. Sprawdź rozliczenia w konsoli Anthropic.", 503, "funds");
     }
     if (error instanceof Anthropic.RateLimitError) {
       throw new AiError("Limit zapytań do Claude został chwilowo wyczerpany. Spróbuj za chwilę.", 429);
@@ -496,8 +507,17 @@ export class Ai {
       // Zadanie nie przechodzi na model drugiej firmy: o tym, komu trafiają teksty, decyduje autor.
       throw new AiError(`To zadanie ma wykonać ${chosen.model}, a serwer nie jest połączony z ${company}. Wybierz inny model albo połącz ${company} w Ustawieniach → AI i dyktowanie.`, 503);
     }
-    const reply = await this.send(provider, channel, request);
-    if (channel.via === "subscription" && reply.failure?.status === 503) this.source.recheck?.(provider);
+    let reply: ModelReply;
+    try {
+      reply = await this.send(provider, channel, request);
+    } catch (error) {
+      if (channel.via === "key" && error instanceof AiError && error.reason === "funds") this.source.funds?.(provider, false);
+      throw error;
+    }
+    if (channel.via === "subscription") {
+      if (reply.failure?.status === 503) this.source.recheck?.(provider);
+      if (reply.limits) this.source.limits?.(provider, reply.limits);
+    } else this.source.funds?.(provider, reply.failure?.reason !== "funds");
     // Zużycie liczy się także wtedy, gdy odpowiedź okazała się nieprzydatna: tokeny zostały wydane.
     for (const attempt of reply.billed) this.recordUsage(options.kind, attempt, options.workId);
     if (reply.failure) throw reply.failure;
@@ -513,8 +533,10 @@ export class Ai {
     const { model, input, output, cacheRead, cacheWrite } = attempt;
     // Ceny i limity odpowiedzi są w `packages/core/src/pricing.ts`: z tej samej tabeli urządzenie szacuje
     // koszt, zanim cokolwiek pójdzie do modelu.
-    // Przez subskrypcję nikt nie liczy od tokenu: zużycie zostaje w statystykach, koszt nie rośnie.
-    const costUsd = attempt.free ? 0 : aiCost(model, attempt, this.model);
+    // Przez subskrypcję nikt nie liczy od tokenu: koszt nie rośnie, a to, ile ta prośba kosztowałaby według
+    // cennika API, idzie osobnym polem. Autor widzi po nim, ile planu zużywa, i nie myli tego z wydatkiem.
+    const price = aiCost(model, attempt, this.model);
+    const costUsd = attempt.free ? 0 : price;
     this.engine.emit("ai.used", {
       kind,
       model,
@@ -523,6 +545,7 @@ export class Ai {
       cacheReadTokens: cacheRead,
       cacheWriteTokens: cacheWrite,
       costUsd,
+      ...(attempt.free ? { worthUsd: price } : {}),
       ...(workId ? { workId } : {}),
     });
   }

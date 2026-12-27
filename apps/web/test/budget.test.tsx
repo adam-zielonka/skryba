@@ -386,6 +386,33 @@ test("pytanie do biblioteki: ostrzeżenie stoi przy przycisku, a pytanie wychodz
   expect(askLibrary).toHaveBeenCalledTimes(1);
 });
 
+test("statystyki AI: prośby przez subskrypcję mają równowartość w cenach API, osobno od kosztu i poza progiem", async () => {
+  const viaPlan = (worthUsd: number, kind = "korekta") =>
+    draft("ai.used", { kind, model: "claude-opus-5-6", inputTokens: 1000, outputTokens: 200, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, worthUsd }, "serwer", `2026-03-03T10:${String(++stamp).padStart(2, "0")}:00.000Z`);
+  const server = serverWith(budgetSet(5), used(1.5));
+  await launch(server.backend, "#/statystyki");
+  await until(() => document.querySelector('[data-testid="stats-total"]') !== null, "statystyki");
+  await click(button("AI"));
+  await until(() => page().includes("Zestawienie"), "zużycie AI");
+  const worth = () => document.querySelector('[data-testid="stats-plan-worth"]');
+  const heads = () => [...document.querySelectorAll("table thead th")].slice(1).map((cell) => cell.textContent);
+  // Dopóki nic nie poszło przez subskrypcję, widok jest taki jak dotąd.
+  expect(worth()).toBeNull();
+  expect(heads()).toEqual(["Rodzaj pomocy", "Zapytania", "Tokeny", "Udział", "Koszt"]);
+
+  await server.remote(viaPlan(2.25));
+  await server.remote(viaPlan(0.5, "pytanie"));
+  expect(plain(worth()?.textContent)).toBe("Przez subskrypcję poszło tyle, ile kluczem API kosztowałoby 2,75 USD. Rachunku za to nie ma: to miara zużycia planu.");
+  expect(heads()).toEqual(["Rodzaj pomocy", "Zapytania", "Tokeny", "Subskrypcja", "Udział", "Koszt"]);
+  const rows = [...document.querySelectorAll("table tbody tr")].map((row) => [...row.children].slice(1).map((cell) => plain(cell.textContent)));
+  expect(rows).toEqual([
+    ["Korekta", "2", "2400", "2,25 USD", "100%", "1,50 USD"],
+    ["Pytanie", "1", "1200", "0,50 USD", "0%", "0,00 USD"],
+  ]);
+  // Próg pilnuje pieniędzy: 1,50 USD z 5,00, bez względu na to, ile poszło przez subskrypcję.
+  expect(plain(document.querySelector('[data-testid="stats-budget"]')?.textContent)).toContain("1,50 USD z 5,00 USD · 30%");
+});
+
 test("statystyki Claude: próg na ten miesiąc z kwotami, procentem i zdaniem o stanie", async () => {
   const server = serverWith(used(4.1), used(9, "2026-02-20T09:00:00.000Z"));
   await launch(server.backend, "#/statystyki");

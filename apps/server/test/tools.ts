@@ -36,6 +36,7 @@ process.stdin.on("end", () => {
   }) + "\n");
   if (told.silent) { console.error(told.silent); process.exit(1); }
   console.log(JSON.stringify({ type: "system", subtype: "init", tools: ["StructuredOutput"] }));
+  if (told.rateLimit) console.log(JSON.stringify({ type: "rate_limit_event", rate_limit_info: told.rateLimit, uuid: "proba", session_id: "proba" }));
   const model = value("--model");
   console.log(JSON.stringify({
     type: "result", subtype: "success", is_error: false, stop_reason: "tool_use", result: JSON.stringify(told.answer ?? {}), structured_output: told.answer ?? {},
@@ -66,6 +67,11 @@ if (args[0] === "app-server") {
     if (method === "account/read") {
       const told = state();
       return send({ id, result: { requiresOpenaiAuth: true, account: told.loggedIn ? { type: "chatgpt", email: "autorka@example.org", planType: "plus" } : told.apiKey ? { type: "apiKey" } : null } });
+    }
+    if (method === "account/rateLimits/read") {
+      const told = state();
+      if (!told.rateLimits) return send({ id, error: { message: "limit nieznany" } });
+      return send({ id, result: { ordinaryUsageAllowed: true, rateLimits: told.rateLimits, rateLimitsByLimitId: null, rateLimitResetCredits: null, accountId: "konto-proba", rateLimitUpsell: null } });
     }
     if (method === "account/login/start") {
       if (state().refuseLogin) return send({ id, error: { message: state().refuseLogin } });
@@ -119,7 +125,7 @@ process.stdin.on("end", () => {
 
 export interface FakeTools {
   commands: { anthropic: string; openai: string };
-  /** Zmienia stan narzędzia tej firmy (`loggedIn`, `answer`, `result`, `failure`…). */
+  /** Zmienia stan narzędzia tej firmy (`loggedIn`, `answer`, `result`, `failure`, `rateLimit` u Claude, `rateLimits` u Codeksa…). */
   set(provider: "anthropic" | "openai", state: Record<string, unknown>): void;
   /** Wywołania, które narzędzie dotąd dostało. */
   calls(provider: "anthropic" | "openai"): Record<string, any>[];

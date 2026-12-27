@@ -2,6 +2,7 @@ import {
   AI_PROVIDERS,
   AI_PROVIDER_META,
   type AiChannel,
+  type AiLimits,
   type AiLogin,
   type AiProvider,
   type AiProviderStatus,
@@ -693,6 +694,9 @@ function seed(): AnyDraftEvent[] {
   for (let i = 0; i < 26; i++) {
     const [kind, cost] = AI_KINDS[Math.floor(random() * AI_KINDS.length)] ?? ["korekta", 0.03];
     const scale = 0.6 + random() * 0.9;
+    const price = Math.round(cost * scale * 10_000) / 10_000;
+    // Co piąta prośba poszła przez subskrypcję: bez kosztu, z równowartością według cennika API.
+    const viaPlan = i % 5 === 4;
     events.push(
       event(ago(Math.round(random() * 29 * DAY) + 30), "serwer", "ai.used", {
         kind,
@@ -701,7 +705,8 @@ function seed(): AnyDraftEvent[] {
         outputTokens: Math.round(cost * scale * 14_000),
         cacheReadTokens: 0,
         cacheWriteTokens: 0,
-        costUsd: Math.round(cost * scale * 10_000) / 10_000,
+        costUsd: viaPlan ? 0 : price,
+        ...(viaPlan ? { worthUsd: price } : {}),
       }),
     );
   }
@@ -863,12 +868,24 @@ export function createDemoBackend(): Backend {
           canSignIn: provider === "openai",
           ...(provider === "anthropic" ? { commands: { signIn: "sudo -H -u skryba env CLAUDE_CONFIG_DIR=/var/lib/skryba/ai/claude claude auth login", signOut: "sudo -H -u skryba env CLAUDE_CONFIG_DIR=/var/lib/skryba/ai/claude claude auth logout", as: "skryba" } } : {}),
           ...(state.login ? { login: state.login } : {}),
+          ...(state.signedIn ? { limits: demoLimits() } : {}),
         },
         channel: channelOf(provider),
         ...(state.prefer ? { prefer: state.prefer } : {}),
       };
     }),
   });
+  /** Limit planu na niby: okno pięciu godzin i tydzień, liczone od chwili patrzenia, żeby zawsze były przed odnowieniem. */
+  const demoLimits = (): AiLimits => {
+    const from = Date.now();
+    return {
+      at: new Date(from).toISOString(),
+      windows: [
+        { minutes: 300, used: 37, resetsAt: new Date(from + 140 * 60_000).toISOString() },
+        { minutes: 7 * 24 * 60, used: 81, resetsAt: new Date(from + 3 * 24 * 60 * 60_000 + 95 * 60_000).toISOString() },
+      ],
+    };
+  };
   const connectedProviders = () => AI_PROVIDERS.filter((provider) => channelOf(provider) !== null);
 
   return {

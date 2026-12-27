@@ -1924,7 +1924,7 @@ for (const section of ["", "wyglad", "pisanie", "urzadzenie", "biblioteka", "cla
     }
   });
 }
-// Dostawcy: rozwinięte połączenia obu firm, logowanie do ChatGPT kodem i adresem strony, najdłuższa nazwa modelu.
+// Dostawcy: rozwinięte połączenia obu firm, logowanie do ChatGPT kodem i adresem strony, limit planu, najdłuższa nazwa modelu.
 await scene("ustawienia-dostawcy", "#/ustawienia/claude", async (s) => {
   const card = (provider) => s.page.locator(`[data-testid=provider-${provider}]`);
   const show = async (locator) => {
@@ -1944,6 +1944,11 @@ await scene("ustawienia-dostawcy", "#/ustawienia/claude", async (s) => {
   await show(s.page.locator("[data-testid=provider-login]"));
   await s.check("logowanie adresem strony", { end: true });
   await s.tap("button", "Przerwij logowanie");
+  // Wersja pokazowa po chwili udaje dokończone logowanie: zalogowana subskrypcja pokazuje limit planu.
+  await s.tap("button", "Zaloguj");
+  await s.page.locator("[data-testid=provider-limits]").waitFor({ timeout: 15000 });
+  await show(card("openai"));
+  await s.check("ChatGPT zalogowany: limit planu i wybór drogi", { end: true });
   await s.fill("textbox", "Nazwa modelu do dopisania", `gpt-${"x".repeat(76)}`);
   await s.tap("button", "Dodaj");
   await show(s.page.getByRole("textbox", { name: "Nazwa modelu do dopisania" }));

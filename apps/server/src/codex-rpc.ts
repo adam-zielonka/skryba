@@ -4,11 +4,11 @@ import type { Tool } from "./providers.ts";
 
 /**
  * Rozmowa z `codex app-server`: wiersze JSON na wejściu i wyjściu procesu. Skryba używa jej tylko do konta
- * (stan logowania, logowanie, wylogowanie); prośby do modeli idą przez `codex exec` (`subscription.ts`).
+ * (stan logowania, logowanie, wylogowanie, limit planu); prośby do modeli idą przez `codex exec` (`subscription.ts`).
  * Kształty wiadomości opisuje `codex app-server generate-json-schema`.
  */
 export interface CodexRpc {
-  call(method: string, params: unknown): Promise<unknown>;
+  call(method: string, params: unknown, timeout?: number): Promise<unknown>;
   /** Słucha powiadomień o tej nazwie. */
   on(method: string, listener: (params: unknown) => void): void;
   onExit(listener: () => void): void;

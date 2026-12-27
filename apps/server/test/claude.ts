@@ -18,6 +18,8 @@ export interface Asked {
 export const REFUSED = Symbol("odmowa");
 /** API odpowiada błędem, którego biblioteka nie ponawia. */
 export const BROKEN = Symbol("błąd API");
+/** API odmawia, bo na koncie nie ma środków: tym zdaniem i tym statusem mówi o tym prawdziwe. */
+export const UNFUNDED = Symbol("konto bez środków");
 
 /** Gotowa odpowiedź (obiekt albo jeden ze znaków wyżej) lub funkcja, która dobiera ją do zapytania i jego numeru. */
 type Reply = Record<string, unknown> | symbol | ((asked: Asked, index: number) => unknown);
@@ -51,6 +53,11 @@ export function fakeClaude(answer: Reply): Promise<{ requests: Asked[]; keys: st
       const asked = JSON.parse(body) as Asked;
       requests.push(asked);
       const reply = typeof answer === "function" ? (answer as (asked: Asked, index: number) => unknown)(asked, requests.length - 1) : answer;
+      if (reply === UNFUNDED) {
+        response.writeHead(400, { "content-type": "application/json" });
+        response.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits." } }));
+        return;
+      }
       if (reply === BROKEN) {
         response.writeHead(400, { "content-type": "application/json" });
         response.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "prośba nie do przyjęcia" } }));

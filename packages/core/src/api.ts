@@ -38,6 +38,27 @@ export interface AiLogin {
   message?: string;
 }
 
+/** Jedno okno limitu planu: jaka jego część jest zużyta i kiedy liczy się od nowa. */
+export interface AiLimitWindow {
+  /** Długość okna w minutach (300 to pięć godzin, 10080 to tydzień), o ile narzędzie ją podaje. */
+  minutes?: number;
+  /** Zużyta część okna w procentach, od 0 do 100. */
+  used: number;
+  /** Chwila, w której okno zaczyna się od nowa. */
+  resetsAt?: string;
+}
+
+/**
+ * Limit planu subskrypcji, tak jak podało go narzędzie firmy. Codex odpowiada na pytanie o limit, Claude Code
+ * mówi o nim tylko przy okazji prośby, więc `at` (kiedy serwer poznał ten stan) bywa dawne.
+ */
+export interface AiLimits {
+  at: string;
+  windows: AiLimitWindow[];
+  /** Limit jest wyczerpany: prośby nie przejdą, dopóki okno się nie odnowi. */
+  reached?: boolean;
+}
+
 /** Subskrypcja autora w narzędziu firmy zainstalowanym na serwerze (Claude Code, Codex). */
 export interface AiSubscriptionStatus {
   /** Czy serwer znalazł narzędzie i w jakiej wersji. */
@@ -56,13 +77,19 @@ export interface AiSubscriptionStatus {
    */
   commands?: { signIn: string; signOut: string; as?: string };
   login?: AiLogin;
+  /** Limit planu, o ile serwer go zna. */
+  limits?: AiLimits;
 }
 
 /** Stan połączenia z modelami jednej firmy, dla Ustawień. Klucza ani żetonów logowania tu nie ma. */
 export interface AiProviderStatus {
   provider: AiProvider;
   /** Skąd serwer ma klucz API (`app`: wpisany w aplikacji, `env`: ze zmiennych serwera) i końcówka wpisanego, do rozpoznania. */
-  key: { source: "app" | "env" | null; hint?: string };
+  /**
+   * `noFunds`: chwila, w której firma ostatnio odmówiła prośbie wysłanej tym kluczem z powodu braku środków albo
+   * limitu wydatków konta; znika po pierwszej prośbie, która przeszła. Samego salda żadna z firm kluczowi nie podaje.
+   */
+  key: { source: "app" | "env" | null; hint?: string; noFunds?: string };
   subscription: AiSubscriptionStatus;
   /** Którędy zadania idą teraz; `null`, gdy firma nie jest połączona. */
   channel: AiChannel | null;

@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import type { AiProviderStatus, AiProvidersReport, AnyDraftEvent, ServerInfo, Work } from "@skryba/core";
+import { type AiProviderStatus, type AiProvidersReport, type AnyDraftEvent, type ServerInfo, type Work, aiCost } from "@skryba/core";
 import { Ai, AiError } from "../src/ai.ts";
 import type { CaptureProcessor } from "../src/captures.ts";
 import { Engine } from "../src/engine.ts";
 import { createApp } from "../src/http.ts";
 import { Providers } from "../src/providers.ts";
 import { Store } from "../src/store.ts";
-import { fakeClaude } from "./claude.ts";
+import { UNFUNDED, fakeClaude } from "./claude.ts";
 import { tempDir } from "./tmp.ts";
 import { type FakeTools, fakeTools } from "./tools.ts";
 
@@ -192,6 +192,11 @@ test("subskrypcja Claude: prośba idzie przez narzędzie bez narzędzi i bez klu
 
       const spent = used(engine);
       assert.deepEqual({ calls: spent?.calls, costUsd: spent?.costUsd, inputTokens: spent?.inputTokens, outputTokens: spent?.outputTokens }, { calls: 1, costUsd: 0, inputTokens: 1540, outputTokens: 500 });
+      // Obok zerowego kosztu stoi to, ile ta prośba kosztowałaby kluczem: według tego samego cennika co prośby kluczem.
+      const logged = Object.values(Object.values(engine.state.aiLog)[0] ?? {})[0];
+      const worth = aiCost("claude-opus-5-6", { input: 1200, output: 500, cacheRead: 300, cacheWrite: 40 });
+      assert.ok(worth > 0);
+      assert.deepEqual({ costUsd: logged?.costUsd, worthUsd: logged?.worthUsd }, { costUsd: 0, worthUsd: worth });
     });
   } finally {
     delete process.env.ANTHROPIC_API_KEY;
@@ -256,6 +261,100 @@ test("subskrypcja ChatGPT: polecenia w treści prośby, zdjęcia jako pliki, roz
     );
   } finally {
     delete process.env.OPENAI_API_KEY;
+  }
+});
+
+test("limit planu: Claude Code podaje go przy prośbie, Codex na pytanie, a wylogowane konto nie ma żadnego", async () => {
+  await trial(async ({ ai, app, tools }) => {
+    const report = async (fresh = false) => (await (await app.request(`/api/ai/providers${fresh ? "?fresh=1" : ""}`)).json()) as AiProvidersReport;
+    tools.set("anthropic", { loggedIn: true, answer: PROOF });
+    tools.set("openai", { loggedIn: true, rateLimits: { primary: { usedPercent: 37.4, windowDurationMins: 300, resetsAt: 1798400000 }, secondary: { usedPercent: 81, windowDurationMins: 10080, resetsAt: 1798900000 }, rateLimitReachedType: null } });
+    const first = await report(true);
+    // Claude Code nie ma pytania o limit: przed pierwszą prośbą serwer go nie zna i niczego nie zmyśla.
+    assert.equal(of(first, "anthropic").subscription.limits, undefined);
+    const codex = of(first, "openai").subscription.limits;
+    assert.deepEqual(codex?.windows, [
+      { minutes: 300, used: 37, resetsAt: "2026-12-27T19:33:20.000Z" },
+      { minutes: 10080, used: 81, resetsAt: "2027-01-02T14:26:40.000Z" },
+    ]);
+    assert.equal(codex?.reached, undefined);
+    assert.ok(codex && !Number.isNaN(Date.parse(codex.at)));
+
+    // Kształt wiersza taki, jaki pisze prawdziwe narzędzie: zużycie jako część okna, chwile w sekundach.
+    tools.set("anthropic", {
+      rateLimit: { status: "allowed", resetsAt: 1798393200, rateLimitType: "five_hour", unifiedWindows: { five_hour: { utilization: 0.12, resetsAt: 1798393200, status: "allowed" }, seven_day: { utilization: 0.5, resetsAt: 1798966800, status: "allowed" } } },
+    });
+    await ai.proofread(work, work.text);
+    const claude = of(await report(), "anthropic").subscription.limits;
+    assert.deepEqual(claude?.windows, [
+      { minutes: 300, used: 12, resetsAt: "2026-12-27T17:40:00.000Z" },
+      { minutes: 10080, used: 50, resetsAt: "2027-01-03T09:00:00.000Z" },
+    ]);
+
+    // Wyczerpany limit: prośba kończy się błędem, a stan i tak dociera do Ustawień.
+    tools.set("anthropic", {
+      rateLimit: { status: "rejected", resetsAt: 1798393200, rateLimitType: "five_hour" },
+      result: { is_error: true, api_error_status: 429, structured_output: null, result: "You've hit your usage limit" },
+    });
+    await assert.rejects(ai.proofread(work, work.text), failsWith(429, /Limit subskrypcji Claude/));
+    const out = of(await report(), "anthropic").subscription.limits;
+    assert.deepEqual({ reached: out?.reached, windows: out?.windows }, { reached: true, windows: [{ minutes: 300, used: 100, resetsAt: "2026-12-27T17:40:00.000Z" }] });
+
+    // Pytanie do OpenAI nie pada przy każdym wejściu w Ustawienia: odpowiedź służy przez chwilę.
+    tools.set("openai", { rateLimits: { primary: { usedPercent: 99, windowDurationMins: 300, resetsAt: 1798400000 } } });
+    assert.equal(of(await report(true), "openai").subscription.limits?.windows[0]?.used, 37);
+
+    // Wylogowane konto: limit należał do niego, więc znika razem z nim.
+    tools.set("anthropic", { loggedIn: false });
+    tools.set("openai", { loggedIn: false });
+    const gone = await report(true);
+    assert.equal(of(gone, "anthropic").subscription.limits, undefined);
+    assert.equal(of(gone, "openai").subscription.limits, undefined);
+    // Zalogowane od nowa konto dostaje swój limit od razu, bez czekania, aż minie odstęp między pytaniami.
+    tools.set("openai", { loggedIn: true });
+    assert.equal(of(await report(true), "openai").subscription.limits?.windows[0]?.used, 99);
+  });
+});
+
+test("limit planu, którego Codex nie podał, nie zatrzymuje Ustawień", async () => {
+  await trial(async ({ app, tools }) => {
+    tools.set("openai", { loggedIn: true });
+    const told = of((await (await app.request("/api/ai/providers?fresh=1")).json()) as AiProvidersReport, "openai");
+    assert.equal(told.subscription.signedIn, true);
+    assert.equal(told.subscription.limits, undefined);
+  });
+});
+
+test("konto API bez środków: prośba kończy się zdaniem o rozliczeniach, Ustawienia to pamiętają do pierwszej udanej", async () => {
+  let funded = false;
+  const api = await fakeClaude(() => (funded ? PROOF : UNFUNDED));
+  process.env.ANTHROPIC_BASE_URL = api.url;
+  process.env.ANTHROPIC_API_KEY = "klucz-serwera";
+  try {
+    await trial(
+      async ({ ai, app, engine }) => {
+        const key = async () => of((await (await app.request("/api/ai/providers")).json()) as AiProvidersReport, "anthropic").key;
+        assert.equal((await key()).noFunds, undefined);
+        // Status jak przy braku połączenia: seria rozdziałów staje, zamiast odbijać się od pustego konta rozdział po rozdziale.
+        await assert.rejects(ai.proofread(work, work.text), failsWith(503, /Na koncie Anthropic skończyły się środki/));
+        const since = (await key()).noFunds;
+        assert.ok(since && !Number.isNaN(Date.parse(since)));
+        assert.equal(used(engine), undefined, "odmowa nic nie kosztowała");
+        funded = true;
+        assert.deepEqual(await ai.proofread(work, work.text), PROOF);
+        assert.equal((await key()).noFunds, undefined);
+        // Inny klucz to może być inne konto: stara odmowa go nie dotyczy.
+        funded = false;
+        await assert.rejects(ai.proofread(work, work.text), failsWith(503, /skończyły się środki/));
+        assert.equal((await app.request("/api/ai/providers/anthropic", put({ apiKey: "sk-ant-nowy-klucz-0000" }))).status, 200);
+        assert.equal((await key()).noFunds, undefined);
+      },
+      { envKeys: ["anthropic"] },
+    );
+  } finally {
+    api.close();
+    delete process.env.ANTHROPIC_BASE_URL;
+    delete process.env.ANTHROPIC_API_KEY;
   }
 });
 

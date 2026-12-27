@@ -49,15 +49,16 @@ function inputOf(request: ModelRequest): Input {
 
 const REFUSED = "GPT odmówił przetworzenia tego fragmentu.";
 const LIMITED = "Limit zapytań do OpenAI został chwilowo wyczerpany. Spróbuj za chwilę.";
+const UNFUNDED = "Na koncie OpenAI skończyły się środki albo osiągnięto jego limit wydatków. Sprawdź rozliczenia w konsoli OpenAI.";
+/** Kody, którymi OpenAI mówi o koncie bez środków: dawny, obecny dla kont przedpłaconych i limit wydatków. */
+const NO_FUNDS = new Set(["insufficient_quota", "credit_balance_exhausted", "billing_hard_limit_reached"]);
 
 /** Błąd zapytania słowami dla autora. Status 503 mówi serii rozdziałów, że następne też się nie udadzą. */
 function requestError(error: unknown, model: string): unknown {
   if (error instanceof OpenAI.AuthenticationError) return new AiError("Klucz API OpenAI został odrzucony. Sprawdź go w Ustawieniach → AI i dyktowanie albo w konfiguracji serwera.", 503);
-  if (error instanceof OpenAI.RateLimitError) {
-    // Tym samym statusem API mówi o pustym koncie, a wtedy czekanie nic nie da.
-    if (error.code === "insufficient_quota") return new AiError("Na koncie OpenAI skończyły się środki albo osiągnięto jego limit wydatków. Sprawdź rozliczenia w konsoli OpenAI.", 503);
-    return new AiError(LIMITED, 429);
-  }
+  // O pustym koncie API mówi kodem błędu, także pod statusem „za dużo zapytań”, a wtedy czekanie nic nie da.
+  if (error instanceof OpenAI.APIError && NO_FUNDS.has(error.code ?? "")) return new AiError(UNFUNDED, 503, "funds");
+  if (error instanceof OpenAI.RateLimitError) return new AiError(LIMITED, 429);
   if (error instanceof OpenAI.NotFoundError) return new AiError(`Konto OpenAI nie ma dostępu do modelu ${model}. Wybierz inny model w ustawieniach.`, 503);
   if (error instanceof OpenAI.APIError) return new AiError(`OpenAI zwróciło błąd ${error.status ?? ""}: ${error.message}`);
   return error;
@@ -68,6 +69,7 @@ function failureOf(response: OpenAI.Responses.Response, refused: boolean): AiErr
   if (refused || response.incomplete_details?.reason === "content_filter") return new AiError(REFUSED, 422);
   if (response.incomplete_details?.reason === "max_output_tokens") return new AiTruncated();
   if (response.status === "completed") return null;
+  if (NO_FUNDS.has(response.error?.code ?? "")) return new AiError(UNFUNDED, 503, "funds");
   if (response.error?.code === "rate_limit_exceeded") return new AiError(LIMITED, 429);
   return new AiError(`OpenAI nie dokończyło odpowiedzi${response.error ? `: ${response.error.message}` : "."}`);
 }

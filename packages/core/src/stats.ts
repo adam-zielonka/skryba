@@ -701,6 +701,8 @@ export function writingDevices(lib: Library): string[] {
 export interface AiDay {
   day: string;
   costUsd: number;
+  /** Równowartość próśb przez subskrypcję według cennika API. */
+  worthUsd: number;
   calls: number;
 }
 
@@ -708,6 +710,8 @@ export interface AiGroup {
   name: string;
   calls: number;
   costUsd: number;
+  /** Równowartość próśb przez subskrypcję według cennika API: zużycie, nie wydatek. */
+  worthUsd: number;
   inputTokens: number;
   outputTokens: number;
 }
@@ -715,6 +719,8 @@ export interface AiGroup {
 export interface AiStats {
   days: AiDay[];
   costUsd: number;
+  /** Ile kosztowałyby według cennika API prośby, które poszły przez subskrypcję. W `costUsd` ich nie ma. */
+  worthUsd: number;
   calls: number;
   inputTokens: number;
   outputTokens: number;
@@ -778,14 +784,15 @@ export function aiBudget(lib: Library, today: string): AiBudget | null {
 
 export function aiStats(lib: Library, from: string, to: string): AiStats {
   const dayMap = new Map<string, AiDay>();
-  for (const day of daysBetween(from, to)) dayMap.set(day, { day, costUsd: 0, calls: 0 });
+  for (const day of daysBetween(from, to)) dayMap.set(day, { day, costUsd: 0, worthUsd: 0, calls: 0 });
   const kinds = new Map<string, AiGroup>();
   const models = new Map<string, AiGroup>();
-  const totals = { costUsd: 0, calls: 0, inputTokens: 0, outputTokens: 0 };
+  const totals = { costUsd: 0, worthUsd: 0, calls: 0, inputTokens: 0, outputTokens: 0 };
   const add = (map: Map<string, AiGroup>, name: string, entry: AiEntry) => {
-    const group = map.get(name) ?? { name, calls: 0, costUsd: 0, inputTokens: 0, outputTokens: 0 };
+    const group = map.get(name) ?? { name, calls: 0, costUsd: 0, worthUsd: 0, inputTokens: 0, outputTokens: 0 };
     group.calls += entry.calls;
     group.costUsd += entry.costUsd;
+    group.worthUsd += entry.worthUsd ?? 0;
     group.inputTokens += entry.inputTokens;
     group.outputTokens += entry.outputTokens;
     map.set(name, group);
@@ -796,8 +803,10 @@ export function aiStats(lib: Library, from: string, to: string): AiStats {
       const day = dayMap.get(dayKey(date));
       if (!day) continue;
       day.costUsd += entry.costUsd;
+      day.worthUsd += entry.worthUsd ?? 0;
       day.calls += entry.calls;
       totals.costUsd += entry.costUsd;
+      totals.worthUsd += entry.worthUsd ?? 0;
       totals.calls += entry.calls;
       totals.inputTokens += entry.inputTokens;
       totals.outputTokens += entry.outputTokens;
@@ -805,6 +814,6 @@ export function aiStats(lib: Library, from: string, to: string): AiStats {
       add(models, entry.model, entry);
     }
   }
-  const byCost = (a: AiGroup, b: AiGroup) => b.costUsd - a.costUsd || b.calls - a.calls;
+  const byCost = (a: AiGroup, b: AiGroup) => b.costUsd - a.costUsd || b.worthUsd - a.worthUsd || b.calls - a.calls;
   return { days: [...dayMap.values()], ...totals, kinds: [...kinds.values()].sort(byCost), models: [...models.values()].sort(byCost) };
 }
