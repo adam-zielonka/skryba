@@ -14,6 +14,45 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.31.0 — 2026-12-27
+
+### Nowe
+
+- **Dostawcy modeli ustawiani w aplikacji.** Ustawienia → AI i dyktowanie mają nową grupę „Dostawcy”: przy
+  Anthropic i przy OpenAI widać, czy firma jest połączona i którędy idą do niej zadania. Klucz API można tam
+  wpisać, zmienić i usunąć bez zaglądania do konfiguracji serwera. Serwer sprawdza klucz u dostawcy, zanim go
+  zapisze, a potem pokazuje już tylko jego końcówkę.
+- **Subskrypcja zamiast klucza.** Zadania mogą iść w ramach Twojej subskrypcji ChatGPT albo Claude, bez opłat
+  od tokenu: wykonuje je wtedy oficjalne narzędzie tej firmy zainstalowane na serwerze (Codex albo Claude Code).
+  Do ChatGPT logujesz się przyciskiem „Zaloguj”: aplikacja podaje adres i kod do wpisania na stronie OpenAI
+  i sama zauważa, że logowanie się udało. Logowania do claude.ai aplikacja nie prowadzi, bo Anthropic nie
+  pozwala na to innym programom: podaje gotowe polecenie do uruchomienia w terminalu serwera. Gdy działa i klucz,
+  i subskrypcja, wybierasz, którędy idą zadania; bez wyboru zostaje klucz.
+- **Własne modele.** Model, którego nie ma na liście Skryby, dopiszesz pod nazwą, pod jaką zna go dostawca,
+  i wybierzesz jak każdy inny, także osobno dla zadań. Lista jest wspólna dla Twoich urządzeń.
+- Zapytania przez subskrypcję liczą się w statystykach bez kosztu, a okno sprawdzania książki zamiast szacunku
+  w dolarach mówi wtedy, że zużyją limit planu. Opis w Ustawienia → O projekcie → Prywatność mówi, co zmienia
+  subskrypcja i gdzie leżą klucze.
+
+### Dla prowadzących serwer
+
+- Klucz wpisany w aplikacji leży w pliku `providers.json` w katalogu danych, czytelnym tylko dla usługi, i ma
+  pierwszeństwo przed `ANTHROPIC_API_KEY` i `OPENAI_API_KEY`, które działają jak dotąd. Logowania subskrypcji
+  trzymają narzędzia w `ai/claude` i `ai/codex` w tym samym katalogu, osobno od logowań innych programów na tym
+  komputerze. Kopia zapasowa katalogu danych zawiera więc odtąd klucz i logowania.
+- Subskrypcja wymaga narzędzia, które usługa Skryby może uruchomić: `claude` (Claude Code) albo `codex`. Usługa
+  z `deploy/skryba.service` nie widzi katalogów domowych, więc narzędzie zainstalowane dla innego użytkownika
+  trzeba jej udostępnić osobno i wskazać zmienną `SKRYBA_CLAUDE_CMD` albo `SKRYBA_CODEX_CMD`. Bez narzędzia
+  aplikacja mówi, czego brakuje, a klucze działają dalej.
+- Bez `SKRYBA_MODEL` model domyślny idzie za połączeniem: kto połączy w aplikacji tylko OpenAI, dostaje domyślnie
+  `gpt-6.2-sol`.
+- Przez subskrypcję prośby nie niosą zastrzeżenia „nie zapisuj”, które Skryba dodaje przy kluczu OpenAI: podlegają
+  ustawieniom konta u dostawcy. Przeczytaj też warunki swojego planu: Anthropic dopuszcza własne użycie
+  niezmienionego Claude Code na swoim koncie, a nie pozwala programom innych firm oferować logowania claude.ai.
+- Można wrócić do 0.30.x. Starsza wersja nie zna modeli dopisanych przez autora (zadania, którym je wybrano,
+  wykona tam model domyślny, a lista zniknie przy następnej zmianie ustawień AI) i nie czyta `providers.json`:
+  zostają jej klucze ze zmiennych serwera.
+
 ## 0.30.0 — 2026-12-27
 
 ### Nowe

@@ -4,12 +4,17 @@ import { Readable } from "node:stream";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
+  AI_PROVIDERS,
+  AI_PROVIDER_META,
   MAX_BLOB_BYTES,
   MAX_LIBRARY_QUESTION,
   MAX_QUESTION,
   MAX_TEXT,
   SHELF_CONTEXT_CHARS,
   SearchIndex,
+  type AiProvider,
+  type AiProviderChange,
+  type AiProvidersReport,
   type AnyDraftEvent,
   type RevisionList,
   type RevisionText,
@@ -31,6 +36,7 @@ import type { Verifier } from "./auth.ts";
 import type { CaptureProcessor } from "./captures.ts";
 import type { Engine } from "./engine.ts";
 import { askLibrary } from "./library.ts";
+import { type Providers, keyShaped } from "./providers.ts";
 import { storageReporter } from "./storage.ts";
 import type { Store } from "./store.ts";
 
@@ -206,6 +212,8 @@ export interface AppDeps {
   engine: Engine;
   store: Store;
   ai: Ai;
+  /** Połączenia z dostawcami modeli ustawiane w aplikacji; bez nich serwer zna tylko klucze ze zmiennych. */
+  providers?: Providers;
   captures: CaptureProcessor;
   verify: Verifier;
   webDir: string | null;
@@ -216,7 +224,7 @@ export interface AppDeps {
 type Env = { Variables: { user: string } };
 
 export function createApp(deps: AppDeps): Hono<Env> {
-  const { engine, store, ai, captures, verify, webDir, publicHosts = [] } = deps;
+  const { engine, store, ai, providers, captures, verify, webDir, publicHosts = [] } = deps;
   const app = new Hono<Env>();
   /** Indeks do pytań o całą bibliotekę; powstaje przy pierwszym pytaniu i dogania zmiany przy kolejnych. */
   const searchIndex = new SearchIndex();
@@ -254,9 +262,10 @@ export function createApp(deps: AppDeps): Hono<Env> {
   });
 
   app.get("/api/info", (c) => {
+    providers?.refresh();
     const info: ServerInfo = {
       user: c.get("user"),
-      ai: { available: ai.available, model: ai.model, providers: ai.providers },
+      ai: { available: ai.available, model: ai.model, providers: ai.providers, channels: ai.channels },
       transcription: {
         available: captures.transcriptionAvailable,
         engine: captures.transcriptionAvailable ? "Whisper na serwerze" : "brak",
@@ -349,6 +358,57 @@ export function createApp(deps: AppDeps): Hono<Env> {
     if (text.length > MAX_TEXT_CHARS) throw new RequestError("Tekst jest za długi.", 413);
     return { work, text };
   };
+
+  // Połączenia z dostawcami modeli. Odpowiedzi nie niosą klucza ani żetonów; zmiany przechodzą tę samą kontrolę
+  // adresu co reszta (`sameOrigin` wyżej), bo klucz podsunięty przez cudzą stronę przekierowałby teksty autora.
+  const connections = (): Providers => {
+    if (!providers) throw new RequestError("Ten serwer nie pozwala ustawiać połączeń z modelami w aplikacji.", 404);
+    return providers;
+  };
+  const providerOf = (name: string): AiProvider => {
+    if (!(AI_PROVIDERS as readonly string[]).includes(name)) throw new RequestError("Nie ma takiego dostawcy.", 404);
+    return name as AiProvider;
+  };
+  const report = async (fresh: boolean) => ({ providers: await connections().status(fresh) }) satisfies AiProvidersReport;
+
+  app.get("/api/ai/providers", async (c) => c.json(await report(c.req.query("fresh") === "1")));
+
+  app.put("/api/ai/providers/:provider", async (c) => {
+    const provider = providerOf(c.req.param("provider"));
+    const body = await jsonBody(c);
+    const change: AiProviderChange = {};
+    if (body.apiKey !== undefined) {
+      if (body.apiKey !== null && typeof body.apiKey !== "string") throw new RequestError("Zły zapis klucza.");
+      change.apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : null;
+    }
+    if (body.prefer !== undefined) change.prefer = body.prefer as AiProviderChange["prefer"];
+    // Odrzucony klucz nie zastępuje działającego: autor dowiaduje się od razu, a nie przy pierwszej korekcie.
+    if (typeof change.apiKey === "string" && keyShaped(change.apiKey) && (await ai.checkKey(provider, change.apiKey)) === "rejected") {
+      throw new RequestError(`${AI_PROVIDER_META[provider].company} odrzuca ten klucz. Sprawdź, czy jest wklejony w całości i czy nie został wycofany.`, 422);
+    }
+    connections().change(provider, change);
+    return c.json(await report(false));
+  });
+
+  app.post("/api/ai/providers/:provider/login", async (c) => {
+    if (providerOf(c.req.param("provider")) !== "openai") throw new RequestError("Tego logowania nie prowadzi się z aplikacji.", 400);
+    const body = await jsonBody(c);
+    if (typeof body.callback === "string") await connections().finishLogin(body.callback);
+    else await connections().startLogin(body.method === "browser" ? "browser" : "code");
+    return c.json(await report(false));
+  });
+
+  app.delete("/api/ai/providers/:provider/login", async (c) => {
+    providerOf(c.req.param("provider"));
+    await connections().cancelLogin();
+    return c.json(await report(false));
+  });
+
+  app.post("/api/ai/providers/:provider/logout", async (c) => {
+    if (providerOf(c.req.param("provider")) !== "openai") throw new RequestError("Tego wylogowania nie prowadzi się z aplikacji.", 400);
+    await connections().logout();
+    return c.json(await report(true));
+  });
 
   app.post("/api/ai/proofread", async (c) => {
     const { work, text } = workFrom(await jsonBody(c));

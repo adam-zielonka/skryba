@@ -1,4 +1,7 @@
 import type {
+  AiProvider,
+  AiProviderChange,
+  AiProvidersReport,
   AnyDraftEvent,
   AskResult,
   BlobRef,
@@ -38,6 +41,16 @@ export interface Backend {
   revisionText(workId: string, revisionId: string): Promise<string>;
   /** Ile miejsca zajmuje biblioteka na serwerze: same liczby, do pokazania w ustawieniach. */
   storage(): Promise<StorageReport>;
+  /**
+   * Połączenia serwera z dostawcami modeli: skąd jest klucz, czy działa subskrypcja i którędy idą zadania.
+   * `fresh` każe serwerowi zapytać narzędzia od nowa. Każda zmiana oddaje stan po niej; klucza nie oddaje nic.
+   */
+  aiProviders(fresh?: boolean): Promise<AiProvidersReport>;
+  changeAiProvider(provider: AiProvider, change: AiProviderChange): Promise<AiProvidersReport>;
+  /** Zaczyna logowanie subskrypcji (`method`) albo je dokańcza adresem, na którym zatrzymała się przeglądarka (`callback`). */
+  aiLogin(provider: AiProvider, step: { method: "code" | "browser" } | { callback: string }): Promise<AiProvidersReport>;
+  cancelAiLogin(provider: AiProvider): Promise<AiProvidersReport>;
+  aiLogout(provider: AiProvider): Promise<AiProvidersReport>;
   uploadBlob(blob: Blob, name: string): Promise<BlobRef>;
   blobUrl(sha: string): string;
   processCapture(captureId: string): Promise<void>;

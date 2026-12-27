@@ -17,6 +17,7 @@ import {
   bulkPlan,
   entryOf,
   manuscript,
+  aiProviderOf,
   pastCallCost,
   unfitForClaude,
   wordsOf,
@@ -27,7 +28,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { locate, useAiBlocked } from "../components/AiPanels.tsx";
-import { assistantName, modelName } from "../lib/assistant.ts";
+import { assistantName, channelLabel, modelName, viaSubscription } from "../lib/assistant.ts";
 import { BudgetNote } from "../components/budget.tsx";
 import { wordsCount } from "../components/goals.tsx";
 import { Hint, Modal, Spinner } from "../components/ui.tsx";
@@ -192,7 +193,13 @@ function Setup({ shelf, library, tool, other, onStart }: { shelf: ShelfView; lib
               <p>
                 Model: {modelName(choice.model)}, rozumowanie: {AI_EFFORT_LABEL[choice.effort].toLowerCase()}. Zmienisz to w Ustawieniach → AI i dyktowanie.
               </p>
-              {entryOf(AI_PRICES, choice.model) ? (
+              {viaSubscription(tool, { library, info }) ? (
+                // Przez subskrypcję nikt nie liczy od tokenu, więc szacunek w dolarach byłby nieprawdą.
+                <p data-testid="check-cost">
+                  Zapytania pójdą w ramach Twojej subskrypcji ({channelLabel(aiProviderOf(choice.model), "subscription")}): bez kosztu od tokenu, za to każde zużywa limit planu. Gdy limit się skończy, seria
+                  stanie i poczeka.
+                </p>
+              ) : entryOf(AI_PRICES, choice.model) ? (
                 <CostNote cost={bulkCost(plan, choice.model, choice.effort)} budget={budget} past={pastCallCost(library, BULK_KIND[tool], choice.model)} tool={tool} />
               ) : (
                 <p>Skryba nie zna ceny tego modelu, więc nie poda szacunku kosztu.</p>

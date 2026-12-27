@@ -255,7 +255,7 @@ test("każde zadanie idzie do firmy wybranego modelu, a bez jej klucza nie idzie
         const onlyClaude = new Ai(engine, "claude-opus-5-6", ["anthropic"], "");
         assert.equal(onlyClaude.ready("define"), true);
         assert.equal(onlyClaude.ready("proofread"), false);
-        await assert.rejects(onlyClaude.proofread(work, work.text), failsWith(503, /nie ma klucza API OpenAI/));
+        await assert.rejects(onlyClaude.proofread(work, work.text), failsWith(503, /nie jest połączony z OpenAI/));
         assert.equal(claude.requests.length, 1, "tekst nie poszedł do drugiej firmy");
       },
       { model: "claude-opus-5-6", providers: ["anthropic", "openai"] },

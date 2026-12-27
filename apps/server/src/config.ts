@@ -10,8 +10,12 @@ export interface Config {
   auth:
     | { mode: "cloudflare-access"; issuer: string; audience: string; ownerEmail: string | null }
     | { mode: "off" };
-  /** `providers`: firmy, do których serwer ma klucz API. */
-  ai: { providers: AiProvider[]; model: string; authorNote: string };
+  /**
+   * `providers`: firmy, których klucz API jest w zmiennych serwera. `modelSet`: czy model domyślny podano wprost
+   * (`SKRYBA_MODEL`); bez tego idzie za tym, z kim serwer jest połączony. `commands`: polecenia narzędzi,
+   * przez które działa subskrypcja autora.
+   */
+  ai: { providers: AiProvider[]; model: string; modelSet: boolean; authorNote: string; commands: Record<AiProvider, string> };
   /** Polecenie przepisujące nagranie; `{file}` zastępuje ścieżka pliku, wynik na stdout. */
   whisperCommand: string | null;
   /**
@@ -88,7 +92,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       providers,
       // Z oboma kluczami domyślny zostaje Claude: dopisanie klucza OpenAI samo niczego nie przekierowuje.
       model: env.SKRYBA_MODEL?.trim() || AI_PROVIDER_META[providers[0] ?? "anthropic"].defaultModel,
+      modelSet: !!env.SKRYBA_MODEL?.trim(),
       authorNote: env.SKRYBA_AUTHOR_NOTE?.trim() || DEFAULT_AUTHOR_NOTE,
+      commands: { anthropic: env.SKRYBA_CLAUDE_CMD?.trim() || "claude", openai: env.SKRYBA_CODEX_CMD?.trim() || "codex" },
     },
     whisperCommand: env.SKRYBA_WHISPER_CMD?.trim() || null,
     publicHosts: (env.SKRYBA_PUBLIC_HOST ?? "")

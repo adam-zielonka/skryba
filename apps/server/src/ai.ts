@@ -2,7 +2,9 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import {
+  AI_PROVIDERS,
   AI_PROVIDER_META,
+  type AiChannel,
   type AiEffort,
   type AiProvider,
   type AiTask,
@@ -31,6 +33,8 @@ import OpenAI from "openai";
 import { AiError, AiTruncated } from "./ai-error.ts";
 import type { Engine } from "./engine.ts";
 import { askOpenAi } from "./openai.ts";
+import type { Channel, ChannelSource } from "./providers.ts";
+import { askClaudeCode, askCodex } from "./subscription.ts";
 
 export { AiError, AiTruncated } from "./ai-error.ts";
 
@@ -235,6 +239,8 @@ export interface Attempt {
   output: number;
   cacheRead: number;
   cacheWrite: number;
+  /** Próba wykonana przez subskrypcję autora: tokeny są zapisywane, ale nikt nie wystawi za nie rachunku. */
+  free?: boolean;
 }
 
 /**
@@ -346,7 +352,7 @@ async function askClaude(client: Anthropic, request: ModelRequest): Promise<Mode
       .finalMessage();
   } catch (error) {
     if (error instanceof Anthropic.AuthenticationError) {
-      throw new AiError("Klucz API Anthropic został odrzucony. Sprawdź go w konfiguracji serwera.", 503);
+      throw new AiError("Klucz API Anthropic został odrzucony. Sprawdź go w Ustawieniach → AI i dyktowanie albo w konfiguracji serwera.", 503);
     }
     if (error instanceof Anthropic.RateLimitError) {
       throw new AiError("Limit zapytań do Claude został chwilowo wyczerpany. Spróbuj za chwilę.", 429);
@@ -372,30 +378,54 @@ async function askClaude(client: Anthropic, request: ModelRequest): Promise<Mode
   return { billed: billedAttempts(response, request.model), text, failure };
 }
 
+/** Klucze ze zmiennych serwera dla wskazanych firm: tak `Ai` działało, zanim połączenia dało się ustawiać w aplikacji. */
+const envKeys = (providers: readonly AiProvider[]): ChannelSource => ({ channel: (provider) => (providers.includes(provider) ? { via: "key" } : null) });
+
 export class Ai {
-  private readonly anthropic: Anthropic | null;
-  private readonly openai: OpenAI | null;
+  private readonly source: ChannelSource;
   private readonly engine: Engine;
-  readonly model: string;
-  /** Firmy, do których serwer ma klucz API. */
-  readonly providers: readonly AiProvider[];
+  private readonly defaultModel: string | (() => string);
+  /** Klienci API według klucza: klucz wpisany w aplikacji może się zmienić w trakcie pracy serwera. */
+  private readonly anthropics = new Map<string, Anthropic>();
+  private readonly openais = new Map<string, OpenAI>();
 
   private readonly author: string;
 
-  constructor(engine: Engine, model: string, providers: readonly AiProvider[], authorNote: string) {
+  /**
+   * `providers`: lista firm, których klucz jest w zmiennych serwera, albo źródło, które zna też klucze wpisane
+   * w aplikacji i subskrypcje (`Providers`). `model` bywa funkcją, gdy domyślny zależy od tego, kto jest połączony.
+   */
+  constructor(engine: Engine, model: string | (() => string), providers: readonly AiProvider[] | ChannelSource, authorNote: string) {
     this.engine = engine;
-    this.model = model;
-    this.providers = providers;
+    this.defaultModel = model;
+    this.source = "channel" in providers ? providers : envKeys(providers);
     this.author = `${authorNote} ${VOICE}`;
-    this.anthropic = providers.includes("anthropic") ? new Anthropic() : null;
-    this.openai = providers.includes("openai") ? new OpenAI() : null;
+  }
+
+  get model(): string {
+    return typeof this.defaultModel === "function" ? this.defaultModel() : this.defaultModel;
+  }
+
+  /** Firmy, do których serwer ma teraz drogę: klucz API albo zalogowaną subskrypcję. */
+  get providers(): readonly AiProvider[] {
+    return AI_PROVIDERS.filter((provider) => this.source.channel(provider) !== null);
+  }
+
+  /** Którędy idą zadania do każdej z połączonych firm. */
+  get channels(): Partial<Record<AiProvider, AiChannel>> {
+    const channels: Partial<Record<AiProvider, AiChannel>> = {};
+    for (const provider of AI_PROVIDERS) {
+      const channel = this.source.channel(provider);
+      if (channel) channels[provider] = channel.via;
+    }
+    return channels;
   }
 
   get available(): boolean {
     return this.providers.length > 0;
   }
 
-  /** Czy zadanie da się teraz wykonać: serwer ma klucz firmy, której model je wykonuje. */
+  /** Czy zadanie da się teraz wykonać: serwer ma drogę do firmy, której model je wykonuje. */
   ready(task: AiTask): boolean {
     return this.providers.includes(aiProviderOf(this.choice(task).model));
   }
@@ -405,10 +435,53 @@ export class Ai {
     return aiChoice(this.engine.state.prefs.ai, task, this.model);
   }
 
+  private anthropic(apiKey: string | undefined): Anthropic {
+    const known = this.anthropics.get(apiKey ?? "");
+    if (known) return known;
+    // Klucz wpisany w aplikacji zastępuje wszystko, co o logowaniu mówią zmienne serwera.
+    const client = apiKey === undefined ? new Anthropic() : new Anthropic({ apiKey, authToken: null });
+    this.anthropics.set(apiKey ?? "", client);
+    return client;
+  }
+
+  private openai(apiKey: string | undefined): OpenAI {
+    const known = this.openais.get(apiKey ?? "");
+    if (known) return known;
+    const client = apiKey === undefined ? new OpenAI() : new OpenAI({ apiKey });
+    this.openais.set(apiKey ?? "", client);
+    return client;
+  }
+
+  private send(provider: AiProvider, channel: Channel, request: ModelRequest): Promise<ModelReply> {
+    if (channel.via === "subscription") {
+      const tool = this.source.tool?.(provider);
+      if (!tool) throw new AiError("Serwer nie ma narzędzia, przez które działa subskrypcja.", 503);
+      return provider === "openai" ? askCodex(tool, request) : askClaudeCode(tool, request);
+    }
+    return provider === "openai" ? askOpenAi(this.openai(channel.apiKey), request) : askClaude(this.anthropic(channel.apiKey), request);
+  }
+
+  /**
+   * Czy firma przyjmuje ten klucz: pytanie o listę modeli, które nic nie kosztuje. `unknown`, gdy nie dało się
+   * sprawdzić (brak sieci, inny błąd): klucz da się wtedy zapisać, a prawdę pokaże pierwsze zadanie.
+   */
+  async checkKey(provider: AiProvider, apiKey: string): Promise<"ok" | "rejected" | "unknown"> {
+    try {
+      if (provider === "openai") await new OpenAI({ apiKey, maxRetries: 0, timeout: 15_000 }).models.list();
+      else await new Anthropic({ apiKey, authToken: null, maxRetries: 0, timeout: 15_000 }).models.list({ limit: 1 });
+      return "ok";
+    } catch (error) {
+      if (error instanceof Anthropic.AuthenticationError || error instanceof OpenAI.AuthenticationError) return "rejected";
+      if (error instanceof Anthropic.PermissionDeniedError || error instanceof OpenAI.PermissionDeniedError) return "rejected";
+      return "unknown";
+    }
+  }
+
   private async call<S extends z.ZodType>(options: CallOptions<S>): Promise<z.infer<S>> {
-    if (!this.available) throw new AiError("Na serwerze nie ma klucza API, więc funkcje AI są wyłączone.", 503);
+    if (!this.available) throw new AiError("Serwer nie jest połączony z żadnym dostawcą modeli, więc funkcje AI są wyłączone. Połączenie ustawisz w Ustawieniach → AI i dyktowanie.", 503);
     const chosen = this.choice(options.task);
-    const { company, assistant } = AI_PROVIDER_META[aiProviderOf(chosen.model)];
+    const provider = aiProviderOf(chosen.model);
+    const { company, assistant } = AI_PROVIDER_META[provider];
     const effort = options.effort ?? chosen.effort;
     const request: ModelRequest = {
       model: chosen.model,
@@ -418,13 +491,13 @@ export class Ai {
       system: options.system,
       messages: [{ role: "user", content: options.content }, ...(options.thread ?? [])],
     };
-    let reply: ModelReply;
-    if (aiProviderOf(chosen.model) === "openai" && this.openai) reply = await askOpenAi(this.openai, request);
-    else if (aiProviderOf(chosen.model) === "anthropic" && this.anthropic) reply = await askClaude(this.anthropic, request);
-    else {
+    const channel = this.source.channel(provider);
+    if (!channel) {
       // Zadanie nie przechodzi na model drugiej firmy: o tym, komu trafiają teksty, decyduje autor.
-      throw new AiError(`To zadanie ma wykonać ${chosen.model}, a na serwerze nie ma klucza API ${company}. Wybierz inny model w ustawieniach albo dodaj klucz.`, 503);
+      throw new AiError(`To zadanie ma wykonać ${chosen.model}, a serwer nie jest połączony z ${company}. Wybierz inny model albo połącz ${company} w Ustawieniach → AI i dyktowanie.`, 503);
     }
+    const reply = await this.send(provider, channel, request);
+    if (channel.via === "subscription" && reply.failure?.status === 503) this.source.recheck?.(provider);
     // Zużycie liczy się także wtedy, gdy odpowiedź okazała się nieprzydatna: tokeny zostały wydane.
     for (const attempt of reply.billed) this.recordUsage(options.kind, attempt, options.workId);
     if (reply.failure) throw reply.failure;
@@ -440,7 +513,8 @@ export class Ai {
     const { model, input, output, cacheRead, cacheWrite } = attempt;
     // Ceny i limity odpowiedzi są w `packages/core/src/pricing.ts`: z tej samej tabeli urządzenie szacuje
     // koszt, zanim cokolwiek pójdzie do modelu.
-    const costUsd = aiCost(model, attempt, this.model);
+    // Przez subskrypcję nikt nie liczy od tokenu: zużycie zostaje w statystykach, koszt nie rośnie.
+    const costUsd = attempt.free ? 0 : aiCost(model, attempt, this.model);
     this.engine.emit("ai.used", {
       kind,
       model,

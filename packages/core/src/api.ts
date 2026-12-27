@@ -1,4 +1,4 @@
-import type { AiProvider } from "./assistant.ts";
+import type { AiChannel, AiProvider } from "./assistant.ts";
 import type { AnyDraftEvent, Origin, StoredEvent } from "./events.ts";
 import type { ContextSummary } from "./preceding.ts";
 import type { Library } from "./state.ts";
@@ -18,8 +18,62 @@ export interface ServerInfo {
    * `model` to model domyślny, `providers` — firmy, do których serwer ma klucz. Serwer sprzed modeli OpenAI
    * nie podaje `providers`: ma wtedy najwyżej klucz Anthropic.
    */
-  ai: { available: boolean; model: string; providers?: readonly AiProvider[] };
+  ai: {
+    available: boolean;
+    model: string;
+    providers?: readonly AiProvider[];
+    /** Którędy idą zadania do każdej z połączonych firm: kluczem API czy przez subskrypcję. Starszy serwer zna tylko klucze. */
+    channels?: Partial<Record<AiProvider, AiChannel>>;
+  };
   transcription: { available: boolean; engine: string };
+}
+
+/** Logowanie subskrypcji w toku albo powód, dla którego ostatnie się nie udało. */
+export interface AiLogin {
+  phase: "waiting" | "failed";
+  /** `code`: autor wpisuje kod na stronie dostawcy; `browser`: wkleja adres, na którym przeglądarka się zatrzymała. */
+  method?: "code" | "browser";
+  url?: string;
+  code?: string;
+  message?: string;
+}
+
+/** Subskrypcja autora w narzędziu firmy zainstalowanym na serwerze (Claude Code, Codex). */
+export interface AiSubscriptionStatus {
+  /** Czy serwer znalazł narzędzie i w jakiej wersji. */
+  installed: boolean;
+  version?: string;
+  signedIn: boolean;
+  /** Konto i plan, o ile narzędzie je podaje. */
+  account?: string;
+  plan?: string;
+  /** Czy logowanie da się poprowadzić z aplikacji. */
+  canSignIn: boolean;
+  /** Polecenia dla terminala serwera, gdy logowania z aplikacji prowadzić nie wolno. */
+  commands?: { signIn: string; signOut: string };
+  login?: AiLogin;
+}
+
+/** Stan połączenia z modelami jednej firmy, dla Ustawień. Klucza ani żetonów logowania tu nie ma. */
+export interface AiProviderStatus {
+  provider: AiProvider;
+  /** Skąd serwer ma klucz API (`app`: wpisany w aplikacji, `env`: ze zmiennych serwera) i końcówka wpisanego, do rozpoznania. */
+  key: { source: "app" | "env" | null; hint?: string };
+  subscription: AiSubscriptionStatus;
+  /** Którędy zadania idą teraz; `null`, gdy firma nie jest połączona. */
+  channel: AiChannel | null;
+  /** Wybór autora, gdy działa i klucz, i subskrypcja; bez wyboru zadania idą kluczem. */
+  prefer?: AiChannel;
+}
+
+export interface AiProvidersReport {
+  providers: AiProviderStatus[];
+}
+
+/** Zmiana połączenia z jedną firmą: pole pominięte zostaje, jakie było, `null` zdejmuje klucz albo wybór. */
+export interface AiProviderChange {
+  apiKey?: string | null;
+  prefer?: AiChannel | null;
 }
 
 export interface PostEventsRequest {

@@ -29,12 +29,25 @@ export const said = (message: Asked["messages"][number] | undefined): string => 
  * Udaje API Anthropic: zapamiętuje zapytania i odpowiada strumieniem z gotowym JSON-em.
  * Funkcja zamiast gotowej odpowiedzi dobiera ją do zapytania i jego numeru.
  */
-export function fakeClaude(answer: Reply): Promise<{ requests: Asked[]; url: string; close(): void }> {
+export function fakeClaude(answer: Reply): Promise<{ requests: Asked[]; keys: string[]; checked: string[]; url: string; close(): void }> {
   const requests: Asked[] = [];
+  /** Klucze, z którymi przyszły kolejne zapytania. */
+  const keys: string[] = [];
+  /** Klucze, o które serwer zapytał przed zapisem (lista modeli). */
+  const checked: string[] = [];
   const server = http.createServer((request, response) => {
     let body = "";
     request.on("data", (chunk) => (body += chunk));
     request.on("end", () => {
+      const key = String(request.headers["x-api-key"] ?? request.headers.authorization ?? "").replace(/^Bearer /, "");
+      // Pytanie o listę modeli: tak serwer sprawdza klucz, zanim go zapisze. Klucz „zły…” jest odrzucany.
+      if (request.method === "GET") {
+        checked.push(key);
+        response.writeHead(key.startsWith("zly") ? 401 : 200, { "content-type": "application/json" });
+        response.end(JSON.stringify(key.startsWith("zly") ? { type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } } : { data: [], has_more: false, first_id: null, last_id: null }));
+        return;
+      }
+      keys.push(key);
       const asked = JSON.parse(body) as Asked;
       requests.push(asked);
       const reply = typeof answer === "function" ? (answer as (asked: Asked, index: number) => unknown)(asked, requests.length - 1) : answer;
@@ -57,7 +70,7 @@ export function fakeClaude(answer: Reply): Promise<{ requests: Asked[]; url: str
     });
   });
   return new Promise((resolve) => {
-    server.listen(0, "127.0.0.1", () => resolve({ requests, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => server.close() }));
+    server.listen(0, "127.0.0.1", () => resolve({ requests, keys, checked, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, close: () => server.close() }));
   });
 }
 

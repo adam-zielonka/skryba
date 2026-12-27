@@ -108,7 +108,8 @@ Wszystkie zmienne z opisem są w [.env.example](.env.example). Najważniejsze:
 | `SKRYBA_DATA_DIR` | Katalog z bazą i załącznikami. To jego kopie zapasowe chronią Twoje teksty. |
 | `ANTHROPIC_API_KEY` | Klucz API Claude (Anthropic). Bez żadnego klucza działa wszystko poza funkcjami AI. |
 | `OPENAI_API_KEY` | Klucz API OpenAI: dodaje do wyboru modele GPT. Działa obok klucza Anthropic albo zamiast niego. |
-| `SKRYBA_MODEL` | Model, gdy autor nie wybrał innego w ustawieniach aplikacji (domyślnie `claude-opus-5-6`, a z samym kluczem OpenAI `gpt-6.2-sol`). |
+| `SKRYBA_CLAUDE_CMD`, `SKRYBA_CODEX_CMD` | Ścieżki narzędzi Claude Code i Codex, przez które zadania idą w ramach subskrypcji zamiast klucza. Potrzebne, gdy poleceń `claude` i `codex` nie ma w `PATH` usługi. |
+| `SKRYBA_MODEL` | Model, gdy autor nie wybrał innego w ustawieniach aplikacji (domyślnie `claude-opus-5-6`, a gdy połączone jest tylko OpenAI: `gpt-6.2-sol`). |
 | `SKRYBA_AUTHOR_NOTE` | Kilka zdań o Tobie i Twoim pisaniu, dołączanych do próśb do modelu. |
 | `SKRYBA_WHISPER_CMD` | Polecenie przepisujące nagrania; `{file}` to ścieżka pliku, tekst na standardowe wyjście. |
 | `SKRYBA_PUBLIC_HOST` | Adres, pod którym otwierasz aplikację. Potrzebny tylko wtedy, gdy pośrednik przed serwerem podmienia nagłówek `Host`. |
@@ -119,8 +120,16 @@ zdjęć rękopisów i porządkowania zapisków. Koszt każdego wywołania jest z
 sumę z miesiąca widać w Ustawieniach.
 
 Wybór modelu to także wybór firmy, do której idą teksty: Claude należy do Anthropic, GPT do OpenAI.
-Gdy serwer nie ma klucza firmy wybranego modelu, zadanie kończy się komunikatem, a nie prośbą do
-drugiej firmy. Prośby do OpenAI idą z `store: false`, więc nie zostają na koncie jako zapisane odpowiedzi.
+Gdy serwer nie jest połączony z firmą wybranego modelu, zadanie kończy się komunikatem, a nie prośbą do
+drugiej firmy. Prośby do OpenAI kluczem API idą z `store: false`, więc nie zostają na koncie jako zapisane odpowiedzi.
+
+Połączenie z każdą firmą ustawia się też w aplikacji (Ustawienia → AI i dyktowanie → Dostawcy): klucz API
+wpisany tam trafia do pliku `providers.json` w katalogu danych i ma pierwszeństwo przed zmienną serwera.
+Zamiast klucza zadania mogą iść w ramach subskrypcji autora, przez oficjalne narzędzie firmy uruchamiane
+na serwerze: Codex (logowanie do ChatGPT przyciskiem w aplikacji) albo Claude Code (logowanie poleceniem
+w terminalu serwera, które aplikacja podaje; Anthropic nie pozwala innym programom prowadzić logowania
+claude.ai). Tą drogą prośby podlegają ustawieniom konta u dostawcy, bez zastrzeżenia `store: false`,
+a zużycie jest zapisywane bez kosztu.
 
 Nagrań Skryba nie wysyła do żadnej z tych firm, dlatego dyktowanie wymaga osobnego
 programu. Bez niego nadal można dyktować klawiaturą telefonu — tekst trafia

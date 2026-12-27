@@ -117,7 +117,7 @@ const tabLock = (tab: string) => `skryba.tab.${tab || "dawna"}`;
  * Wersja układu kopii na urządzeniu. Rośnie, gdy przybywa rodzaj zdarzenia, pole zdarzenia zapisywane
  * w bibliotece albo pole liczone z historii: starsza aplikacja je pomijała, więc jej kopia czeka na świeżą migawkę.
  */
-const SNAPSHOT_SCHEMA = 11;
+const SNAPSHOT_SCHEMA = 12;
 
 /** Jak długo kolejne autozapisy tego samego tekstu sklejają się w kolejce w jedną wersję, licząc od pierwszego. */
 const COALESCE_MS = 5 * 60 * 1000;
@@ -538,6 +538,11 @@ export class Sync {
     } catch {
       /* bez sieci kopia zostaje, jaka jest; naprawi ją następne połączenie */
     }
+  }
+
+  /** Pyta serwer od nowa, co umie: po zmianie połączenia z dostawcą modeli lista firm i model domyślny są już inne. */
+  reloadInfo(): Promise<void> {
+    return this.refreshInfo();
   }
 
   private async refreshInfo(): Promise<void> {

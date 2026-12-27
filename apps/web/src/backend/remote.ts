@@ -1,4 +1,5 @@
 import type {
+  AiProvidersReport,
   AnyDraftEvent,
   BlobRef,
   PostEventsResponse,
@@ -158,6 +159,11 @@ export const remoteBackend: Backend = {
     return (await request<RevisionText>(`/api/works/${encodeURIComponent(workId)}/revisions/${encodeURIComponent(revisionId)}`)).text;
   },
   storage: () => request<StorageReport>("/api/storage"),
+  aiProviders: (fresh) => request<AiProvidersReport>(`/api/ai/providers${fresh ? "?fresh=1" : ""}`),
+  changeAiProvider: (provider, change) => request<AiProvidersReport>(`/api/ai/providers/${provider}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) }),
+  aiLogin: (provider, step) => post<AiProvidersReport>(`/api/ai/providers/${provider}/login`, step),
+  cancelAiLogin: (provider) => request<AiProvidersReport>(`/api/ai/providers/${provider}/login`, { method: "DELETE" }),
+  aiLogout: (provider) => post<AiProvidersReport>(`/api/ai/providers/${provider}/logout`, {}),
   uploadBlob: (blob: Blob, name: string) =>
     request<BlobRef>("/api/blobs", {
       method: "POST",

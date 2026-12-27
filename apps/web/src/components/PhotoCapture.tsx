@@ -263,7 +263,7 @@ export function PhotoCapture({
       }}
     >
       {pages.length === 0 && <Hint>Sfotografuj kartki po kolei albo wybierz całą serię z galerii. {assistantName("photo")} przepisze pismo na tekst, a zdjęcia zostaną przy zapisku, żebyś mógł porównać.</Hint>}
-      {info && aiMissing("photo") && <Hint>Na serwerze nie ma teraz klucza API do modelu, który czyta zdjęcia, więc zostaną zachowane, a przepisanie poczeka.</Hint>}
+      {info && aiMissing("photo") && <Hint>Serwer nie jest teraz połączony z dostawcą modelu, który czyta zdjęcia, więc zostaną zachowane, a przepisanie poczeka.</Hint>}
 
       {groups.map((group, g) => (
         <section key={group[0]?.ref.sha} className="space-y-1.5" aria-label={`Zapisek ${g + 1}`}>

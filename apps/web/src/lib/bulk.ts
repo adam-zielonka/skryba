@@ -226,7 +226,7 @@ function pauseKind(error: unknown): PauseKind | null {
   if (error.status === 0) return "offline";
   if (error.status === 401) return "auth";
   if (error.status === 429) return "limit";
-  // 503: serwer nie ma klucza API albo Claude go odrzucił; 403: serwer nie przyjmuje żądań z tego adresu.
+  // 503: serwer nie jest połączony z dostawcą modelu albo ten odrzucił klucz czy logowanie; 403: serwer nie przyjmuje żądań z tego adresu.
   if (error.status === 503 || error.status === 403) return "unavailable";
   return null;
 }

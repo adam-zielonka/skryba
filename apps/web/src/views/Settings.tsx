@@ -18,6 +18,7 @@ import {
   MonitorSmartphone,
   Moon,
   Palette as PaletteIcon,
+  Plus,
   RefreshCw,
   RotateCcw,
   Search,
@@ -27,12 +28,18 @@ import {
   TriangleAlert,
   Type,
   Undo2,
+  X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AI_EFFORTS,
   AI_EFFORT_LABEL,
   AI_MODELS,
+  type AiCustomModel,
+  MAX_MODEL_ID,
+  aiModelName,
+  aiModels,
+  customModelError,
   AI_TASKS,
   AI_TASK_META,
   type AiChoice,
@@ -76,12 +83,14 @@ import { formatCount } from "../components/charts.tsx";
 import { KIND_ICON, ShelfMenuButton } from "../components/shelf.tsx";
 import { deviceName, setDeviceName } from "../device.ts";
 import { act, today } from "../lib/actions.ts";
-import { modelName, serverProviders } from "../lib/assistant.ts";
+import { serverProviders } from "../lib/assistant.ts";
 import { markBudgetTold } from "../lib/budget.ts";
 import { formatBytes } from "../lib/bytes.ts";
 import { saveFile } from "../lib/download.ts";
 import { libraryArchive } from "../lib/files.ts";
 import { useShell } from "../shell/context.ts";
+import { ProvidersGroup } from "./SettingsProviders.tsx";
+import { Group, Row, Status } from "./settings-parts.tsx";
 import { BackendError } from "../backend/types.ts";
 import { formatRelative, plural, pluralForm } from "../lib/history.ts";
 import { imageShas, waitingImages, watchImages } from "../lib/images.ts";
@@ -110,7 +119,7 @@ const SECTIONS: SectionMeta[] = [
   { id: "pisanie", label: "Pisanie", icon: Type, group: "Aplikacja", keywords: "krój pisma czcionka font rozmiar tekstu szerokość kolumny interlinia pisownia typografia cudzysłowy myślnik pauza wielokropek dzienny tygodniowy miesięczny cel słów dni wolne weekend seria ściąga markdown skróty klawiszowe klawiatura pomoc nagłówek kursywa pogrubienie lista cytat" },
   { id: "urzadzenie", label: "To urządzenie", icon: MonitorSmartphone, group: "Aplikacja", keywords: "nazwa urządzenia synchronizacja połączenie niewysłane zmiany offline historia wersji bez sieci miejsce wyczyść wyniki korekta spójność" },
   { id: "biblioteka", label: "Biblioteka", icon: LibraryBig, group: "Warsztat", keywords: "zbiory książki dzienniki teczki liczba tekstów słów rodzaj zbioru kopia zapasowa pobierz bibliotekę eksport import wgraj pliki archiwum zip markdown word docx miejsce na dysku zajętość rozmiar bazy zdjęcia nagrania załączniki" },
-  { id: "claude", label: "AI i dyktowanie", icon: Sparkles, group: "Warsztat", keywords: "claude gpt openai anthropic ai api klucz model rozumowanie namysł haiku sonnet opus fable korekta słownik spójność zdjęcia przepisywanie nagrań whisper zużycie koszt próg wydatków budżet limit kosztów dolary ostrzeżenie logowanie konto" },
+  { id: "claude", label: "AI i dyktowanie", icon: Sparkles, group: "Warsztat", keywords: "claude gpt openai anthropic ai api klucz model rozumowanie namysł haiku sonnet opus fable korekta słownik spójność zdjęcia przepisywanie nagrań whisper zużycie koszt próg wydatków budżet limit kosztów dolary ostrzeżenie logowanie konto dostawcy dostawca subskrypcja chatgpt codex zaloguj połączenie własny model własne modele" },
   { id: "kosz", label: "Kosz", icon: Trash, group: "Warsztat", keywords: "usunięte teksty odrzucone zapiski zebrane przywróć" },
   { id: "o-projekcie", label: "O projekcie", icon: Info, group: "Skryba", keywords: "wersja aktualizacja aktualizacje sprawdź nowa wersja prywatność serwer licencja licencje snowball wolne oprogramowanie kod źródłowy github historia zmian błąd pomysł wersja pokazowa" },
 ];
@@ -240,40 +249,6 @@ export function SettingsView({ section, library, shelves, onClose }: { section: 
 }
 
 /** Grupa ustawień: nagłówek i karta z wierszami. */
-function Group({ title, action, children, plain }: { title: string; action?: ReactNode; children: ReactNode; plain?: boolean }) {
-  return (
-    <section className="flex flex-col gap-3">
-      <header className="flex items-center justify-between gap-3">
-        <h3 className="text-base font-semibold">{title}</h3>
-        {action}
-      </header>
-      {plain ? children : <div className="divide-y rounded-xl border bg-card">{children}</div>}
-    </section>
-  );
-}
-
-/**
- * Wiersz ustawienia: nazwa i wyjaśnienie po lewej, kontrolka po prawej. `status` to odpowiedź na
- * działanie w tym wierszu: jego akapit stoi w wierszu także pusty, bo czytnik ekranu ogłasza tylko
- * zmianę w miejscu, które już zna.
- */
-function Row({ title, hint, status, children, stack }: { title: ReactNode; hint?: ReactNode; status?: ReactNode; children?: ReactNode; stack?: boolean }) {
-  return (
-    <div className={cn("flex gap-x-6 gap-y-2.5 px-4 py-3.5", stack ? "flex-col" : "flex-wrap items-center justify-between")}>
-      <div className={cn("min-w-0", !stack && "flex-1 basis-56")}>
-        <p className="text-sm font-medium">{title}</p>
-        {hint && <p className="mt-0.5 text-[0.8125rem] leading-relaxed text-muted-foreground">{hint}</p>}
-        {status !== undefined && (
-          <p role="status" className="mt-0.5 text-[0.8125rem] leading-relaxed text-muted-foreground empty:mt-0">
-            {status}
-          </p>
-        )}
-      </div>
-      {children && <div className={cn("flex shrink-0 items-center gap-3", stack && "w-full")}>{children}</div>}
-    </div>
-  );
-}
-
 function ThemePreview({ mode }: { mode: Theme }) {
   const pane = (dark: boolean, className?: string) => (
     <div className={cn("flex h-full", className)} style={{ background: dark ? "#1b1815" : "#f8f4ec" }}>
@@ -1002,18 +977,19 @@ function Claude({ library }: { library: Library }) {
   return (
     <>
       <Group title="Pomoc w pisaniu">
-        <Row title="Korekta, słownik, spójność, zdjęcia rękopisów" hint={info.ai.available ? modelSummary(library.prefs.ai, info.ai.model) : "Wyłączone: na serwerze nie ma klucza API Anthropic ani OpenAI."}>
+        <Row title="Korekta, słownik, spójność, zdjęcia rękopisów" hint={info.ai.available ? modelSummary(library.prefs.ai, info.ai.model) : "Wyłączone: serwer nie jest połączony z żadnym dostawcą modeli. Połączysz go niżej, w grupie „Dostawcy”."}>
           <Status on={info.ai.available} />
         </Row>
         <Row title="Przepisywanie nagrań" hint={info.transcription.available ? `Silnik: ${info.transcription.engine}.` : "Nie skonfigurowano programu do przepisywania."}>
           <Status on={info.transcription.available} />
         </Row>
       </Group>
+      <ProvidersGroup />
       <AiSettings prefs={library.prefs.ai ?? {}} serverModel={info.ai.model} providers={serverProviders(info)} />
       <Group title="Zużycie">
         <Row
           title="Ten miesiąc"
-          hint="Szacunek z liczby tokenów według cennika; dokładny rachunek pokazuje konsola dostawcy (Anthropic albo OpenAI)."
+          hint="Szacunek z liczby tokenów według cennika; dokładny rachunek pokazuje konsola dostawcy (Anthropic albo OpenAI). Zapytania przez subskrypcję liczą się tu bez kosztu: nie płacisz za nie od tokenu, zużywają limit planu."
         >
           <span className="text-sm font-medium tabular-nums">{usage.calls > 0 ? `${usd.format(usage.costUsd)} · ${plural(usage.calls, "zapytanie", "zapytania", "zapytań")}` : "jeszcze nic"}</span>
           <Button asChild variant="outline" size="sm">
@@ -1060,9 +1036,11 @@ function Claude({ library }: { library: Library }) {
 
 /** Jedno zdanie o tym, czym pracują teraz zadania: wspólny model albo wyliczenie różnych. */
 function modelSummary(prefs: AiPrefs | undefined, serverModel: string): string {
-  const order = (id: string) => AI_MODELS.findIndex((model) => model.id === id);
+  const listed = aiModels(prefs);
+  const order = (id: string) => listed.findIndex((model) => model.id === id);
+  const name = (id: string) => aiModelName(id, prefs);
   const models = [...new Set(AI_TASKS.map((task) => aiChoice(prefs, task, serverModel).model))].sort((a, b) => order(a) - order(b));
-  return models.length === 1 ? `Model ${modelName(models[0] ?? serverModel)}.` : `Modele dobrane do zadań: ${models.map(modelName).join(", ")}.`;
+  return models.length === 1 ? `Model ${name(models[0] ?? serverModel)}.` : `Modele dobrane do zadań: ${models.map(name).join(", ")}.`;
 }
 
 const DEFAULT_CHOICE = "default";
@@ -1072,29 +1050,30 @@ const DEFAULT_CHOICE = "default";
  * poprzednika (lista pokazuje wtedy następcę) albo model, którego ta wersja aplikacji nie zna: taki
  * wybór działa jak domyślny i tak jest pokazywany.
  */
-function knownModel(id: string | undefined): string | undefined {
+function knownModel(id: string | undefined, prefs: AiPrefs): string | undefined {
   const current = id === undefined ? undefined : currentAiModel(id);
-  return AI_MODELS.some((model) => model.id === current) ? current : undefined;
+  return aiModels(prefs).some((model) => model.id === current) ? current : undefined;
 }
 
 /** Dwie listy: model i głębokość rozumowania. Pozycja „domyślnie” zostawia wybór serwerowi i zadaniu. */
-function ChoiceSelects({ label, choice, serverModel, providers, taskEffort, onChange }: { label: string; choice: AiChoice; serverModel: string; providers: readonly AiProvider[]; taskEffort?: AiEffort; onChange: (next: AiChoice) => void }) {
+function ChoiceSelects({ label, choice, prefs, serverModel, providers, taskEffort, onChange }: { label: string; choice: AiChoice; prefs: AiPrefs; serverModel: string; providers: readonly AiProvider[]; taskEffort?: AiEffort; onChange: (next: AiChoice) => void }) {
   const set = (model: string | undefined, effort: AiEffort | undefined) => onChange({ ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
-  const model = knownModel(choice.model);
-  // Model firmy bez klucza na serwerze zostaje na liście tylko wtedy, gdy jest wybrany: autor ma widzieć, czemu zadanie nie działa.
-  const offered = AI_MODELS.filter((item) => providers.includes(aiProviderOf(item.id)) || item.id === model);
+  const model = knownModel(choice.model, prefs);
+  // Model firmy, z którą serwer nie jest połączony, zostaje na liście tylko wtedy, gdy jest wybrany: autor ma widzieć, czemu zadanie nie działa.
+  const offered = aiModels(prefs).filter((item) => providers.includes(aiProviderOf(item.id)) || item.id === model);
   return (
     <div className="flex flex-wrap gap-2 max-sm:grid max-sm:w-full max-sm:grid-cols-1">
       <Select value={model ?? DEFAULT_CHOICE} onValueChange={(value) => set(value === DEFAULT_CHOICE ? undefined : value, choice.effort)}>
         <SelectTrigger size="sm" className="w-[11.5rem] max-sm:w-full max-sm:min-w-0" aria-label={`Model: ${label}`}>
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
-          <SelectItem value={DEFAULT_CHOICE}>{modelName(serverModel).replace(/^Claude /, "")} (domyślny)</SelectItem>
+        {/* Nazwa własnego modelu bywa długa: lista nie wychodzi z nią poza ekran, tylko łamie wiersz. */}
+        <SelectContent className="max-w-[min(22rem,calc(100vw-1.5rem))]">
+          <SelectItem value={DEFAULT_CHOICE} className="wrap-anywhere">{aiModelName(serverModel, prefs).replace(/^Claude /, "")} (domyślny)</SelectItem>
           {offered.map((item) => (
-            <SelectItem key={item.id} value={item.id}>
+            <SelectItem key={item.id} value={item.id} className="wrap-anywhere">
               {item.name}
-              {!providers.includes(aiProviderOf(item.id)) && " (brak klucza)"}
+              {!providers.includes(aiProviderOf(item.id)) && " (niepołączony)"}
             </SelectItem>
           ))}
         </SelectContent>
@@ -1121,8 +1100,9 @@ function AiSettings({ prefs, serverModel, providers }: { prefs: AiPrefs; serverM
   const save = (next: AiPrefs) => {
     // Ustawienia idą w całości, a jeden nieznany model odrzuca je wszystkie: taki wybór wraca
     // do domyślnego, zamiast blokować każdą inną zmianę.
+    // Model dopisany przez autora jest znany tylko, dopóki stoi na liście w tym samym zapisie.
     const known = (choice: AiChoice | undefined): AiChoice => {
-      const model = knownModel(choice?.model);
+      const model = knownModel(choice?.model, next);
       return { ...(model ? { model } : {}), ...(choice?.effort ? { effort: choice.effort } : {}) };
     };
     const clean = cleanAiPrefs({ ...next, all: known(next.all), tasks: Object.fromEntries(AI_TASKS.map((task) => [task, known(next.tasks?.[task])])) });
@@ -1159,14 +1139,15 @@ function AiSettings({ prefs, serverModel, providers }: { prefs: AiPrefs; serverM
       {prefs.perTask ? (
         AI_TASKS.map((task) => (
           <Row key={task} stack={mobile} title={AI_TASK_META[task].label} hint={AI_TASK_META[task].hint}>
-            <ChoiceSelects label={AI_TASK_META[task].label} choice={prefs.tasks?.[task] ?? {}} serverModel={serverModel} providers={providers} taskEffort={AI_TASK_META[task].effort} onChange={(choice) => setTask(task, choice)} />
+            <ChoiceSelects label={AI_TASK_META[task].label} choice={prefs.tasks?.[task] ?? {}} prefs={prefs} serverModel={serverModel} providers={providers} taskEffort={AI_TASK_META[task].effort} onChange={(choice) => setTask(task, choice)} />
           </Row>
         ))
       ) : (
         <Row stack={mobile} title="Wszystkie zadania" hint="Korekta, słownik, spójność, pytania do tekstu, zdjęcia rękopisów i porządkowanie zapisków.">
-          <ChoiceSelects label="Wszystkie zadania" choice={all} serverModel={serverModel} providers={providers} onChange={(choice) => save({ ...prefs, all: choice })} />
+          <ChoiceSelects label="Wszystkie zadania" choice={all} prefs={prefs} serverModel={serverModel} providers={providers} onChange={(choice) => save({ ...prefs, all: choice })} />
         </Row>
       )}
+      <CustomModels prefs={prefs} stack={mobile} onChange={(custom) => save({ ...prefs, custom })} />
       <Row
         stack
         title="Jak wybrać"
@@ -1181,8 +1162,8 @@ function AiSettings({ prefs, serverModel, providers }: { prefs: AiPrefs; serverM
               {providers.length > 1
                 ? "Wybór modelu to także wybór firmy, do której idą teksty: Claude należy do Anthropic, GPT do OpenAI."
                 : providers.includes("openai")
-                  ? "Modele Claude pojawią się, gdy na serwerze będzie klucz ANTHROPIC_API_KEY."
-                  : "Modele GPT pojawią się, gdy na serwerze będzie klucz OPENAI_API_KEY."}
+                  ? "Modele Claude pojawią się, gdy połączysz Anthropic w grupie „Dostawcy”."
+                  : "Modele GPT pojawią się, gdy połączysz OpenAI w grupie „Dostawcy”."}
             </span>
             <span className="mt-1.5 block">
               Głębsze rozumowanie daje staranniejszą odpowiedź, ale trwa dłużej i kosztuje więcej; „Najgłębsze” potrafi zająć kilka minut. Bez wyboru każde zadanie ma namysł
@@ -1196,12 +1177,65 @@ function AiSettings({ prefs, serverModel, providers }: { prefs: AiPrefs; serverM
   );
 }
 
-function Status({ on }: { on: boolean }) {
+/**
+ * Modele spoza listy Skryby, dopisane przez autora pod nazwą, którą zna je dostawca. Lista jest wspólna dla
+ * urządzeń (`prefs.set`); model usunięty z niej zwalnia zadania, które go miały, do modelu domyślnego.
+ */
+function CustomModels({ prefs, stack, onChange }: { prefs: AiPrefs; stack: boolean; onChange(custom: AiCustomModel[]): void }) {
+  const [draft, setDraft] = useState("");
+  const [problem, setProblem] = useState("");
+  const custom = prefs.custom ?? [];
+  const add = () => {
+    const id = draft.trim();
+    if (!id) return;
+    const reason = customModelError(id, prefs);
+    setProblem(reason ?? "");
+    if (reason) return;
+    onChange([...custom, { id }]);
+    setDraft("");
+  };
   return (
-    <span className="flex items-center gap-2 text-sm">
-      <span className={cn("size-2 rounded-full", on ? "bg-add" : "bg-ink-3")} aria-hidden />
-      {on ? "Włączone" : "Wyłączone"}
-    </span>
+    <Row
+      stack={stack || custom.length > 0}
+      title="Własne modele"
+      hint="Model, którego nie ma na liście, dopiszesz pod nazwą, pod jaką zna go dostawca. Czyj jest, mówi sama nazwa: zaczynające się od „gpt-” idą do OpenAI, pozostałe do Anthropic. Skryba nie zna cennika takiego modelu, więc jego koszt liczy według modelu domyślnego."
+      status={problem}
+    >
+      <div className="flex w-full min-w-0 flex-col gap-2">
+        {custom.length > 0 && (
+          <ul className="flex flex-wrap gap-2" aria-label="Dopisane modele">
+            {custom.map((model) => (
+              <li key={model.id} className="flex min-w-0 items-center gap-1 rounded-md border bg-background py-0.5 pr-0.5 pl-2.5 text-sm">
+                <span className="min-w-0 truncate font-mono text-[0.8125rem]">{model.id}</span>
+                <Button variant="ghost" size="icon-sm" aria-label={`Usuń model ${model.id}`} onClick={() => onChange(custom.filter((item) => item.id !== model.id))}>
+                  <X />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex min-w-0 gap-2">
+          <Input
+            value={draft}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              setProblem("");
+            }}
+            onKeyDown={(event) => event.key === "Enter" && add()}
+            placeholder="nazwa modelu"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            maxLength={MAX_MODEL_ID}
+            aria-label="Nazwa modelu do dopisania"
+            className="min-w-0 flex-1 bg-background font-mono sm:w-56 sm:flex-none"
+          />
+          <Button variant="outline" size="sm" disabled={draft.trim().length === 0} onClick={add}>
+            <Plus /> Dodaj
+          </Button>
+        </div>
+      </div>
+    </Row>
   );
 }
 
@@ -1408,7 +1442,16 @@ function About() {
         {/* Opis ma zgadzać się z tym, co serwer naprawdę wysyła: trasy narzędzi w `apps/server/src/http.ts` i zapiski w `captures.ts`. */}
         <Row
           title="Dostawca AI"
-          hint="Prośby idą do firmy, której model wybierzesz w „AI i dyktowanie”: Claude do Anthropic, GPT do OpenAI. Gdy na serwerze nie ma klucza tej firmy, zadanie się nie wykona; Skryba nie wyśle tekstu do drugiej. OpenAI dostaje prośby z zastrzeżeniem, żeby nie zapisywać ich na koncie; dzienniki do wykrywania nadużyć może trzymać do 30 dni."
+          hint="Prośby idą do firmy, której model wybierzesz w „AI i dyktowanie”: Claude do Anthropic, GPT do OpenAI. Gdy serwer nie jest połączony z tą firmą, zadanie się nie wykona; Skryba nie wyśle tekstu do drugiej. Kluczem API OpenAI dostaje prośby z zastrzeżeniem, żeby nie zapisywać ich na koncie; dzienniki do wykrywania nadużyć może trzymać do 30 dni."
+        />
+        {/* Zgadza się z `apps/server/src/subscription.ts` i `providers.ts`: którędy idzie prośba, mówi `info.ai.channels`. */}
+        <Row
+          title="Subskrypcja zamiast klucza"
+          hint="Gdy firma jest połączona Twoją subskrypcją, tę samą treść co kluczem wysyła oficjalne narzędzie tej firmy uruchamiane na serwerze: Claude Code do Anthropic, Codex do OpenAI. Prośba podlega wtedy ustawieniom Twojego konta u tej firmy (w tym zgodzie na uczenie modeli na Twoich rozmowach), a zastrzeżenia „nie zapisuj” z drogi kluczem tu nie ma. Narzędzie dokłada do prośby własne polecenia i może wysyłać firmie dane o swoim działaniu. Zdjęcia kartek narzędzie Codex dostaje jako pliki w katalogu tymczasowym serwera, usuwane po odpowiedzi."
+        />
+        <Row
+          title="Klucze i logowanie"
+          hint="Klucz API wpisany w „AI i dyktowanie” leży w pliku na serwerze, czytelnym tylko dla usługi Skryby; aplikacja pokazuje potem samą końcówkę. Logowanie subskrypcji trzymają narzędzia firm w katalogu danych serwera. Jedno i drugie nie trafia do biblioteki, na urządzenia ani do kopii biblioteki; jest za to w kopii zapasowej katalogu danych, jeśli ją robisz."
         />
         <Row
           title="Narzędzia AI"

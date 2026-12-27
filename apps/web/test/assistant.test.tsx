@@ -62,7 +62,7 @@ test("model bez klucza na serwerze: narzędzie mówi dlaczego i niczego nie wysy
   fakeClaude(made);
   await openWork(made.backend, "a");
   await click(button("Zapytaj"));
-  await until(() => panel()?.textContent?.includes("nie ma klucza API OpenAI") ?? false, "powód");
+  await until(() => panel()?.textContent?.includes("nie jest połączony z OpenAI") ?? false, "powód");
   expect(panel().textContent).toContain("GPT-6.3 Astra");
   expect(hasButton("Zapytaj GPT", panel())).toBe(false);
 });
@@ -74,7 +74,7 @@ test("serwer sprzed modeli OpenAI nie podaje firm: ma klucz Anthropic", async ()
   const state = sync.getState();
   expect(state.info && serverProviders(state.info)).toEqual(["anthropic"]);
   expect(aiMissing("ask")).toBeNull();
-  expect(page()).toContain("Modele GPT pojawią się, gdy na serwerze będzie klucz OPENAI_API_KEY.");
+  expect(page()).toContain("Modele GPT pojawią się, gdy połączysz OpenAI w grupie „Dostawcy”.");
   expect(page()).not.toContain("GPT-6.2 Sol");
 });
 

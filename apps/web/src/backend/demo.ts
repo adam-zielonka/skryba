@@ -1,4 +1,11 @@
 import {
+  AI_PROVIDERS,
+  AI_PROVIDER_META,
+  type AiChannel,
+  type AiLogin,
+  type AiProvider,
+  type AiProviderStatus,
+  type AiProvidersReport,
   type AnyDraftEvent,
   type CoherenceResult,
   type Library,
@@ -829,13 +836,111 @@ export function createDemoBackend(): Backend {
     throw new BackendError("Odpowiedź nie zmieściła się w limicie. Zaznacz krótszy fragment albo wybierz płytsze rozumowanie i spróbuj ponownie.", 422);
   };
 
+  // Połączenia z dostawcami na niby, w pamięci karty: Claude na kluczu ze zmiennych serwera, GPT na kluczu wpisanym
+  // w aplikacji, oba narzędzia subskrypcji zainstalowane i niezalogowane. Dzięki temu widać każdy stan grupy
+  // „Dostawcy”, a „Zaloguj” przy ChatGPT po chwili udaje dokończone logowanie.
+  const linked: Record<AiProvider, { key: "app" | "env" | null; hint?: string; signedIn: boolean; prefer?: AiChannel; login?: AiLogin }> = {
+    anthropic: { key: "env", signedIn: false },
+    openai: { key: "app", hint: "k3Yd", signedIn: false },
+  };
+  let loginTimer: ReturnType<typeof setTimeout> | undefined;
+  const channelOf = (provider: AiProvider): AiChannel | null => {
+    const state = linked[provider];
+    if (state.key && state.signedIn) return state.prefer === "subscription" ? "subscription" : "key";
+    return state.key ? "key" : state.signedIn ? "subscription" : null;
+  };
+  const providersReport = (): AiProvidersReport => ({
+    providers: AI_PROVIDERS.map((provider): AiProviderStatus => {
+      const state = linked[provider];
+      return {
+        provider,
+        key: { source: state.key, ...(state.key === "app" && state.hint ? { hint: state.hint } : {}) },
+        subscription: {
+          installed: true,
+          version: provider === "anthropic" ? "2.1.352" : "0.180.0",
+          signedIn: state.signedIn,
+          ...(state.signedIn ? { account: "autorka@example.org", plan: provider === "anthropic" ? "max" : "plus" } : {}),
+          canSignIn: provider === "openai",
+          ...(provider === "anthropic" ? { commands: { signIn: "CLAUDE_CONFIG_DIR=/var/lib/skryba/ai/claude claude auth login", signOut: "CLAUDE_CONFIG_DIR=/var/lib/skryba/ai/claude claude auth logout" } } : {}),
+          ...(state.login ? { login: state.login } : {}),
+        },
+        channel: channelOf(provider),
+        ...(state.prefer ? { prefer: state.prefer } : {}),
+      };
+    }),
+  });
+  const connectedProviders = () => AI_PROVIDERS.filter((provider) => channelOf(provider) !== null);
+
   return {
     demo: true,
-    info: async () => ({
-      user: "wersja pokazowa",
-      ai: { available: true, model: "claude-opus-5-6", providers: ["anthropic", "openai"] },
-      transcription: { available: true, engine: "przykładowe" },
-    }),
+    info: async () => {
+      const providers = connectedProviders();
+      return {
+        user: "wersja pokazowa",
+        ai: {
+          available: providers.length > 0,
+          model: AI_PROVIDER_META[providers[0] ?? "anthropic"].defaultModel,
+          providers,
+          channels: Object.fromEntries(providers.map((provider) => [provider, channelOf(provider)])),
+        },
+        transcription: { available: true, engine: "przykładowe" },
+      };
+    },
+
+    async aiProviders() {
+      needServer();
+      await delay(200);
+      return providersReport();
+    },
+    async changeAiProvider(provider, change) {
+      needServer();
+      await delay(300);
+      const state = linked[provider];
+      if (typeof change.apiKey === "string") {
+        const key = change.apiKey.trim();
+        if (key.length < 8 || /\s/.test(key)) throw new BackendError("To nie wygląda na klucz API: ma być jednym wierszem bez odstępów.", 400);
+        // Wersja pokazowa niczego nie wysyła i klucza nie trzyma: zostaje po nim końcówka, jak w odpowiedzi serwera.
+        state.key = "app";
+        state.hint = key.slice(-4);
+      } else if (change.apiKey === null) {
+        state.key = provider === "anthropic" ? "env" : null;
+        delete state.hint;
+      }
+      if (change.prefer === null) delete state.prefer;
+      else if (change.prefer) state.prefer = change.prefer;
+      return providersReport();
+    },
+    async aiLogin(provider, step) {
+      needServer();
+      await delay(300);
+      if (provider !== "openai") throw new BackendError("Tego logowania nie prowadzi się z aplikacji.", 400);
+      const state = linked.openai;
+      clearTimeout(loginTimer);
+      const finish = () => {
+        delete state.login;
+        state.signedIn = true;
+      };
+      if ("callback" in step) finish();
+      else {
+        state.login = step.method === "code" ? { phase: "waiting", method: "code", url: "https://auth.openai.com/codex/device", code: "PRÓB-2026" } : { phase: "waiting", method: "browser", url: "https://auth.openai.com/oauth/authorize" };
+        // Nikt tu się naprawdę nie loguje: po chwili wersja pokazowa udaje, że autor wpisał kod na stronie OpenAI.
+        if (step.method === "code") loginTimer = setTimeout(finish, 6000);
+      }
+      return providersReport();
+    },
+    async cancelAiLogin() {
+      clearTimeout(loginTimer);
+      delete linked.openai.login;
+      return providersReport();
+    },
+    async aiLogout(provider) {
+      needServer();
+      await delay(300);
+      clearTimeout(loginTimer);
+      linked[provider].signedIn = false;
+      delete linked[provider].login;
+      return providersReport();
+    },
     snapshot: async () => ({ library, seq: log.length }),
 
     async postEvents(events) {

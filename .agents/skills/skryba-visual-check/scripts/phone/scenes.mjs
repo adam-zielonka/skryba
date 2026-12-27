@@ -1924,6 +1924,33 @@ for (const section of ["", "wyglad", "pisanie", "urzadzenie", "biblioteka", "cla
     }
   });
 }
+// Dostawcy: rozwinięte połączenia obu firm, logowanie do ChatGPT kodem i adresem strony, najdłuższa nazwa modelu.
+await scene("ustawienia-dostawcy", "#/ustawienia/claude", async (s) => {
+  const card = (provider) => s.page.locator(`[data-testid=provider-${provider}]`);
+  const show = async (locator) => {
+    await locator.evaluate((element) => element.scrollIntoView({ block: "start" }));
+    await settle(s.page, 250);
+  };
+  await card("anthropic").getByRole("button", { name: "Ustaw" }).tap();
+  await show(card("anthropic"));
+  await s.check("Anthropic: klucz i polecenie logowania", { end: true });
+  await card("openai").getByRole("button", { name: "Ustaw" }).tap();
+  await show(card("openai"));
+  await s.check("OpenAI: klucz i subskrypcja", { end: true });
+  await s.tap("button", "Zaloguj");
+  await show(s.page.locator("[data-testid=provider-login]"));
+  await s.check("logowanie kodem", { end: true });
+  await s.tap("button", "Inny sposób: przez adres strony");
+  await show(s.page.locator("[data-testid=provider-login]"));
+  await s.check("logowanie adresem strony", { end: true });
+  await s.tap("button", "Przerwij logowanie");
+  await s.fill("textbox", "Nazwa modelu do dopisania", `gpt-${"x".repeat(76)}`);
+  await s.tap("button", "Dodaj");
+  await show(s.page.getByRole("textbox", { name: "Nazwa modelu do dopisania" }));
+  await s.check("najdłuższa nazwa własnego modelu", { end: true });
+  await s.tap("combobox", "Model: Wszystkie zadania");
+  await s.check("lista modeli z najdłuższą nazwą");
+});
 // Miejsce na dysku: przykładowe liczby serwera, najdłuższe wartości, jakie mogą stanąć w wierszach, i stan bez sieci.
 const diskGroup = (page) => page.locator("section", { has: page.getByRole("heading", { name: "Miejsce na dysku" }) });
 await scene("ustawienia-miejsce-na-dysku", "#/ustawienia/biblioteka", async (s) => {

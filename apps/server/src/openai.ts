@@ -52,7 +52,7 @@ const LIMITED = "Limit zapytań do OpenAI został chwilowo wyczerpany. Spróbuj 
 
 /** Błąd zapytania słowami dla autora. Status 503 mówi serii rozdziałów, że następne też się nie udadzą. */
 function requestError(error: unknown, model: string): unknown {
-  if (error instanceof OpenAI.AuthenticationError) return new AiError("Klucz API OpenAI został odrzucony. Sprawdź go w konfiguracji serwera.", 503);
+  if (error instanceof OpenAI.AuthenticationError) return new AiError("Klucz API OpenAI został odrzucony. Sprawdź go w Ustawieniach → AI i dyktowanie albo w konfiguracji serwera.", 503);
   if (error instanceof OpenAI.RateLimitError) {
     // Tym samym statusem API mówi o pustym koncie, a wtedy czekanie nic nie da.
     if (error.code === "insufficient_quota") return new AiError("Na koncie OpenAI skończyły się środki albo osiągnięto jego limit wydatków. Sprawdź rozliczenia w konsoli OpenAI.", 503);

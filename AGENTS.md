@@ -357,12 +357,38 @@ Interfejs i komunikaty są po polsku.
   znaczniki pamięci podręcznej (domyślny tryb dopłaca za zapis całej prośby; stoją na każdym bloku aż do ostatniego
   oznaczonego, bo OpenAI szuka zapisu tylko w miejscach ze znacznikiem i porównuje początek razem z nimi) i czytanie strumienia bez
   `responses.stream`, który na odpowiedzi urwanej w połowie rzuca błąd, zanim policzymy jej koszt.
-  Bez klucza firmy wybranego modelu zadanie kończy się błędem 503 i nigdy nie przechodzi na drugą firmę: o tym,
+  Bez połączenia z firmą wybranego modelu zadanie kończy się błędem 503 i nigdy nie przechodzi na drugą firmę: o tym,
   komu trafiają teksty, decyduje autor. Zdanie w interfejsie przy konkretnym narzędziu nazywa odbiorcę przez
   `assistantName(zadanie)` (`apps/web/src/lib/assistant.ts`: „Claude” albo „GPT”, oba nieodmienne), a zdanie
   o wszystkich zadaniach naraz (koszt, statystyki, historia) mówi „AI”. Narzędzie pyta o dostępność przez
   `useAiBlocked(zadanie)`, nie przez samo `info.ai.available`. `KEPT_ANSWER_SOURCE` zostaje „odpowiedź Claude” także
   dla GPT, bo to znacznik leżący w dziennikach.
+- Połączenia z dostawcami (`apps/server/src/providers.ts`, `views/SettingsProviders.tsx`). Do każdej firmy są dwie
+  drogi (`AI_CHANNELS`): klucz API albo subskrypcja autora. Klucz wpisany w aplikacji i wybór drogi leżą w pliku
+  `providers.json` w katalogu danych (tryb 0600), nigdy w dzienniku zdarzeń: dziennik idzie na każde urządzenie
+  i do kopii biblioteki. Serwer klucza nie oddaje, pokazuje końcówkę; klucz z aplikacji wygrywa ze zmienną serwera,
+  a przed zapisem serwer pyta dostawcę o listę modeli (`Ai.checkKey`; odrzucony nie zastępuje działającego).
+  Subskrypcji Skryba nie obsługuje własnym protokołem: `subscription.ts` uruchamia oficjalne narzędzie firmy
+  (`claude -p`, `codex exec`) z katalogiem logowania w `ai/claude` i `ai/codex` katalogu danych, bez narzędzi,
+  ustawień i pamięci rozmów, w pustym katalogu tymczasowym, i bez zmiennych z kluczami (`KEY_VARIABLES`), które
+  przełączyłyby narzędzie z subskrypcji na klucz. Prośba jest ta sama co dla klucza (`ModelRequest`); rozmowa idzie
+  jedną wiadomością (`oneMessage`), a polecenia zadania do Codeksa w treści prośby, bo własnych poleceń tego
+  narzędzia nie da się trwale zastąpić. Ta droga nie ma znaczników pamięci podręcznej ani przejścia na inny model
+  po odmowie; zużycie zapisuje `ai.used` z tokenami i kosztem zero (`Attempt.free`). Logowanie do ChatGPT prowadzi
+  `codex app-server` (`codex-rpc.ts`: kod urządzenia albo adres powrotu wklejony przez autora, odpytywany tylko
+  pod stałym adresem narzędzia). Logowania do claude.ai aplikacja nie prowadzi i nie wolno tego dodać: Anthropic
+  nie pozwala cudzym programom oferować logowania claude.ai ani trzymać jego żetonów, więc aplikacja podaje
+  polecenie dla terminala serwera i tylko czyta stan (`claude auth status`). Stan narzędzi serwer pamięta
+  (`probes`), bo `channel` jest pytany przy każdym zadaniu: odświeża go start (`warm`), wejście w Ustawienia,
+  `/api/info` co minutę i prośba, która wróciła z „niezalogowany” (`recheck`). Urządzenie zna drogę z
+  `info.ai.channels` (`serverChannel`, `viaSubscription`): gdzie mowa o koszcie przed wysłaniem, subskrypcja
+  dostaje zdanie o limicie planu zamiast szacunku. Po każdej zmianie w grupie „Dostawcy” aplikacja pyta o `info`
+  od nowa (`Sync.reloadInfo`). W testach narzędzia udają dwa małe programy z `apps/server/test/tools.ts`.
+- Modele dopisane przez autora to pole `custom` w `prefs.set` (`AiPrefs.custom`, najwyżej `MAX_CUSTOM_MODELS`):
+  sama nazwa u dostawcy, a czyj jest model, mówi ta nazwa (`aiProviderOf`), jak przy liście Skryby. Kto pokazuje
+  albo wybiera modele, pyta `aiModels(prefs)` i `aiModelName`, nie samo `AI_MODELS`. Model, który tymczasem wszedł
+  na listę Skryby, i powtórzenie `cleanAiPrefs` zdejmuje po cichu, zamiast odrzucać całe ustawienia. Cennika
+  takiego modelu Skryba nie zna: koszt liczy według modelu domyślnego serwera.
 - Korekta i spójność wielu rozdziałów (`views/BookCheck.tsx`, seria w `lib/bulk.ts`, wyniki w `lib/results.ts`,
   plan i tło w `packages/core/src/preceding.ts`). Serię prowadzi urządzenie, poza drzewem widoków: rozdział po
   rozdziale, przez te same wejścia co narzędzie przy jednym tekście, więc serwer o serii nic nie wie i nic z niej

@@ -65,6 +65,28 @@ prints the service status and exits 1 with the new release still linked.
 - Open tabs keep the previous version until reloaded; the service worker then
   updates itself.
 
+## Provider connections (from 0.31.0)
+
+- Keys entered in the app live in `providers.json` in the data directory (mode
+  0600), and the sign-ins of the official tools in `ai/claude` and `ai/codex`
+  there. A backup of the data directory now carries secrets: keep it as private
+  as the environment file, and never print these files.
+- A subscription works only when the service user can run the tool. The unit
+  runs as `skryba` with `ProtectHome=true`, so a tool installed in an
+  administrator's home directory is invisible to it. Install Claude Code and
+  Codex where the service can execute them, put the full paths in
+  `SKRYBA_CLAUDE_CMD` and `SKRYBA_CODEX_CMD` in the environment file, restart,
+  and check Ustawienia → AI i dyktowanie → Dostawcy: each tool shows its version
+  or "nie znaleziono na serwerze". Installing the tools and changing the
+  environment file are the owner's decisions, each asked for separately.
+- ChatGPT sign-in is a button in the app. Claude sign-in is a command run in the
+  server's terminal as the service user (the app shows it with the right
+  `CLAUDE_CONFIG_DIR`); do not automate it and do not move sign-in files from
+  another account into the data directory.
+- Rolling back to 0.30.x leaves these files unused; the server goes back to the
+  keys in the environment file. A model the author added in the app is unknown
+  to the older release, which then uses the server's default model.
+
 ## Rollback
 
 Point `current` at an earlier directory from `releases`
