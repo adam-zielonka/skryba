@@ -14,6 +14,29 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.33.4 — 2026-12-28
+
+### Poprawione
+
+- **Aplikacja otwiera się szybciej, gdy biblioteka jest duża.** Liczenie słów i przygotowanie wyszukiwarki po starcie
+  zabierały przeglądarce najwięcej czasu. W próbnej bibliotece z tysiącem tekstów start razem z przygotowaniem
+  wyszukiwarki wymaga teraz o mniej więcej jedną trzecią mniej pracy, a powtórne otwarcie z kopii na urządzeniu
+  o mniej więcej jedną czwartą.
+- **Pisanie w długim rozdziale jest lżejsze.** Każdy wpisany znak w rozdziale na kilkanaście tysięcy słów to o ponad
+  jedną trzecią mniej pracy przeglądarki: licznik słów w stopce czyta tekst szybciej, a biblioteka z niewysłanymi
+  zmianami nie jest składana od nowa, gdy nic się w niej nie zmieniło.
+- Powrót z dziennika na „Dziś” i okno statystyk albo ustawień otwarte nad długą listą nie liczą od nowa początków
+  wszystkich tekstów na liście.
+
+To samo działanie, te same wyniki: liczby słów, statystyki i wyniki wyszukiwania są takie jak dotąd.
+
+### Dla prowadzących serwer
+
+- Serwer wstaje szybciej: dziennik zdarzeń odtwarza przy starcie jednym przebiegiem. Przy bibliotece wielkości
+  pięciuset tekstów to ułamek sekundy zamiast dwóch trzecich sekundy, przy dzienniku z dwudziestoma tysiącami zdarzeń
+  dwie sekundy zamiast dwudziestu kilku.
+- Bez nowych zdarzeń i pól, bez zmian w danych na dysku. Powrót do 0.33.3 jest bezpieczny.
+
 ## 0.33.3 — 2026-12-28
 
 ### Poprawione

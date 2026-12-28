@@ -1,6 +1,6 @@
 import { FolderOpen, ListChecks, Plus, Search } from "lucide-react";
 import { type FormEvent, useDeferredValue, useMemo, useState } from "react";
-import { STATUSES, type ShelfView, type Work, type WorkStatus, excerpt, wordsOf } from "@skryba/core";
+import { STATUSES, type ShelfView, type Work, type WorkStatus, excerptOf, wordsOf } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
@@ -144,7 +144,7 @@ export function CollectionView({ shelf }: { shelf: ShelfView }) {
             const body = (
               <>
                 <span className="block truncate font-serif text-[1.0625rem] leading-snug font-semibold">{titleOf(work)}</span>
-                <span className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">{excerpt(work.text, 190) || "Pusta kartka."}</span>
+                <span className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">{excerptOf(work, 190) || "Pusta kartka."}</span>
                 <span className="mt-0.5 block text-xs text-ink-3">
                   {formatNumber(wordsOf(work))} sł. · zmiana {formatRelative(work.updatedAt)}
                 </span>

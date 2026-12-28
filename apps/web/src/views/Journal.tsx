@@ -1,6 +1,6 @@
 import { CalendarDays, CalendarRange, Check, ChevronLeft, ChevronRight, Dices, ListChecks, MapPin, Plus, Rows3, Search } from "lucide-react";
 import { useDeferredValue, useMemo, useState } from "react";
-import { type ShelfView, type Work, byEntryTime, excerpt, onThisDay, placeCounts, placeKey, randomEntry, wordsOf, worksAt } from "@skryba/core";
+import { type ShelfView, type Work, byEntryTime, excerptOf, onThisDay, placeCounts, placeKey, randomEntry, wordsOf, worksAt } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -63,7 +63,7 @@ function EntryRow({ work, tint, journal, selection }: { work: Work; tint: string
       <span className="w-0.5 shrink-0 self-stretch rounded-full" style={{ background: tint }} aria-hidden />
       <span className="min-w-0 flex-1">
         <span className="block truncate font-serif text-[1.0625rem] leading-snug font-semibold">{titleOf(work)}</span>
-        <span className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">{excerpt(work.text, 190) || "Pusty wpis."}</span>
+        <span className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">{excerptOf(work, 190) || "Pusty wpis."}</span>
         <span className="mt-0.5 block text-xs text-ink-3">
           {[journal, work.time, work.place, `${formatNumber(wordsOf(work))} sł.`].filter(Boolean).join(" · ")}
         </span>
@@ -305,7 +305,7 @@ function Calendar({ entries, tintFor, showJournal, journals, current, review }: 
                   <span className="w-0.5 shrink-0 rounded-full" style={{ background: tintFor(work) }} aria-hidden />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-serif text-[1.0625rem] font-semibold">{titleOf(work)}</span>
-                    <span className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">{excerpt(work.text, 190) || "Pusty wpis."}</span>
+                    <span className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">{excerptOf(work, 190) || "Pusty wpis."}</span>
                     {showJournal && <span className="mt-0.5 block text-xs text-ink-3">{work.shelf}</span>}
                   </span>
                   <WorkThumb work={work} className="mt-0.5 self-start" />
@@ -465,7 +465,7 @@ export function JournalView({ shelves, current, route }: { shelves: ShelfView[];
               <a key={work.id} href={href({ name: "work", workId: work.id })} className="flex items-baseline gap-3 rounded-lg px-1 py-1.5 transition-colors hover:bg-primary-soft">
                 <span className="w-10 shrink-0 text-sm font-semibold text-primary tabular-nums">{work.date?.slice(0, 4)}</span>
                 <span className="min-w-0 flex-1 truncate">
-                  <span className="font-serif font-semibold">{titleOf(work)}</span> <span className="text-sm text-muted-foreground">— {excerpt(work.text, 90)}</span>
+                  <span className="font-serif font-semibold">{titleOf(work)}</span> <span className="text-sm text-muted-foreground">— {excerptOf(work, 90)}</span>
                 </span>
               </a>
             ))}

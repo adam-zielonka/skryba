@@ -1,6 +1,6 @@
 import { BookOpenText, CalendarDays, ChartColumn, FileText, FolderOpen, Inbox, Moon, PenLine, Plus, Search, Settings, Sun } from "lucide-react";
 import { useMemo, useState } from "react";
-import { type Library, type ShelfKind, type ShelfView, type Snippet, excerpt, fold } from "@skryba/core";
+import { type Library, type ShelfKind, type ShelfView, type Snippet, excerptOf, fold } from "@skryba/core";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
 import { returnFocus } from "../lib/focus.ts";
 import { KIND_META, titleOf } from "../lib/meta.ts";
@@ -119,7 +119,7 @@ export function CommandPalette({ open, onOpenChange, library, shelves }: { open:
                   <p className="truncate font-medium">
                     {titleOf(work)} <span className="font-normal text-muted-foreground">· {work.shelf}</span>
                   </p>
-                  <p className="truncate text-xs text-muted-foreground">{snippet ? <Fragment snippet={snippet} /> : excerpt(work.text, 90)}</p>
+                  <p className="truncate text-xs text-muted-foreground">{snippet ? <Fragment snippet={snippet} /> : excerptOf(work, 90)}</p>
                 </div>
               </CommandItem>
             ))}

@@ -1,6 +1,6 @@
 import { BookOpenText, CalendarDays, ChartColumn, Flame, FolderOpen, Inbox, PenLine, Plus, Search, Settings } from "lucide-react";
 import { useMemo } from "react";
-import { type Library, type ShelfView, type Work, excerpt, goalProgress, manuscript, onThisDay, streaks, writingGoals } from "@skryba/core";
+import { type Library, type ShelfView, type Work, excerptOf, goalProgress, manuscript, onThisDay, streaks, writingGoals } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Progress } from "@/components/ui/progress";
@@ -108,7 +108,7 @@ function RecentCard({ work }: { work: Work }) {
         <span className="shrink-0">{formatRelative(work.updatedAt)}</span>
       </p>
       <p className="truncate font-serif text-lg leading-snug font-semibold">{titleOf(work)}</p>
-      <p className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">{excerpt(work.text, 150) || "Pusta kartka."}</p>
+      <p className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">{excerptOf(work, 150) || "Pusta kartka."}</p>
       <StatusBadge status={work.status} className="mt-1" />
     </a>
   );
@@ -254,7 +254,7 @@ export function Home({ library, shelves, inboxCount }: { library: Library; shelv
                 <span className="w-10 shrink-0 text-sm font-semibold text-muted-foreground tabular-nums">{work.date?.slice(0, 4)}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-serif font-semibold">{titleOf(work)}</span>
-                  <span className="line-clamp-1 text-sm text-muted-foreground">{excerpt(work.text, 120)}</span>
+                  <span className="line-clamp-1 text-sm text-muted-foreground">{excerptOf(work, 120)}</span>
                 </span>
               </a>
             ))}

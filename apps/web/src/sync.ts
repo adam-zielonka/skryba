@@ -168,6 +168,8 @@ export class Sync {
   private base: Library = emptyLibrary();
   private seq = 0;
   private pending: AnyDraftEvent[] = [];
+  /** Ostatnio policzona biblioteka z kolejką i to, z czego powstała (`optimistic`). */
+  private shown: { base: Library; pending: AnyDraftEvent[]; library: Library } | null = null;
   /** Zmiany wysłane w tym połączeniu, które czekają na powrót kanałem na żywo. */
   private inFlight = new Set<string>();
   /**
@@ -269,9 +271,29 @@ export class Sync {
   getState = (): SyncState => this.state;
 
   private publish(patch: Partial<Omit<SyncState, "notice">> = {}): void {
-    const library = this.pending.length === 0 ? this.base : this.pending.reduce(applySafely, this.base);
-    this.state = { ...this.state, ...patch, library, pendingCount: this.pending.length, notice: this.notices[this.notices.length - 1] ?? null };
+    this.state = { ...this.state, ...patch, library: this.optimistic(), pendingCount: this.pending.length, notice: this.notices[this.notices.length - 1] ?? null };
     for (const listener of this.listeners) listener();
+  }
+
+  /**
+   * Biblioteka, którą widzi autor: stan potwierdzony przez serwer i na nim zmiany z kolejki. Dopóki ani jedno,
+   * ani drugie się nie zmieniło, to ten sam obiekt: komunikat albo zmiana stanu połączenia nie każą widokom
+   * liczyć wszystkiego od nowa, a kolejka nie jest składana drugi raz. Zmiana dopisana na koniec kolejki dolicza
+   * się do poprzedniego wyniku, więc długa kolejka (wgrywanie plików, praca bez sieci) nie jest odtwarzana cała
+   * przy każdej następnej zmianie. Kolejka i stan zmieniają się tylko przez podstawienie nowego obiektu.
+   */
+  private optimistic(): Library {
+    const { base, pending } = this;
+    if (pending.length === 0) {
+      this.shown = null;
+      return base;
+    }
+    const shown = this.shown;
+    if (shown?.base === base && shown.pending === pending) return shown.library;
+    const kept = shown?.base === base && shown.pending.length <= pending.length && shown.pending.every((event, index) => event === pending[index]) ? shown : null;
+    const library = kept ? pending.slice(kept.pending.length).reduce(applySafely, kept.library) : pending.reduce(applySafely, base);
+    this.shown = { base, pending, library };
+    return library;
   }
 
   async start(): Promise<void> {

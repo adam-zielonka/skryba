@@ -233,6 +233,29 @@ function writingSeconds(origin: Origin, seconds: unknown): number {
   return Math.min(MAX_WRITING_SECONDS, Math.floor(seconds));
 }
 
+/**
+ * Rekordy założone w trwającym `replay`. Nikt poza nim ich jeszcze nie widział, więc następne zdarzenie
+ * tej samej partii wolno wpisać do nich w miejscu, zamiast kopiować cały rekord. Poza `replay` zbioru nie ma
+ * i każda zmiana daje nowy rekord, jak zawsze.
+ */
+let fresh: WeakSet<object> | null = null;
+
+/**
+ * Rekord z wpisem pod kluczem. Zwykle kopia: przekazany rekord zostaje, jaki był. W trakcie `replay` rekord,
+ * który sam powstał w tej partii, dostaje wpis w miejscu. Kolejność kluczy wychodzi w obu drogach ta sama
+ * (znany klucz zostaje na miejscu, nowy staje na końcu). `__proto__` zawsze idzie kopią: przypisanie w miejscu
+ * zmieniłoby prototyp rekordu, zamiast dopisać wpis, a dawny dziennik może taki identyfikator nieść.
+ */
+function put<T>(record: Record<string, T>, key: string, value: T): Record<string, T> {
+  if (fresh?.has(record) && key !== "__proto__") {
+    record[key] = value;
+    return record;
+  }
+  const next = { ...record, [key]: value };
+  fresh?.add(next);
+  return next;
+}
+
 function withActivity(lib: Library, event: AnyDraftEvent, workId: string, origin: Origin, delta: number, seconds = 0): Library["activity"] {
   const hour = hourOf(event.at);
   const month = hour.slice(0, 7);
@@ -246,7 +269,7 @@ function withActivity(lib: Library, event: AnyDraftEvent, workId: string, origin
     saves: prev.saves + 1,
     ...(seconds > 0 ? { seconds: (prev.seconds ?? 0) + seconds } : {}),
   };
-  return { ...lib.activity, [month]: { ...bucket, [key]: next } };
+  return put(lib.activity, month, put(bucket, key, next));
 }
 
 export const MAX_TEXT = 2_000_000;
@@ -674,7 +697,7 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
       // ślad dostaje zero słów, a następny zapis liczy się od niej, więc w statystykach zostaje tylko to,
       // co autor dopisał.
       const activity = p.origin === "ai" ? lib.activity : withActivity(lib, event, work.id, p.origin, p.prefilled === true ? 0 : count);
-      return { ...lib, works: { ...lib.works, [work.id]: work }, activity };
+      return { ...lib, works: put(lib.works, work.id, work), activity };
     }
     case "work.revised": {
       const p = event.payload;
@@ -689,11 +712,9 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
       };
       const count = countWords(p.text);
       rememberWords(work, count);
-      return {
-        ...lib,
-        works: { ...lib.works, [work.id]: work },
-        activity: withActivity(lib, event, work.id, p.origin, count - wordsOf(previous), writingSeconds(p.origin, p.seconds)),
-      };
+      // Ślad przed tekstem: wszystko, co może się nie udać, dzieje się przed pierwszym wpisem do rekordu (`replay`).
+      const activity = withActivity(lib, event, work.id, p.origin, count - wordsOf(previous), writingSeconds(p.origin, p.seconds));
+      return { ...lib, works: put(lib.works, work.id, work), activity };
     }
     case "work.updated": {
       const p = event.payload;
@@ -757,7 +778,7 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         if (questions.length === 0) delete next.questions;
         else next.questions = questions.map((item) => ({ id: item.id, text: questionLine(item.text) }));
       }
-      return { ...lib, shelves: { ...lib.shelves, [name]: next } };
+      return { ...lib, shelves: put(lib.shelves, name, next) };
     }
     case "shelf.renamed": {
       const { from, to } = event.payload;
@@ -798,7 +819,7 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         ...bookPages(p),
         ...(p.cover ? { cover: p.cover } : {}),
       };
-      return { ...lib, snapshots: { ...lib.snapshots, [snapshot.id]: snapshot } };
+      return { ...lib, snapshots: put(lib.snapshots, snapshot.id, snapshot) };
     }
     case "snapshot.updated": {
       const p = event.payload;
@@ -807,7 +828,7 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
       const { removed: _removed, ...kept } = previous;
       const removed = p.removed ?? previous.removed === true;
       const snapshot: BookSnapshot = { ...kept, ...(p.name !== undefined ? { name: p.name.trim() } : {}), ...(removed ? { removed: true } : {}) };
-      return { ...lib, snapshots: { ...lib.snapshots, [snapshot.id]: snapshot } };
+      return { ...lib, snapshots: put(lib.snapshots, snapshot.id, snapshot) };
     }
     case "work.trashed":
       // Sprzątanie pustego tekstu nie rusza tego, w którym tymczasem coś powstało, ani rozdziału, który autor
@@ -842,7 +863,7 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         // Wydzielony zapisek pochodzi z tego samego urządzenia co seria, nie „z serwera”.
         device: (p.from && entryOf(lib.captures, p.from)?.device) || event.device,
       };
-      return { ...lib, captures: { ...lib.captures, [capture.id]: capture } };
+      return { ...lib, captures: put(lib.captures, capture.id, capture) };
     }
     case "capture.text-set":
       return patchCapture(lib, event.payload.captureId, (c) => {
@@ -927,37 +948,54 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
       const key = `${hour}|${p.kind}|${p.model}`;
       const bucket = entryOf(lib.aiLog, hour.slice(0, 7)) ?? {};
       const entry = bucket[key] ?? { hour, kind: p.kind, model: p.model, calls: 0, costUsd: 0, inputTokens: 0, outputTokens: 0 };
-      return {
-        ...lib,
-        aiLog: {
-          ...lib.aiLog,
-          [hour.slice(0, 7)]: {
-            ...bucket,
-            [key]: {
-              ...entry,
-              calls: entry.calls + 1,
-              costUsd: entry.costUsd + p.costUsd,
-              inputTokens: entry.inputTokens + p.inputTokens + p.cacheReadTokens + p.cacheWriteTokens,
-              outputTokens: entry.outputTokens + p.outputTokens,
-              // Pole jest tylko tam, gdzie coś poszło przez subskrypcję: wpisy sprzed tej miary zostają, jakie były.
-              ...(p.worthUsd || entry.worthUsd ? { worthUsd: (entry.worthUsd ?? 0) + (p.worthUsd ?? 0) } : {}),
-            },
-          },
-        },
-        usage: {
-          ...lib.usage,
-          [month]: {
-            costUsd: prev.costUsd + p.costUsd,
-            inputTokens: prev.inputTokens + p.inputTokens + p.cacheReadTokens + p.cacheWriteTokens,
-            outputTokens: prev.outputTokens + p.outputTokens,
-            calls: prev.calls + 1,
-          },
-        },
+      const logged: AiEntry = {
+        ...entry,
+        calls: entry.calls + 1,
+        costUsd: entry.costUsd + p.costUsd,
+        inputTokens: entry.inputTokens + p.inputTokens + p.cacheReadTokens + p.cacheWriteTokens,
+        outputTokens: entry.outputTokens + p.outputTokens,
+        // Pole jest tylko tam, gdzie coś poszło przez subskrypcję: wpisy sprzed tej miary zostają, jakie były.
+        ...(p.worthUsd || entry.worthUsd ? { worthUsd: (entry.worthUsd ?? 0) + (p.worthUsd ?? 0) } : {}),
       };
+      const used: UsageMonth = {
+        costUsd: prev.costUsd + p.costUsd,
+        inputTokens: prev.inputTokens + p.inputTokens + p.cacheReadTokens + p.cacheWriteTokens,
+        outputTokens: prev.outputTokens + p.outputTokens,
+        calls: prev.calls + 1,
+      };
+      return { ...lib, aiLog: put(lib.aiLog, hour.slice(0, 7), put(bucket, key, logged)), usage: put(lib.usage, month, used) };
     }
     default:
       // Zdarzenie z nowszej wersji programu: starsza przeglądarka je pomija, zamiast się wysypać.
       return lib;
+  }
+}
+
+/**
+ * Składa ze stanem wiele zdarzeń po kolei i oddaje stan po ostatnim: to samo co `apply` wołane dla każdego
+ * z osobna, tylko bez kopiowania całego rekordu tekstów przy każdym zdarzeniu. Dziennik z dziesiątkami tysięcy
+ * zdarzeń i tysiącami tekstów odtwarza się dzięki temu w sekundy, nie w minuty.
+ *
+ * Przekazany stan zostaje nietknięty, a stanów pośrednich nikt nie widzi. Zdarzenie, którego nie da się złożyć,
+ * trafia do `onError` i niczego nie zmienia, jak przy `apply` w `try`: na tym stoi zasada, że w `apply` wpis
+ * do rekordu (`put`) jest ostatnim krokiem, po wszystkim, co może rzucić błąd. Pilnuje tego test w `replay.test.ts`.
+ */
+export function replay<E extends AnyDraftEvent>(lib: Library, events: Iterable<E>, onError?: (event: E, error: unknown) => void): Library {
+  if (fresh) throw new Error("Odtwarzanie dziennika już trwa.");
+  fresh = new WeakSet();
+  try {
+    let next = lib;
+    for (const event of events) {
+      try {
+        next = apply(next, event);
+      } catch (error) {
+        if (!onError) throw error;
+        onError(event, error);
+      }
+    }
+    return next;
+  } finally {
+    fresh = null;
   }
 }
 
@@ -984,11 +1022,13 @@ function withoutError(c: Capture): Capture {
 function patchWork(lib: Library, id: string, fn: (w: Work) => Work): Library {
   const work = entryOf(lib.works, id);
   if (!work) return lib;
-  return { ...lib, works: { ...lib.works, [id]: fn(work) } };
+  const next = fn(work);
+  return { ...lib, works: put(lib.works, id, next) };
 }
 
 function patchCapture(lib: Library, id: string, fn: (c: Capture) => Capture): Library {
   const capture = entryOf(lib.captures, id);
   if (!capture) return lib;
-  return { ...lib, captures: { ...lib.captures, [id]: fn(capture) } };
+  const next = fn(capture);
+  return { ...lib, captures: put(lib.captures, id, next) };
 }

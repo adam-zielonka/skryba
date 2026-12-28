@@ -1,6 +1,6 @@
 import { CalendarDays, ChevronLeft, ChevronRight, FileDown, List } from "lucide-react";
 import { useMemo, useState } from "react";
-import { type JournalReview, type ShelfView, type Work, excerpt, journalPeriods, journalReview, stepPeriod, wordsOf } from "@skryba/core";
+import { type JournalReview, type ShelfView, type Work, excerptOf, journalPeriods, journalReview, stepPeriod, wordsOf } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -69,7 +69,7 @@ function DayRow({ date, works, journalOf, tintFor }: { date: string; works: Work
       </span>
       <ul className="flex min-w-0 flex-1 flex-col">
         {works.map((work) => {
-          const first = excerpt(work.text, 140);
+          const first = excerptOf(work, 140);
           const facts = [journalOf?.(work), work.time, work.place].filter(Boolean).join(" · ");
           return (
             <li key={work.id}>

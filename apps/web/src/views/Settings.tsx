@@ -63,7 +63,7 @@ import {
   cleanAuthorNote,
   countWords,
   currentAiModel,
-  excerpt,
+  excerptOf,
   fold,
   isBlankWork,
   isReminderTime,
@@ -1321,7 +1321,7 @@ function TrashSection({ library }: { library: Library }) {
               hint={
                 <>
                   {work.shelf} · {plural(words, "słowo", "słowa", "słów")} · zmieniono {formatRelative(work.updatedAt)}
-                  {work.text.trim() && !shown && <span className="mt-1 line-clamp-2 block font-serif text-foreground/80">{excerpt(work.text, 180)}</span>}
+                  {work.text.trim() && !shown && <span className="mt-1 line-clamp-2 block font-serif text-foreground/80">{excerptOf(work, 180)}</span>}
                 </>
               }
             >
@@ -1372,7 +1372,7 @@ function DiscardedCaptures({ library }: { library: Library }) {
             hint={
               <>
                 {formatRelative(capture.at)} · {capture.device}
-                {capture.text.trim() ? <span className="mt-1 line-clamp-2 block font-serif text-foreground/80">{excerpt(capture.text, 180)}</span> : ` · ${attachmentOf(capture)}`}
+                {capture.text.trim() ? <span className="mt-1 line-clamp-2 block font-serif text-foreground/80">{excerptOf(capture, 180)}</span> : ` · ${attachmentOf(capture)}`}
               </>
             }
           >

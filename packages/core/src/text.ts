@@ -1,3 +1,4 @@
+import { WORD_CHAR, charClass, codeClass, isPair, pairClass } from "./chars.ts";
 import type { LimitUnit, WorkLimit } from "./events.ts";
 import { readerText, shownImages } from "./markup.ts";
 
@@ -8,9 +9,31 @@ export function fold(text: string): string {
   return text.toLowerCase().normalize("NFD").replace(DIACRITICS, "").replace(/ł/g, "l");
 }
 
+/** Łącznik, apostrof prosty i drukarski: między literami nie dzielą słowa („biało-czerwony”, „d’Artagnan”). */
+const isJoiner = (code: number): boolean => code === 0x2d || code === 0x27 || code === 0x2019;
+
+/**
+ * Liczba słów: ciągi liter i cyfr dowolnego alfabetu, sklejone pojedynczym łącznikiem albo apostrofem.
+ * To samo liczy wyrażenie `[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+)*` z flagą `u`; tutaj tekst jest czytany raz,
+ * znak po znaku (`chars.ts`), bo liczy się go przy każdym klawiszu i dla całej biblioteki przy starcie.
+ * Zgodności z wyrażeniem pilnuje `test/chars.test.ts`, także na losowych napisach.
+ */
 export function countWords(text: string): number {
-  const m = text.match(/[\p{L}\p{N}]+(?:[-'’][\p{L}\p{N}]+)*/gu);
-  return m ? m.length : 0;
+  const length = text.length;
+  let count = 0;
+  let inside = false;
+  for (let at = 0; at < length; at++) {
+    const code = text.charCodeAt(at);
+    const pair = isPair(text, at, code);
+    if ((pair ? pairClass(text, at) : codeClass(code)) === WORD_CHAR) {
+      if (!inside) count++;
+      inside = true;
+    } else if (inside && !(isJoiner(code) && charClass(text, at + 1) === WORD_CHAR)) {
+      inside = false;
+    }
+    if (pair) at++;
+  }
+  return count;
 }
 
 /**
@@ -142,6 +165,28 @@ function imageStart(text: string): string {
 export function excerpt(text: string, max = 140): string {
   const plain = plainStart(readerText(text)) || imageStart(text) || plainStart(text.replaceAll("%%", " "));
   return plain.length <= max ? plain : `${plain.slice(0, max).replace(/\s+\S*$/, "")}…`;
+}
+
+const excerpts = new WeakMap<object, Map<number, string>>();
+
+/**
+ * Początek treści tekstu albo zapisku z biblioteki (`excerpt`), liczony raz dla danej wersji i długości.
+ * Listy rysują się od nowa przy każdej zmianie stanu aplikacji, a `excerpt` czyta całą treść: bez tej pamięci
+ * dziennik z kilkuset wpisami liczyłby je wszystkie przy każdym komunikacie i każdym oknie otwartym nad listą.
+ * Tylko dla obiektów z biblioteki: te po powstaniu się nie zmieniają (`apply` zakłada nowy przy każdej zmianie).
+ */
+export function excerptOf(source: { readonly text: string }, max = 140): string {
+  let known = excerpts.get(source);
+  if (!known) {
+    known = new Map();
+    excerpts.set(source, known);
+  }
+  let start = known.get(max);
+  if (start === undefined) {
+    start = excerpt(source.text, max);
+    known.set(max, start);
+  }
+  return start;
 }
 
 /**

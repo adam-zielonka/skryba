@@ -16,7 +16,7 @@ import {
   castOf,
   countChars,
   entryOf,
-  excerpt,
+  excerptOf,
   goalProgress,
   isBlankWork,
   manuscript,
@@ -454,7 +454,7 @@ function Card({ item, cast }: { item: Extract<ManuscriptItem, { type: "chapter" 
           <GripVertical className="size-4" aria-hidden />
         </button>
       </p>
-      <p className={cn("line-clamp-4 flex-1 text-sm leading-relaxed", item.work.synopsis ? "text-foreground/85" : "text-ink-3 italic")}>{item.work.synopsis || excerpt(item.work.text, 160) || "Jeszcze nic tu nie ma."}</p>
+      <p className={cn("line-clamp-4 flex-1 text-sm leading-relaxed", item.work.synopsis ? "text-foreground/85" : "text-ink-3 italic")}>{item.work.synopsis || excerptOf(item.work, 160) || "Jeszcze nic tu nie ma."}</p>
       <p className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
         <StatusBadge status={item.work.status} />
         {/* Licznik leży nad odnośnikiem rozciągniętym na całą fiszkę, tak jak uchwyt. */}
@@ -539,7 +539,7 @@ export function SideList({ shelf, works, role }: { shelf: ShelfView; works: Work
             <li key={work.id} className="flex items-start gap-2 py-2 pr-2 pl-4">
               <a href={href({ name: "work", workId: work.id })} className="group min-w-0 flex-1 py-0.5">
                 <span className="block truncate font-serif text-[1.0625rem] font-semibold group-hover:text-primary group-hover:underline">{work.title || "Bez tytułu"}</span>
-                <span className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">{excerpt(work.text, 180) || "Pusta kartka."}</span>
+                <span className="line-clamp-2 text-sm leading-relaxed text-muted-foreground">{excerptOf(work, 180) || "Pusta kartka."}</span>
                 <span className="mt-0.5 block text-xs text-ink-3">
                   {formatNumber(wordsOf(work))} sł. · zmiana {formatRelative(work.updatedAt)}
                 </span>

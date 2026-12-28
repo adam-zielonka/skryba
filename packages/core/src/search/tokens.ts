@@ -1,3 +1,4 @@
+import { WORD_CHAR, codeClass, isPair, pairClass } from "../chars.ts";
 import { fold } from "../text.ts";
 import { IRREGULAR_PL } from "./irregular-pl.ts";
 import { stemPl } from "./stem-pl.ts";
@@ -5,10 +6,17 @@ import { stemPl } from "./stem-pl.ts";
 /**
  * Słowo: litery i cyfry dowolnego alfabetu; łącznik, apostrof i interpunkcja rozdzielają słowa.
  * Zaczyna się literą albo cyfrą: sam znak akcentu słowem nie jest, bo po zdjęciu znaków
- * nie zostałoby z niego nic, a puste słowa pasowałyby do siebie nawzajem.
+ * nie zostałoby z niego nic, a puste słowa pasowałyby do siebie nawzajem. Wyrażeniem to
+ * `[\p{L}\p{N}][\p{L}\p{N}\p{M}]*` z flagą `u`; `eachWord` czyta tekst znak po znaku (`chars.ts`),
+ * bo indeks wyszukiwania przechodzi tak przez całą bibliotekę, a karty postaci przez całą książkę.
  */
-const WORD = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu;
 const COMBINING = /[\u0300-\u036f]/;
+/**
+ * Czy słowo z takim znakiem ma po zamianie na małe litery znak z `COMBINING`: sam taki znak albo „İ”,
+ * jedyna litera, z której mała wychodzi jako dwa znaki (i z osobną kropką). `eachWord` sprawdza to przy
+ * okazji czytania słowa, zamiast pytać wyrażenie o każde słowo biblioteki.
+ */
+const bringsCombining = (code: number): boolean => (code >= 0x300 && code <= 0x36f) || code === 0x130;
 
 /** Dłuższe ciągi (adresy, skróty kryptograficzne) nie są słowami do szukania; liczy się ich początek. */
 const MAX_WORD = 40;
@@ -16,15 +24,35 @@ const MAX_WORD = 40;
 /** Słowo w postaci, w jakiej trafia do słownika indeksu: małe litery, znaki złożone w jeden. */
 export function normalizeWord(raw: string): string {
   const lower = raw.toLowerCase();
-  const composed = COMBINING.test(lower) ? lower.normalize("NFC") : lower;
+  return normalized(lower, COMBINING.test(lower));
+}
+
+function normalized(lower: string, combining: boolean): string {
+  const composed = combining ? lower.normalize("NFC") : lower;
   return composed.length > MAX_WORD ? composed.slice(0, MAX_WORD) : composed;
 }
 
-/** Woła `visit` dla każdego słowa tekstu z jego położeniem w oryginale. */
+/** Woła `visit` dla każdego słowa tekstu z jego położeniem w oryginale; słowo dostaje w postaci z `normalizeWord`. */
 export function eachWord(text: string, visit: (word: string, start: number, end: number) => void): void {
-  WORD.lastIndex = 0;
-  for (let match = WORD.exec(text); match; match = WORD.exec(text)) {
-    visit(normalizeWord(match[0]), match.index, match.index + match[0].length);
+  const length = text.length;
+  let start = -1;
+  let combining = false;
+  for (let at = 0; at <= length; at++) {
+    const code = at < length ? text.charCodeAt(at) : 0;
+    const pair = isPair(text, at, code);
+    const kind = pair ? pairClass(text, at) : codeClass(code);
+    if (start < 0) {
+      if (kind === WORD_CHAR) {
+        start = at;
+        combining = bringsCombining(code);
+      }
+    } else if (kind === 0) {
+      visit(normalized(text.slice(start, at).toLowerCase(), combining), start, at);
+      start = -1;
+    } else if (bringsCombining(code)) {
+      combining = true;
+    }
+    if (pair) at++;
   }
 }
 

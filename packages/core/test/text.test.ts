@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PAGE_CHARS, appendText, countChars, excerpt, headingsOf, pieceAt } from "../src/index.ts";
+import { PAGE_CHARS, appendText, countChars, excerpt, excerptOf, headingsOf, pieceAt } from "../src/index.ts";
 import { cpuMs } from "./cpu.ts";
 
 test("początek tekstu na listę: nagłówek znika razem ze swoją linią, a pusty nie zabiera następnej", () => {
@@ -9,6 +9,23 @@ test("początek tekstu na listę: nagłówek znika razem ze swoją linią, a pus
   // sam znak nagłówka, z odstępem po nim albo bez: linia pod spodem jest już treścią
   assert.equal(excerpt("##\nPierwszy akapit tekstu.\n\nDrugi akapit."), "Pierwszy akapit tekstu. Drugi akapit.");
   assert.equal(excerpt("## \nPierwszy akapit tekstu."), "Pierwszy akapit tekstu.");
+});
+
+test("początek tekstu z biblioteki liczy się raz dla wersji i długości, a nowa wersja ma własny", () => {
+  const text = `# Tytuł\n\n${"Pierwszy akapit tekstu, dość długi. ".repeat(12)}`;
+  const work = { text };
+  assert.equal(excerptOf(work, 60), excerpt(text, 60));
+  assert.equal(excerptOf(work, 190), excerpt(text, 190));
+  assert.equal(excerptOf(work), excerpt(text));
+  // Zapamiętane: drugi odczyt nie czyta treści (obiekt z biblioteki się nie zmienia, tu zmieniony na próbę).
+  const peeked = { text };
+  assert.equal(excerptOf(peeked, 60), excerpt(text, 60));
+  peeked.text = "Zupełnie inna treść.";
+  assert.equal(excerptOf(peeked, 60), excerpt(text, 60));
+  assert.equal(excerptOf(peeked, 61), "Zupełnie inna treść.");
+  // Nowa wersja tekstu to nowy obiekt, więc i nowy początek.
+  assert.equal(excerptOf({ ...work, text: "Krótko." }, 60), "Krótko.");
+  assert.equal(excerptOf({ text: "" }, 60), "");
 });
 
 test("znaki ze spacjami: końce wierszy się nie liczą", () => {

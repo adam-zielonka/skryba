@@ -306,6 +306,19 @@ Interfejs i komunikaty są po polsku.
   dopisze w trakcie rozsyłania (np. „przepisuję” zaraz po nowym zapisku). Kopia w przeglądarce
   składa je tylko po kolei; numer przed czasem czeka, a zgubioną zmianę naprawia migawka
   (`resync` w `apps/web/src/sync.ts`).
+- Serwer odtwarza dziennik przy starcie jednym przebiegiem (`replay` w `packages/core/src/state.ts`). `apply` kopiuje
+  spis tekstów przy każdym zdarzeniu, co przy całym dzienniku rośnie z kwadratem jego długości; w `replay` zapis
+  idzie przez `put` wprost do spisu, który ten przebieg sam założył (`fresh`), a stan podany na wejściu i obiekty
+  nietkniętych tekstów zostają te same. Stąd reguła dla `apply`: zapis do spisu (`put`) jest ostatnim krokiem
+  zdarzenia, po wszystkim, co może rzucić błąd, bo zdarzenie odrzucone w połowie zostawiłoby w odtwarzanym stanie
+  ślad, którego `apply` po jednym nie zostawia. Pilnuje tego `packages/core/test/replay.test.ts`: dziennik ze
+  wszystkimi rodzajami zdarzeń i kilka tysięcy zdarzeń zepsutych pole po polu mają dać to samo obiema drogami.
+  Nowy przypadek w `apply` dopisuj też do dziennika w tym teście.
+- Biblioteka, którą widzi aplikacja, to stan serwera z nałożoną kolejką (`optimistic` w `sync.ts`). Liczy się raz
+  dla pary: stan i kolejka; zmiana dopisana na końcu kolejki nakłada się na policzoną już bibliotekę, a każda inna
+  zmiana kolejki albo stanu (potwierdzenie z serwera, zastąpiony autozapis) składa kolejkę od początku. Działa to
+  tylko dlatego, że `base` i `pending` są zawsze zastępowane nowym obiektem, nigdy zmieniane w miejscu: nowe
+  miejsce, które rusza kolejkę, też przypisuje nową tablicę.
 - Kolejka zmian urządzenia (`pending` w `apps/web/src/sync.ts`) idzie na dysk przy każdej zmianie.
   Zapis do IndexedDB może nie zdążyć przed zamknięciem strony, więc gdy strona schodzi z ekranu,
   do `localStorage` trafia wpis ratunkowy (`Rescue`): kolejność całej kolejki (`order`), zdarzenia,
@@ -613,7 +626,7 @@ Interfejs i komunikaty są po polsku.
   Teksty dostają nowe identyfikatory; konspekt książki ze spisu jest przepisywany na nie dopiero po
   ostatnim pliku (`restoreOutlines`), do książki założonej przez ten import albo takiej, która nie ma
   własnego konspektu i składa się wyłącznie z tekstów tej kopii. `ImportRun` dawkuje zmiany (każde
-  `dispatch` odtwarza całą kolejkę, więc długa kolejka spowalnia każdą następną zmianę), staje, gdy serwer
+  potwierdzenie z serwera składa całą kolejkę od nowa, więc długa kolejka spowalnia aplikację), staje, gdy serwer
   ich nie odbiera, i przed każdym plikiem sprawdza, czy tekst nie przybył tymczasem z innego urządzenia.
   Okno należy do całej aplikacji (`Shell.importFiles`), nie do widoku, z którego je otwarto: widok może
   zniknąć w trakcie (zbiór bez ustawień zmienia rodzaj, gdy wchodzą do niego pliki), a wgrywanie nie może
@@ -649,6 +662,15 @@ Interfejs i komunikaty są po polsku.
   ślad pisania w `apply`), a `countReaderWords` to, co trafi do pliku (okno składania); `excerpt` uwag nie
   pokazuje. Markdown jednego tekstu (`fileBody`) i kopia biblioteki niosą uwagi bez zmian. Lista uwag to
   `components/NotesPanel.tsx`; narzędzie jest w pasku tylko wtedy, gdy tekst ma uwagę. Skrót Ctrl/⌘ + /.
+- Słowa liczy i wycina czytnik znaków, nie wyrażenie z `\p{L}` (`packages/core/src/chars.ts`: rodzaj znaku
+  z tablicy dopełnianej przy pierwszym pytaniu o stronę Unicode). `countWords` i `eachWord` wyszukiwarki czytają
+  tekst raz; to one stały na czele pomiarów startu i pisania. Wynik ma być znak w znak taki jak dawne wyrażenie,
+  bo liczby słów leżą w migawkach książki, a ślad pisania liczy się z nich przy każdym odtworzeniu dziennika:
+  `packages/core/test/chars.test.ts` porównuje oba sposoby na losowych napisach i zmieniać go wolno tylko razem
+  z tym porównaniem.
+- Początek tekstu na liście to `excerptOf(tekst, długość)` (`text.ts`): wynik leży przy obiekcie z biblioteki,
+  a nietknięty tekst zostaje tym samym obiektem, więc lista rysowana od nowa (każda zmiana biblioteki, okno otwarte
+  nad widokiem) nie czyta treści drugi raz. Tylko dla obiektów biblioteki; dla napisu zostaje `excerpt`.
 - Przypis to odsyłacz `[^etykieta]` i akapit `[^etykieta]: treść`, który kończy pusty wiersz albo następny
   przypis. Gdzie się kończy, mówi `lineReader`, tym samym kodem dla składania i edytora. Numer wynika
   z kolejności pierwszych odsyłaczy, od jedynki w każdym rozdziale; przypisy rozdziału to blok `footnotes`,

@@ -3,7 +3,7 @@ import { type AnyDraftEvent, apply, emptyLibrary, snapshotChapters, snapshotItem
 import { BackendError } from "../src/backend/types.ts";
 import { saveFile } from "../src/lib/download.ts";
 import { Sync } from "../src/sync.ts";
-import { type FakeDisk, adopt, brief, clearDisk, created, drained, endTimersWithTest, fakeLocks, fakeServer, foreignEvent, headOf, note, revised, serverEvent, settle, tabOf, until } from "./sync-fakes.ts";
+import { type FakeDisk, adopt, brief, clearDisk, created, drained, endTimersWithTest, fakeLocks, fakeServer, foreignEvent, headOf, note, pendingOf, revised, serverEvent, settle, tabOf, until } from "./sync-fakes.ts";
 
 const disk = vi.hoisted((): FakeDisk => ({ data: new Map<string, unknown>(), stuck: new Set<string>(), unreadable: new Set<string>(), broken: "" }));
 
@@ -1114,4 +1114,59 @@ test("kopia zapisana przez starszą wersję aplikacji działa od razu, a po poł
   await settle();
   expect(server.state.snapshots).toBe(1);
   expect(next.getState().library.captures.c1?.status).toBe("ready");
+});
+
+test("biblioteka z kolejką liczy się raz: komunikat jej nie rusza, a po każdej zmianie jest tym, co dałoby złożenie kolejki od początku", async () => {
+  const { server, link, sync } = await online();
+  // Sieć znika: wszystko, co autor teraz zrobi, zostaje w kolejce.
+  const post = link.backend.postEvents;
+  link.backend.postEvents = async () => {
+    throw new TypeError("Failed to fetch");
+  };
+  link.offline();
+  /** To samo, co aplikacja pokazuje autorowi, policzone najprostszą drogą: stan serwera i po kolei cała kolejka. */
+  const fromScratch = () => JSON.stringify(pendingOf(sync).reduce((library, event) => apply(library, event), server.library()));
+  const shown = () => JSON.stringify(sync.getState().library);
+
+  expect(sync.dispatch("work.created", created("w1", "Brzeg", "Pierwsze zdanie."))).toBeNull();
+  expect(sync.dispatch("work.created", created("w2", "Molo", ""))).toBeNull();
+  expect(sync.dispatch("capture.added", note("c1", "Zapisek z drogi."))).toBeNull();
+  expect(sync.getState().pendingCount).toBe(3);
+  expect(shown()).toBe(fromScratch());
+
+  // Komunikat i zmiana stanu połączenia nie zmieniają biblioteki: to dalej ten sam obiekt, więc widoki nie liczą od nowa.
+  const before = sync.getState().library;
+  sync.notify("Zapisano kopię.");
+  link.offline();
+  sync.clearNotice();
+  expect(sync.getState().library).toBe(before);
+
+  // Zmiana dopisana na koniec kolejki, autozapis zastępujący poprzedni i zmiana po nim.
+  expect(sync.dispatch("work.revised", revised("w1", "r1", "w1-r0", "Pierwsze zdanie. Drugie."))).toBeNull();
+  expect(shown()).toBe(fromScratch());
+  expect(sync.getState().library).not.toBe(before);
+  // Tekst, którego ta zmiana nie dotyczy, zostaje tym samym obiektem.
+  expect(sync.getState().library.works.w2).toBe(before.works.w2);
+  expect(sync.dispatch("work.revised", revised("w1", "r2", "r1", "Pierwsze zdanie. Drugie. Trzecie."))).toBeNull();
+  expect(sync.getState().pendingCount).toBe(4);
+  expect(shown()).toBe(fromScratch());
+  expect(sync.dispatch("work.updated", { workId: "w2", title: "Molo zimą" })).toBeNull();
+  expect(shown()).toBe(fromScratch());
+  expect(sync.getState().library.works.w1?.text).toBe("Pierwsze zdanie. Drugie. Trzecie.");
+
+  // Zmiana z innego urządzenia przychodzi pod kolejkę: stan serwera jest inny, kolejka ta sama.
+  server.store(foreignEvent("obce-1", "work.created", created("w9", "Z telefonu", "Napisane gdzie indziej.")));
+  link.deliver();
+  expect(shown()).toBe(fromScratch());
+  expect(sync.getState().library.works.w9?.title).toBe("Z telefonu");
+  expect(sync.getState().library.works.w2?.title).toBe("Molo zimą");
+
+  // Sieć wraca: kolejka wychodzi, a biblioteka jest stanem serwera, tym samym obiektem przy następnym komunikacie.
+  link.backend.postEvents = post;
+  await exchanged(sync, link);
+  expect(sync.getState().pendingCount).toBe(0);
+  expect(shown()).toBe(JSON.stringify(server.library()));
+  const settled = sync.getState().library;
+  sync.notify("Wysłano.");
+  expect(sync.getState().library).toBe(settled);
 });

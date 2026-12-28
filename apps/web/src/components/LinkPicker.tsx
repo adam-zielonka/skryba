@@ -1,6 +1,6 @@
 import { FileText } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import { type Library, type Work, excerpt, fold } from "@skryba/core";
+import { type Library, type Work, excerptOf, fold } from "@skryba/core";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { useHold } from "../lib/busy.ts";
 import { returnFocus } from "../lib/focus.ts";
@@ -81,7 +81,7 @@ export function LinkPicker({
                       {titleOf(work)}
                       {work.shelf && <span className="font-normal text-muted-foreground"> · {work.shelf}</span>}
                     </p>
-                    <p className="truncate text-xs text-muted-foreground">{excerpt(work.text, 90) || "Pusty tekst."}</p>
+                    <p className="truncate text-xs text-muted-foreground">{excerptOf(work, 90) || "Pusty tekst."}</p>
                   </div>
                 </CommandItem>
               ))}

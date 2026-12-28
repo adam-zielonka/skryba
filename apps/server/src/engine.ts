@@ -6,6 +6,7 @@ import {
   apply,
   emptyLibrary,
   newId,
+  replay,
   validate,
 } from "@skryba/core";
 import type { Store } from "./store.ts";
@@ -28,19 +29,22 @@ export class Engine {
 
   constructor(store: Store) {
     this.store = store;
-    for (const event of store.after(0)) {
-      try {
-        this.library = apply(this.library, event);
-      } catch (error) {
-        // Jedno zdarzenie, którego nie da się złożyć, nie może odciąć autora od całej biblioteki:
-        // serwer startuje bez niego i mówi o tym w dzienniku usługi.
-        console.error(`Pominięto zdarzenie nr ${event.seq} (${event.type}), którego nie da się złożyć:`, error);
-      }
-      this.seq = event.seq;
-    }
+    // Jedno zdarzenie, którego nie da się złożyć, nie może odciąć autora od całej biblioteki:
+    // serwer startuje bez niego i mówi o tym w dzienniku usługi.
+    this.library = replay(this.library, this.numbered(store.after(0)), (event, error) => {
+      console.error(`Pominięto zdarzenie nr ${event.seq} (${event.type}), którego nie da się złożyć:`, error);
+    });
     // Po wymianie bazy dziennik liczy się od numeru zapisanego przy wymianie, także zanim przybędzie
     // pierwsze nowe zdarzenie: migawka dostaje ten numer i urządzenia od razu rozpoznają nową kopię.
     this.seq = Math.max(this.seq, store.replacedAt());
+  }
+
+  /** Zdarzenia dziennika po kolei; numer każdego przeczytanego zostaje numerem serwera, także gdy się nie złożyło. */
+  private *numbered(events: Iterable<StoredEvent>): Generator<StoredEvent> {
+    for (const event of events) {
+      this.seq = event.seq;
+      yield event;
+    }
   }
 
   /**
