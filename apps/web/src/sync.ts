@@ -64,6 +64,8 @@ export interface SyncState {
   pendingCount: number;
   info: ServerInfo | null;
   notice: Notice | null;
+  /** Pamięć urządzenia nie odpowiedziała przy starcie na czas i dalej milczy: biblioteka jest (albo będzie) z serwera. */
+  diskSilent: boolean;
 }
 
 interface Persisted {
@@ -144,6 +146,24 @@ const REFUSED_SENDS = 3;
 /** Jak długo przeładowanie czeka na zapis kolejki na dysku, zanim uzna, że dysk go nie skończy. */
 const SAVED_WAIT_MS = 10_000;
 
+/**
+ * Jak długo start czeka na odczyty z dysku, zanim weźmie bibliotekę z serwera. WebKit potrafi trzymać całą bazę
+ * IndexedDB pod transakcją strony, którą uśpił (na przykład tej, z której autor wyszedł do logowania): odczyty
+ * nowej strony czekają wtedy, aż uśpiona zniknie, czasem wiele minut.
+ */
+const DISK_WAIT_MS = 3000;
+
+/** Prawda, gdy `work` nie skończyło się w czasie `ms`. */
+function lateAfter(work: Promise<void>, ms: number): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(true), ms);
+    void work.then(() => {
+      clearTimeout(timer);
+      resolve(false);
+    });
+  });
+}
+
 export class Sync {
   private base: Library = emptyLibrary();
   private seq = 0;
@@ -172,6 +192,7 @@ export class Sync {
     pendingCount: 0,
     info: null,
     notice: null,
+    diskSilent: false,
   };
   /** Komunikaty: na ekranie jest ostatni, a pod nim czekają te, które mają zostać do zamknięcia. */
   private notices: Notice[] = [];
@@ -231,8 +252,11 @@ export class Sync {
   /** Historia wersji zachowana na urządzeniu, w osobnej bazie obok kolejki: panel historii czyta ją bez sieci. */
   readonly history: KeptHistory;
 
-  constructor(backend: Backend) {
+  private readonly diskWait: number;
+
+  constructor(backend: Backend, diskWait = DISK_WAIT_MS) {
     this.backend = backend;
+    this.diskWait = diskWait;
     this.persist = !backend.demo;
     this.history = new KeptHistory(backend, this.persist ? openDisk() : null);
   }
@@ -253,24 +277,12 @@ export class Sync {
   async start(): Promise<void> {
     if (this.persist) {
       await this.claimTab();
-      const snapshot = await get<Persisted>(SNAPSHOT_KEY).then(
-        (value) => {
-          this.diskAnswered = true;
-          return value;
-        },
-        () => undefined,
-      );
-      if (snapshot) {
-        // Kopia zapisana przez starszą wersję aplikacji może nie mieć nowszych pól biblioteki albo skutków
-        // zdarzeń, których tamta wersja nie znała. Uzupełni je świeża migawka z serwera.
-        this.stale = !("activity" in snapshot.library) || (snapshot.schema ?? 1) < SNAPSHOT_SCHEMA;
-        this.base = { ...emptyLibrary(), ...snapshot.library };
-        this.seq = snapshot.seq;
-      }
-      // Bez blokad kart kolejka jest jedna, wspólna, jak dawniej.
-      if (!this.locks) await this.readShared();
-      await this.adoptLeftovers();
-      if (snapshot) this.publish({ ready: true });
+      // Start czeka na odczyty z dysku, ale z blokadami kart nie bez końca: kolejka tej karty jest nowa i pusta,
+      // a to, co zostało po zamkniętych kartach, i tak bywa przejmowane później, przy działającej aplikacji.
+      // Bez blokad kolejka jest jedna, wspólna: wysyłka przed jej wczytaniem rozdzieliłaby ją z końcówkami.
+      const disk = this.readDisk();
+      if (this.locks && (await lateAfter(disk, this.diskWait))) this.diskIsSilent(disk);
+      else await disk;
       window.addEventListener("pagehide", () => {
         this.leaving = true;
         this.persistNow();
@@ -301,6 +313,52 @@ export class Sync {
         }
       },
     );
+  }
+
+  /**
+   * Odczyty startu: kopia biblioteki, wspólna kolejka i to, co zostało po zamkniętych kartach. Gdy start przestał
+   * na nie czekać, kończą się w tle: kopia z dysku otwiera wtedy aplikację tylko, jeśli serwer jeszcze tego nie zrobił.
+   */
+  private async readDisk(): Promise<void> {
+    const snapshot = await get<Persisted>(SNAPSHOT_KEY).then(
+      (value) => {
+        this.diskAnswered = true;
+        return value;
+      },
+      () => undefined,
+    );
+    const found = snapshot !== undefined && !this.state.ready;
+    if (snapshot && found) {
+      // Kopia zapisana przez starszą wersję aplikacji może nie mieć nowszych pól biblioteki albo skutków
+      // zdarzeń, których tamta wersja nie znała. Uzupełni je świeża migawka z serwera.
+      this.stale = !("activity" in snapshot.library) || (snapshot.schema ?? 1) < SNAPSHOT_SCHEMA;
+      this.base = { ...emptyLibrary(), ...snapshot.library };
+      this.seq = snapshot.seq;
+    }
+    // Bez blokad kart kolejka jest jedna, wspólna, jak dawniej.
+    if (!this.locks) await this.readShared();
+    await this.adoptLeftovers();
+    // Migawka z serwera, która doszła w trakcie tych odczytów, jest nowsza i już otworzyła aplikację.
+    if (found && !this.state.ready) this.publish({ ready: true, needsNetwork: false });
+  }
+
+  /**
+   * Dysk nie odpowiedział na czas. Aplikacja otwiera się z migawki serwera, a zmiany autora, których dysk nie
+   * przyjmie, dopóki milczy, idą od razu także do localStorage (`rescued`). Gdy dysk odpowie, zmiany po zamkniętych
+   * kartach wchodzą do kolejki tak samo jak przy każdym późniejszym przeglądzie.
+   */
+  private diskIsSilent(disk: Promise<void>): void {
+    const notice: Notice = {
+      text: "Pamięć tego urządzenia nie odpowiada, więc biblioteka przyszła z serwera. Zmiany, które czekały tu na wysłanie, wrócą, gdy pamięć odpowie.",
+      sticky: true,
+    };
+    this.rescued = true;
+    this.pushNotice(notice);
+    this.publish({ diskSilent: true });
+    void disk.then(() => {
+      this.removeNotice(notice);
+      this.publish({ diskSilent: false });
+    });
   }
 
   /**
@@ -1224,7 +1282,11 @@ export class Sync {
     if (!this.persist) return;
     // Wymusza końcówkę w localStorage przy tym zapisie, także gdy strona jest jeszcze widoczna.
     this.rescued = true;
-    this.saveQueue();
+    // Kolejka, która leży już na dysku albo właśnie tam idzie, nie dostaje drugiego zapisu: każda jej zmiana sama
+    // go zleca. Transakcja zaczęta przez stronę, którą przeglądarka zaraz uśpi (wyjście do logowania), potrafi
+    // w WebKicie zablokować bazę następnej stronie, więc bez potrzeby żadna tu nie rusza.
+    if (this.queueDirty) this.saveQueue();
+    else this.rescueTail();
     this.saveSnapshot();
   }
 

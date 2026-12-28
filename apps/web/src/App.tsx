@@ -189,7 +189,11 @@ export function App() {
         {state.needsNetwork ? (
           <div className="flex max-w-sm flex-col items-center gap-3">
             <p className="font-serif text-2xl font-semibold">Skryba</p>
-            <Hint>Pierwsze uruchomienie na tym urządzeniu wymaga połączenia z serwerem, żeby pobrać bibliotekę. Potem pisać można także bez sieci.</Hint>
+            <Hint>
+              {state.diskSilent
+                ? "Pamięć tego urządzenia nie odpowiada, a biblioteki nie udało się pobrać z serwera. Aplikacja otworzy się sama, gdy odpowie jedno z nich."
+                : "Pierwsze uruchomienie na tym urządzeniu wymaga połączenia z serwerem, żeby pobrać bibliotekę. Potem pisać można także bez sieci."}
+            </Hint>
             {state.link === "auth" ? (
               <a className="btn-primary" href="/api/login">
                 Zaloguj się ponownie
@@ -201,7 +205,7 @@ export function App() {
             )}
           </div>
         ) : (
-          <Spinner label="Otwieram bibliotekę…" />
+          <Spinner label={state.diskSilent ? "Pamięć urządzenia nie odpowiada, pobieram bibliotekę z serwera…" : "Otwieram bibliotekę…"} />
         )}
       </div>
     );

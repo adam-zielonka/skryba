@@ -312,7 +312,15 @@ Interfejs i komunikaty są po polsku.
   których dysk jeszcze nie ma (`tail`), i te, które z kolejki zeszły, a na dysku jeszcze są
   (`dropped`). `absorb` składa z dysku i z wpisu kolejkę w dawnej kolejności; samego wpisu, bez
   kolejki z dysku, nie wolno wczytać. Każda karta ma własną kolejkę i blokadę Web Locks; kolejkę
-  zamkniętej karty przejmuje inna (`adoptLeftovers`). Start czeka na odczyty z dysku, nigdy na zapis.
+  zamkniętej karty przejmuje inna (`adoptLeftovers`). Start czeka na odczyty z dysku, nigdy na zapis,
+  a z blokadami kart najwyżej `DISK_WAIT_MS`: WebKit trzyma całą bazę IndexedDB pod transakcją strony, którą
+  uśpił (tej, z której autor wyszedł do logowania), i odczyty nowej strony nie kończą się wtedy błędem, tylko
+  czekają, czasem wiele minut. Po tym czasie aplikacja otwiera się z migawki serwera (`diskIsSilent`, komunikat,
+  `SyncState.diskSilent`), każda zmiana idzie także do `localStorage`, a odczyty kończą się w tle: kopia z dysku
+  otwiera aplikację tylko, gdy serwer jeszcze tego nie zrobił, a zmiany po zamkniętych kartach wchodzą jak przy
+  każdym późniejszym przeglądzie. Z tego samego powodu strona schodząca z ekranu (`persistNow`) nie zaczyna
+  zapisu kolejki, która się nie zmieniła: każda zmiana kolejki sama zleca zapis, więc nowe miejsce, które ją
+  zmienia, też woła `saveQueue`.
   W przeglądarce bez blokad kolejka jest jedna, wspólna, a końcówki zamkniętych kart należą do niej.
   Wysyłka między wczytaniem kolejki a jej końcówkami zabrałaby autozapis, który końcówka unieważnia,
   więc po starcie nie ma między nimi czekania na dysk. Przy samym starcie jest (kolejka, lista kluczy,

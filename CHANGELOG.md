@@ -14,6 +14,18 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.33.1 — 2026-12-28
+
+### Poprawione
+
+- **Biblioteka nie otwiera się długo po ponownym zalogowaniu.** Na iPhonie po powrocie ze strony logowania aplikacja
+  potrafiła stać na „Otwieram bibliotekę…” nawet wiele minut. Czekała na pamięć urządzenia, którą przeglądarka
+  trzymała jeszcze dla uśpionej strony sprzed logowania. Teraz strona schodząca z ekranu nie zaczyna zapisu, gdy
+  nie ma czego zapisać, więc tej blokady zwykle w ogóle nie będzie, a gdyby pamięć urządzenia mimo to milczała,
+  aplikacja po trzech sekundach bierze bibliotekę z serwera i otwiera się. Mówi o tym komunikatem: zmiany, które
+  czekały na urządzeniu na wysłanie, wracają same, gdy pamięć odpowie, a to, co piszesz w tym czasie, wychodzi
+  na serwer jak zwykle.
+
 ## 0.33.0 — 2026-12-28
 
 ### Nowe
