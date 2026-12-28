@@ -110,7 +110,7 @@ Wszystkie zmienne z opisem są w [.env.example](.env.example). Najważniejsze:
 | `OPENAI_API_KEY` | Klucz API OpenAI: dodaje do wyboru modele GPT. Działa obok klucza Anthropic albo zamiast niego. |
 | `SKRYBA_CLAUDE_CMD`, `SKRYBA_CODEX_CMD` | Ścieżki narzędzi Claude Code i Codex, przez które zadania idą w ramach subskrypcji zamiast klucza. Potrzebne, gdy poleceń `claude` i `codex` nie ma w `PATH` usługi. |
 | `SKRYBA_MODEL` | Model, gdy autor nie wybrał innego w ustawieniach aplikacji (domyślnie `claude-opus-5-6`, a gdy połączone jest tylko OpenAI: `gpt-6.2-sol`). |
-| `SKRYBA_AUTHOR_NOTE` | Kilka zdań o Tobie i Twoim pisaniu, dołączanych do próśb do modelu. |
+| `SKRYBA_AUTHOR_NOTE` | Kilka zdań o Tobie i Twoim pisaniu, dołączanych do próśb do modelu. Zdania wpisane w aplikacji (Ustawienia → AI i dyktowanie) zastępują te stąd. |
 | `SKRYBA_WHISPER_CMD` | Polecenie przepisujące nagrania; `{file}` to ścieżka pliku, tekst na standardowe wyjście. |
 | `SKRYBA_PUBLIC_HOST` | Adres, pod którym otwierasz aplikację. Potrzebny tylko wtedy, gdy pośrednik przed serwerem podmienia nagłówek `Host`. |
 
@@ -188,6 +188,10 @@ pnpm run export --data /var/lib/skryba --out ~/kopia-tekstow
 # wtedy, gdy coś się zmieniło, a --push wysyła je dalej. Skrypt nie zna i nie zapisuje haseł.
 pnpm run export:git --data /var/lib/skryba --repo ~/kopia-tekstow --push
 ```
+
+Kopię w repozytorium Git serwer robi też sam, bez terminala: Ustawienia → Kopie ustawiają, jak często,
+i dokąd ją wysyłać. Tam też widać stan kopii zapasowej całego katalogu danych, jeśli program, który ją
+robi, zostawia w nim plik `backup-status.json` (opis pól w `CHANGELOG.md` przy wersji 0.33.0).
 
 Eksport całego Dziennika Apple nie zapisuje, do którego dziennika należał wpis,
 więc wszystkie trafiają do jednego. Podział odtworzysz na dwa sposoby: w aplikacji

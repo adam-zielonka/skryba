@@ -1,6 +1,6 @@
 ---
 name: skryba-live-check
-description: Run the built Skryba server on an empty temporary library and drive the real web app in a headless browser - two devices syncing, work without network across a page reload, two tabs of one browser, a foreign page being refused, a proxy that rewrites Host, the history of a text read and restored without network, the disk-space report, and a device moving from the previous release to the new one with unsent changes. Use before a release that touches how changes travel or are kept on the device (apps/web/src/sync.ts, lib/kept.ts, backend/remote.ts, the service worker settings, apps/server/src/http.ts, live.ts, engine.ts or lock.ts), and when asked whether sync, offline work, an upgrade or the same-origin rule really work in a browser. Not a replacement for the test suite, for the visual check of the demo build, or for the rehearsal on a copy of production data before a deploy.
+description: Run the built Skryba server on an empty temporary library and drive the real web app in a headless browser - two devices syncing, work without network across a page reload, two tabs of one browser, a foreign page being refused, a proxy that rewrites Host, the history of a text read and restored without network, the disk-space report, the copy into a Git repository made by the server, and a device moving from the previous release to the new one with unsent changes. Use before a release that touches how changes travel or are kept on the device (apps/web/src/sync.ts, lib/kept.ts, backend/remote.ts, the service worker settings, apps/server/src/http.ts, live.ts, engine.ts or lock.ts), and when asked whether sync, offline work, an upgrade or the same-origin rule really work in a browser. Not a replacement for the test suite, for the visual check of the demo build, or for the rehearsal on a copy of production data before a deploy.
 ---
 
 # Trying the real server with a real browser
@@ -75,6 +75,19 @@ after a failure.
    same numbers together with what this browser reports for the device
    (`navigator.storage.estimate()`), and „Odśwież” asks again without adding
    anything to the log.
+
+8. Copies: `GET /api/server` reports the version of the build, and with no
+   repository yet Ustawienia → Kopie makes the first copy on „Zrób kopię
+   teraz”. The script then reads the repository in the trial data directory
+   with its own `git`: one commit with the texts as files, no commit for a
+   copy without changes, a second commit after a text is revised. The schedule
+   is saved in the data directory, an address that is not SSH and a push
+   without a key are refused, the private key stays a 0600 file the answers
+   never contain, a request from a foreign origin changes nothing, a
+   `backup-status.json` planted in the data directory shows up as a late
+   backup, and Ustawienia → Serwer shows the version and the data directory.
+   Nothing is pushed anywhere: sending to a real remote is covered only by the
+   server tests, with a stand-in for `ssh`.
 
 When a scenario here changes meaning (a renamed button, a new notice text),
 update the script in the same change; it finds elements by their Polish labels.

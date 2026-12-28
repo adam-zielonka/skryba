@@ -15,6 +15,9 @@
  * ich i nie zmienia ustawień repozytorium: wysyłka działa tylko z dostępem, który użytkownik uruchamiający
  * skrypt już ma (na przykład klucz SSH tylko do tego repozytorium), a pierwszą wysyłkę, która wiąże gałąź
  * z serwerem, robi człowiek. Może działać przy włączonym serwerze Skryby (tylko czyta bibliotekę).
+ *
+ * Ten sam skrypt, zbudowany obok serwera (`dist/export-git.mjs`), uruchamia też sam serwer, gdy autor włączy kopię
+ * w Ustawieniach (`src/copies.ts`): repozytorium, adres i klucz ustawia wtedy serwer, a skrypt robi to, co tutaj.
  */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -131,7 +134,9 @@ function manifest(): string[] {
 }
 
 const before = manifest();
-const exported = spawnSync(process.execPath, [...process.execArgv, path.join(import.meta.dirname, "export.ts"), "--data", dataDir, "--out", repoDir], { stdio: ["ignore", "inherit", "inherit"] });
+// Eksport leży obok tego skryptu w tej samej postaci: w źródłach `export.ts`, w wydaniu zbudowany `export.mjs`.
+const exporter = path.join(import.meta.dirname, `export${path.extname(import.meta.filename)}`);
+const exported = spawnSync(process.execPath, [...process.execArgv, exporter, "--data", dataDir, "--out", repoDir], { stdio: ["ignore", "inherit", "inherit"] });
 if (exported.error || exported.status !== 0) fail("Eksport się nie powiódł; w historii repozytorium niczego nie zapisano.");
 /** Wszystko, co eksport mógł zapisać albo usunąć: jego pliki z tego i z poprzedniego razu oraz sam spis. */
 const own = new Set([MANIFEST, ...before, ...manifest()]);

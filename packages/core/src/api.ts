@@ -24,8 +24,103 @@ export interface ServerInfo {
     providers?: readonly AiProvider[];
     /** Którędy idą zadania do każdej z połączonych firm: kluczem API czy przez subskrypcję. Starszy serwer zna tylko klucze. */
     channels?: Partial<Record<AiProvider, AiChannel>>;
+    /** Zdania o autorze z konfiguracji serwera: idą z prośbami, dopóki autor nie wpisze własnych (`AiPrefs.note`). */
+    note?: string;
   };
   transcription: { available: boolean; engine: string };
+}
+
+/**
+ * Stan samego serwera, dla Ustawień: co działa, od kiedy i co ustawia się poza aplikacją. Wyłącznie do czytania.
+ * Sekretów tu nie ma: logowanie i adresy ustawia plik środowiska serwera, a aplikacja mówi tylko, jakie są.
+ */
+export interface ServerStatus {
+  version: string;
+  /** Chwila startu procesu serwera. */
+  startedAt: string;
+  /** Wersja Node, na której działa serwer. */
+  runtime: string;
+  /** Numer ostatniego zdarzenia w dzienniku. */
+  seq: number;
+  /** Ile urządzeń ma teraz otwarty kanał na żywo. */
+  devices: number;
+  /** `off` to tryb lokalny bez logowania (tylko przy nasłuchu na localhost). */
+  auth: "cloudflare-access" | "off";
+  /** Adresy z `SKRYBA_PUBLIC_HOST`; pusta lista znaczy, że serwer zna swój adres z nagłówków pośrednika. */
+  hosts: string[];
+  dataDir: string;
+  /** Konto systemowe, na którym działa serwer, o ile system je podaje. */
+  account?: string;
+  /** Czy model domyślny podano wprost (`SKRYBA_MODEL`), czy idzie za połączonym dostawcą. */
+  model: { id: string; set: boolean };
+  /** Czy serwer ma polecenie przepisujące nagrania (`SKRYBA_WHISPER_CMD`). */
+  transcription: boolean;
+}
+
+/** Jak często serwer sam robi kopię biblioteki w repozytorium Git: wcale, co godzinę albo raz na dobę, nocą. */
+export type GitCopySchedule = "off" | "hourly" | "daily";
+export const GIT_COPY_SCHEDULES: readonly GitCopySchedule[] = ["off", "hourly", "daily"];
+
+/**
+ * Kopia biblioteki w repozytorium Git, które serwer prowadzi w swoim katalogu danych (`apps/server/src/copies.ts`).
+ * Klucza prywatnego serwer nie oddaje: `publicKey` to jego publiczna połowa, do wpisania w ustawieniach repozytorium.
+ */
+export interface GitCopyStatus {
+  /** Dlaczego ten serwer kopii nie poprowadzi (brak programu git albo skryptu kopii); bez pola może. */
+  unavailable?: string;
+  schedule: GitCopySchedule;
+  /** Adres repozytorium poza serwerem i to, czy kopia ma tam wychodzić po każdym uruchomieniu. */
+  remote: string | null;
+  push: boolean;
+  publicKey: string | null;
+  /** Klucze serwera repozytorium zapamiętane przy pierwszym połączeniu, do porównania z tym, co podaje jego właściciel. */
+  hostKeys: string[];
+  running: boolean;
+  /** Ostatnie uruchomienie: kiedy, czy się udało i co powiedział skrypt kopii. */
+  last?: { at: string; ok: boolean; message: string };
+  /** Najnowszy wpis historii repozytorium i liczba wszystkich. */
+  commit?: { id: string; at: string; subject: string };
+  commits: number;
+  /** Ile wpisów nie wyszło jeszcze poza serwer; `null`, gdy nie ma dokąd. */
+  unsent: number | null;
+  /** Ostatnia udana wysyłka. */
+  sentAt?: string;
+  /** Kiedy serwer zrobi następną kopię sam; bez pola nie zrobi. */
+  next?: string;
+}
+
+/** Zmiana ustawień kopii w Gicie: pole pominięte zostaje, jakie było, a `remote: null` zdejmuje adres. */
+export interface GitCopyChange {
+  schedule?: GitCopySchedule;
+  remote?: string | null;
+  push?: boolean;
+}
+
+/**
+ * Kopia zapasowa katalogu danych, którą robi program poza Skrybą. Skryba jej nie prowadzi: czyta stan, który ten
+ * program zostawia w pliku `backup-status.json` w katalogu danych, i dolicza, ile zdarzeń przybyło od kopii.
+ */
+export interface BackupStatus {
+  /** Dokąd idzie kopia, słowami tego, kto ją ustawił. */
+  name: string;
+  /** Ostatnia udana kopia: kiedy, do którego zdarzenia dziennika, ile zajmuje i ile ma załączników. */
+  at?: string;
+  seq?: number;
+  bytes?: number;
+  attachments?: number;
+  /** Ile ostatnich kopii program przechowuje. */
+  kept?: number;
+  /** Co ile godzin kopia ma powstawać; po dwóch takich okresach bez kopii aplikacja mówi, że się spóźnia. */
+  everyHours?: number;
+  /** Ostatnia próba, jeśli się nie udała. */
+  failed?: { at: string; reason?: string };
+  /** Ile zdarzeń przybyło w dzienniku od tej kopii (liczy serwer). */
+  behind?: number;
+}
+
+export interface CopiesReport {
+  git: GitCopyStatus;
+  backups: BackupStatus[];
 }
 
 /** Logowanie subskrypcji w toku albo powód, dla którego ostatnie się nie udało. */

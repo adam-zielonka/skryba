@@ -16,9 +16,12 @@ import {
   type AiProviderChange,
   type AiProvidersReport,
   type AnyDraftEvent,
+  type CopiesReport,
+  type GitCopyChange,
   type RevisionList,
   type RevisionText,
   type ServerInfo,
+  type ServerStatus,
   type Snapshot,
   type StorageReport,
   type Work,
@@ -34,6 +37,7 @@ import type { Ai } from "./ai.ts";
 import { AiError } from "./ai.ts";
 import type { Verifier } from "./auth.ts";
 import type { CaptureProcessor } from "./captures.ts";
+import { type Copies, CopyError } from "./copies.ts";
 import type { Engine } from "./engine.ts";
 import { askLibrary } from "./library.ts";
 import { type Providers, keyShaped } from "./providers.ts";
@@ -215,6 +219,10 @@ export interface AppDeps {
   /** Połączenia z dostawcami modeli ustawiane w aplikacji; bez nich serwer zna tylko klucze ze zmiennych. */
   providers?: Providers;
   captures: CaptureProcessor;
+  /** Kopie biblioteki, które serwer prowadzi albo o których wie; bez nich Ustawienia mówią, że serwer ich nie podaje. */
+  copies?: Copies;
+  /** Stan samego serwera dla Ustawień: wersja, czas pracy i to, co ustawia plik środowiska. */
+  status?: () => ServerStatus;
   verify: Verifier;
   webDir: string | null;
   /** Adresy, pod którymi przeglądarka widzi aplikację, gdy nie mówi tego nagłówek Host (SKRYBA_PUBLIC_HOST). */
@@ -224,7 +232,7 @@ export interface AppDeps {
 type Env = { Variables: { user: string } };
 
 export function createApp(deps: AppDeps): Hono<Env> {
-  const { engine, store, ai, providers, captures, verify, webDir, publicHosts = [] } = deps;
+  const { engine, store, ai, providers, captures, copies, status, verify, webDir, publicHosts = [] } = deps;
   const app = new Hono<Env>();
   /** Indeks do pytań o całą bibliotekę; powstaje przy pierwszym pytaniu i dogania zmiany przy kolejnych. */
   const searchIndex = new SearchIndex();
@@ -256,7 +264,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
   app.use("/api/*", (c, next) => (c.req.path === "/api/blobs" ? blobLimit(c, next) : jsonLimit(c, next)));
 
   app.onError((error, c) => {
-    if (error instanceof AiError || error instanceof RequestError) return c.json({ error: error.message }, error.status as 400);
+    if (error instanceof AiError || error instanceof RequestError || error instanceof CopyError) return c.json({ error: error.message }, error.status as 400);
     console.error(error);
     return c.json({ error: "Błąd serwera." }, 500);
   });
@@ -265,7 +273,7 @@ export function createApp(deps: AppDeps): Hono<Env> {
     providers?.refresh();
     const info: ServerInfo = {
       user: c.get("user"),
-      ai: { available: ai.available, model: ai.model, providers: ai.providers, channels: ai.channels },
+      ai: { available: ai.available, model: ai.model, providers: ai.providers, channels: ai.channels, note: ai.authorNote },
       transcription: {
         available: captures.transcriptionAvailable,
         engine: captures.transcriptionAvailable ? "Whisper na serwerze" : "brak",
@@ -279,6 +287,42 @@ export function createApp(deps: AppDeps): Hono<Env> {
   // Zajętość dysku: same liczby, do czytania. Niczego nie usuwa i nie czyta treści dziennika (`storage.ts`).
   const storage = storageReporter(engine, store);
   app.get("/api/storage", (c) => c.json(storage() satisfies StorageReport));
+
+  // Stan serwera: do czytania. Niczego stąd nie da się zmienić; logowanie i adresy zostają w pliku środowiska.
+  app.get("/api/server", (c) => {
+    if (!status) throw new RequestError("Ten serwer nie podaje swojego stanu.", 404);
+    return c.json(status() satisfies ServerStatus);
+  });
+
+  // Kopie biblioteki. Zmiany przechodzą tę samą kontrolę adresu co reszta (`sameOrigin` wyżej): adres repozytorium
+  // podsunięty przez cudzą stronę wysłałby tam wszystkie teksty autora. Klucza prywatnego nie oddaje żadna odpowiedź.
+  const kept = (): Copies => {
+    if (!copies) throw new RequestError("Ten serwer nie prowadzi kopii biblioteki.", 404);
+    return copies;
+  };
+  app.get("/api/copies", async (c) => c.json((await kept().report()) satisfies CopiesReport));
+
+  app.put("/api/copies/git", async (c) => {
+    const body = await jsonBody(c);
+    const change: GitCopyChange = {};
+    if (body.schedule !== undefined) change.schedule = body.schedule as GitCopyChange["schedule"];
+    if (body.remote !== undefined) change.remote = body.remote as GitCopyChange["remote"];
+    if (body.push !== undefined) change.push = body.push as GitCopyChange["push"];
+    await kept().change(change);
+    return c.json((await kept().report()) satisfies CopiesReport);
+  });
+
+  // Kopia trwa dłużej niż jedno pytanie (wysyłka potrafi czekać na sieć), więc odpowiedź mówi tylko, że ruszyła;
+  // aplikacja pyta o stan, dopóki `running`.
+  app.post("/api/copies/git/run", async (c) => {
+    void kept().run();
+    return c.json((await kept().report()) satisfies CopiesReport);
+  });
+
+  app.post("/api/copies/git/key", async (c) => {
+    await kept().newKey();
+    return c.json((await kept().report()) satisfies CopiesReport);
+  });
 
   app.post("/api/events", async (c) => {
     const list = (await jsonBody(c)).events;

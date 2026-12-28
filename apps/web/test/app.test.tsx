@@ -580,7 +580,7 @@ test("ustawienia: sekcje w oknie nad widokiem, wyszukiwarka i informacje o proje
   // pod oknem zostaje widok, z którego przyszedł autor
   expect(host.querySelector("h1")?.textContent).toContain("Sennik");
   const nav = [...(dialog()?.querySelectorAll('nav[aria-label="Sekcje ustawień"] a') ?? [])].map((a) => a.textContent?.trim());
-  expect(nav).toEqual(["Wygląd", "Pisanie", "To urządzenie", "Biblioteka", "AI i dyktowanie", "Kosz", "O projekcie"]);
+  expect(nav).toEqual(["Wygląd", "Pisanie", "To urządzenie", "Biblioteka", "Kopie", "AI i dyktowanie", "Kosz", "Serwer", "O projekcie"]);
 
   const found = async (query: string) => {
     await type(dialog()?.querySelector('input[aria-label="Szukaj w ustawieniach"]'), query);
@@ -604,7 +604,9 @@ test("ustawienia: sekcje w oknie nad widokiem, wyszukiwarka i informacje o proje
   expect(group("Prywatność")?.textContent).toMatch(/Serwer.*Dostawca AI.*Narzędzia AI.*Zdjęcia i nagrania.*Wyszukiwanie/s);
   expect(group("Prywatność")?.textContent).toContain("pytanie do tekstu");
   expect(group("Prywatność")?.textContent).toContain("początki wcześniej odłożonych zapisków");
-  expect(group("Prywatność")?.textContent).toContain("kilka zdań o autorze z konfiguracji serwera");
+  expect(group("Prywatność")?.textContent).toContain("kilka zdań o autorze: te, które wpiszesz w „AI i dyktowanie”, a bez nich te z konfiguracji serwera");
+  // wysyłka kopii poza serwer to też miejsce, do którego trafiają teksty
+  expect(group("Prywatność")?.textContent).toContain("wszystkie teksty poza koszem wychodzą tam otwartym tekstem");
   // dopytanie i propozycja opisu niosą więcej niż samo pytanie albo sam tekst, i notka mówi co
   expect(group("Prywatność")?.textContent).toContain("Dopytanie niesie też wcześniejsze pytania i odpowiedzi z tej samej rozmowy.");
   expect(group("Prywatność")?.textContent).toContain("fragmenty, na które wskazała poprzednia odpowiedź");

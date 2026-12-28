@@ -127,3 +127,21 @@ test("podpowiedź przy dopisywaniu modelu mówi, czemu się nie da", () => {
   const full: AiPrefs = { custom: Array.from({ length: MAX_CUSTOM_MODELS }, (_, index) => ({ id: `model-${index}` })) };
   assert.match(customModelError("jeszcze-jeden", full) ?? "", /najwyżej 12/);
 });
+
+test("zdania o autorze: własne pole ustawień, które nie rusza wyboru modelu i daje się zdjąć", () => {
+  const note = (authorNote: unknown): AnyDraftEvent => ({ id: `o${++n}`, at: "2026-03-03T10:00:00.000Z", device: "Telefon", type: "prefs.set", payload: { authorNote } }) as AnyDraftEvent;
+  let lib = fold(emptyLibrary(), set({ all: { model: "claude-haiku-5-5" } }));
+  lib = fold(lib, note("  Autorka pisze reportaże\n\ni krótkie opowiadania.  "));
+  assert.equal(lib.prefs.authorNote, "Autorka pisze reportaże i krótkie opowiadania.", "jeden akapit, bez odstępów na brzegach");
+  assert.deepEqual(lib.prefs.ai, { all: { model: "claude-haiku-5-5" } }, "wybór modelu zostaje");
+  // Zmiana modelu z urządzenia, które o zdaniach nie wie, ich nie zdejmuje.
+  lib = fold(lib, set({ all: { model: "claude-fable-5-2" } }));
+  assert.equal(lib.prefs.authorNote, "Autorka pisze reportaże i krótkie opowiadania.");
+  for (const empty of [null, "", "   \n "]) {
+    const cleared = fold(lib, note(empty));
+    assert.ok(!("authorNote" in cleared.prefs), "pusty napis i null wracają do zdań serwera");
+  }
+  assert.match(validate(lib, note("a".repeat(601)), true) ?? "", /najwyżej 600 znaków/);
+  assert.match(validate(lib, note(7), true) ?? "", /najwyżej 600 znaków/);
+  assert.equal(validate(lib, note("a".repeat(600)), true), null);
+});

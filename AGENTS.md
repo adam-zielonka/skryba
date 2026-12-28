@@ -854,6 +854,35 @@ Interfejs i komunikaty są po polsku.
   20 s nie wystarcza, a zwykle kończą się w kilka sekund.
 - Kolory serii na wykresach (`--chart-*`, `--heat-*` w `styles.css`) są sprawdzone pod
   kątem rozróżnialności przy daltonizmie w obu motywach; zmieniając je, sprawdź ponownie.
+- Kopie w Ustawieniach (`apps/server/src/copies.ts`, `views/SettingsCopies.tsx`, zdania w `lib/copies.ts`, kształty
+  w `packages/core/src/api.ts`). Kopię w repozytorium Git serwer robi, uruchamiając jako osobny proces ten sam
+  skrypt co terminal (`export-git.ts`; wydanie niesie go jako `dist/export-git.mjs` obok `export.mjs`, a `copyScript`
+  wybiera plik zbudowany albo źródłowy): jego gwarancje zostają w jednym miejscu, a Git, który utknął, nie zatrzymuje
+  serwera. Wszystko leży w `git-copy` katalogu danych (repozytorium, `settings.json`, `state.json`, klucz w trybie
+  0600, `known_hosts`), nigdy w dzienniku zdarzeń: dziennik idzie na każde urządzenie i do kopii biblioteki.
+  Serwer klucza prywatnego nie oddaje, tylko publiczną połowę. Adres to wyłącznie SSH (`remoteError`; adres bywa
+  poleceniem dla Gita, więc lista dozwolonych postaci jest ścisła, a `GIT_ALLOW_PROTOCOL` zostawia sam `ssh`).
+  Git i SSH nie czytają ustawień konta ani otoczenia serwera (`GIT_CONFIG_GLOBAL=/dev/null`, `-F /dev/null`, bez
+  zmiennych `SKRYBA_*`, kluczy API i agenta SSH), a `GIT_CEILING_DIRECTORIES` nie pozwala wziąć za repozytorium
+  kopii tego, w którym leży katalog danych (praca z checkoutu). Klucz serwera repozytorium jest przyjmowany przy
+  pierwszym połączeniu (`accept-new`) i pokazywany autorowi; zapisanie adresu kasuje zapamiętane klucze. Jedna kopia
+  naraz (`run` odmawia 409, zmiana ustawień w trakcie też), harmonogram `off | hourly | daily` liczy zegar
+  w procesie serwera co minutę (`tick`: dobowa po 3:00 czasu serwera, nieudana ponawiana po godzinie), a stan
+  ostatniej kopii przeżywa restart. Nowe wejścia sprawdza `sameOrigin` jak każde, które coś zmienia.
+- Stanu kopii zapasowej serwer nie wytwarza: `readBackups` czyta `backup-status.json` z katalogu danych, plik
+  programu, który kopię robi (obiekt albo lista, najwyżej osiem pozycji, każde pole poza `name` opcjonalne), i dokłada
+  `behind`, czyli ile zdarzeń przybyło od numeru w kopii. Zły albo brakujący plik znaczy „serwer o kopii nie wie”,
+  nigdy błąd. Poziomy (`backupLevel`: aktualna, spóźniona po dwóch opuszczonych terminach, nieudana, gdy ostatnia
+  próba jest nowsza niż ostatnia udana) liczy urządzenie i mówi o nich słowami, nie samym kolorem.
+- Sekcja „Serwer” (`views/SettingsServer.tsx`, `GET /api/server`, `ServerStatus`) tylko czyta: wersję
+  (`apps/server/src/version.ts`), start, numer zdarzenia, liczbę kanałów na żywo, tryb logowania i to, co zostaje
+  w pliku środowiska. Logowania, adresu, katalogu danych i polecenia przepisywania nagrań nie da się ustawiać
+  z aplikacji celowo: błąd w nich odcina autora od aplikacji, którą miałby go naprawić. Wartości zmiennych
+  z sekretami to wejście nie oddaje; nowe pole dopisuj tylko wtedy, gdy nie jest sekretem.
+- Zdania o autorze to pole `authorNote` w `prefs.set` (`cleanAuthorNote`, najwyżej `MAX_AUTHOR_NOTE` znaków, jeden
+  akapit), osobne od `ai`: `ai` zapisuje się w całości, więc starsza aplikacja, zmieniając model, zdjęłaby zdania
+  trzymane w nim. `Ai.author` bierze zdania z biblioteki, a bez nich `SKRYBA_AUTHOR_NOTE`; zastrzeżenie o głosie
+  autora (`VOICE`) dochodzi zawsze. Zdania serwera aplikacja zna z `info.ai.note` i pokazuje pod polem, nie w nim.
 
 ## Zasady
 
@@ -877,8 +906,9 @@ Interfejs i komunikaty są po polsku.
   `git push` tylko z `--push`. Zmienne, które wskazują Gitowi inne repozytorium (`GIT_DIR` i pokrewne), zdejmuje
   z otoczenia, a repozytorium z kodem Skryby odmawia. Test (`apps/server/test/export-git.test.ts`) trzyma Gita
   w katalogu tymczasowym (`cleanEnv`: bez ustawień użytkownika, z `GIT_CEILING_DIRECTORIES`) i nigdy nie wskazuje
-  prawdziwego repozytorium, także po to, żeby sprawdzić odmowę. Włączenie kopii i zegara to decyzja właściciela
-  (skill `skryba-deploy`).
+  prawdziwego repozytorium, także po to, żeby sprawdzić odmowę. Ten sam skrypt uruchamia serwer, gdy autor włączy
+  kopię w Ustawienia → Kopie (`copies.ts`), więc jego wyjście czyta też aplikacja: zmieniając zdania, które wypisuje,
+  sprawdź `Copies.run`. Zegar systemd poza aplikacją to dalej decyzja właściciela (skill `skryba-deploy`).
 - Ciasteczko logowania przeglądarka dołącza także cudzej stronie, więc żądania zmieniające dane
   i kanał na żywo (`apps/server/src/live.ts`) przechodzą tylko z adresu samej aplikacji
   (`sameOrigin` w `apps/server/src/http.ts`; adres za pośrednikiem podaje `SKRYBA_PUBLIC_HOST`).

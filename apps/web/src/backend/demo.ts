@@ -9,6 +9,8 @@ import {
   type AiProvidersReport,
   type AnyDraftEvent,
   type CoherenceResult,
+  type CopiesReport,
+  type GitCopySchedule,
   type Library,
   type RevisionMeta,
   SearchIndex,
@@ -888,6 +890,96 @@ export function createDemoBackend(): Backend {
   };
   const connectedProviders = () => AI_PROVIDERS.filter((provider) => channelOf(provider) !== null);
 
+  // Kopie na niby, w pamięci karty: kopia w Gicie włączona i wysyłana, ostatnia z dzisiejszej nocy, a obok kopia
+  // zapasowa serwera, też nocna. „Zrób kopię teraz” liczy teksty zmienione tutaj od poprzedniej. Niczego nie wysyła:
+  // adres i klucz są zmyślone, a klucz jest tylko napisem.
+  const lastNight = (minute: number): string => {
+    const night = new Date();
+    night.setHours(3, minute, 0, 0);
+    if (night.getTime() > Date.now()) night.setDate(night.getDate() - 1);
+    return night.toISOString();
+  };
+  const dayOf = (iso: string): string => {
+    const date = new Date(iso);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  };
+  const filesChanged = (n: number): string => {
+    const units = n % 10;
+    const tens = n % 100;
+    return `${n} ${n === 1 ? "zmieniony plik" : units >= 2 && units <= 4 && !(tens >= 12 && tens <= 14) ? "zmienione pliki" : "zmienionych plików"}`;
+  };
+  const DEMO_KEYS = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPokazowyKluczSkrybyKtoryNigdzieNieDziala0001 skryba-kopia", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDrugiPokazowyKluczSkrybyTezNigdzieNieDziala2 skryba-kopia"];
+  const copyAt = lastNight(4);
+  const copied: { schedule: GitCopySchedule; remote: string | null; push: boolean; key: number | null; running: boolean; last: { at: string; ok: boolean; message: string }; commit: { id: string; at: string; subject: string }; commits: number; unsent: number; sentAt: string; mark: number | null } = {
+    schedule: "daily",
+    remote: "git@git.example.org:autorka/kopia-skryby.git",
+    push: true,
+    key: 0,
+    running: false,
+    last: { at: copyAt, ok: true, message: `Zapisano 46 tekstów; usunięto 0 nieaktualnych plików.\nZapisano w historii repozytorium (4f1c2ab): Kopia biblioteki Skryby z ${dayOf(copyAt)}: 3 zmienione pliki.\nWysłano repozytorium na serwer (git push).` },
+    commit: { id: "4f1c2ab09d3e", at: copyAt, subject: `Kopia biblioteki Skryby z ${dayOf(copyAt)}: 3 zmienione pliki` },
+    commits: 212,
+    unsent: 0,
+    sentAt: copyAt,
+    // Od którego zdarzenia liczą się zmiany do następnej kopii: od pierwszego spojrzenia na kopie, nie od początku biblioteki.
+    mark: null,
+  };
+  const backupAt = lastNight(13);
+  let backupMark: number | null = null;
+  const nextCopy = (): string | null => {
+    if (copied.schedule === "off") return null;
+    const at = new Date(copied.last.at);
+    if (copied.schedule === "hourly") return new Date(Math.max(at.getTime() + 3_600_000, Date.now())).toISOString();
+    const night = new Date(at);
+    night.setHours(3, 0, 0, 0);
+    if (night.getTime() <= at.getTime()) night.setDate(night.getDate() + 1);
+    return new Date(Math.max(night.getTime(), Date.now())).toISOString();
+  };
+  const copiesReport = (): CopiesReport => {
+    backupMark ??= log.length;
+    copied.mark ??= log.length;
+    const next = nextCopy();
+    return {
+      git: {
+        schedule: copied.schedule,
+        remote: copied.remote,
+        push: copied.push && copied.remote !== null,
+        publicKey: copied.key === null ? null : (DEMO_KEYS[copied.key % DEMO_KEYS.length] ?? null),
+        hostKeys: copied.remote ? ["git.example.org · ED25519 · SHA256:PrzykladowyOdciskKluczaSerweraRepozytorium0abc"] : [],
+        running: copied.running,
+        last: copied.last,
+        commit: copied.commit,
+        commits: copied.commits,
+        unsent: copied.remote === null ? null : copied.unsent,
+        sentAt: copied.sentAt,
+        ...(next ? { next } : {}),
+      },
+      backups: [{ name: "Dysk w chmurze", at: backupAt, seq: 18_400 + backupMark, bytes: 812 * 1024 * 1024, attachments: 323, kept: 14, everyHours: 24, behind: log.length - backupMark }],
+    };
+  };
+  const finishCopy = () => {
+    const at = new Date().toISOString();
+    const changed = new Set(log.slice(copied.mark ?? log.length).flatMap((event) => (event.type.startsWith("work.") && "workId" in event.payload ? [event.payload.workId] : []))).size;
+    const texts = Object.values(library.works).filter((work) => !work.trashed).length;
+    const lines = [`Zapisano ${texts} tekstów; usunięto 0 nieaktualnych plików.`];
+    if (changed > 0) {
+      const subject = `Kopia biblioteki Skryby z ${dayOf(at)}: ${filesChanged(changed)}`;
+      const id = newId().replace(/[^0-9a-f]/gi, "").padEnd(12, "0").slice(0, 12).toLowerCase();
+      copied.commit = { id, at, subject };
+      copied.commits += 1;
+      copied.unsent += 1;
+      lines.push(`Zapisano w historii repozytorium (${id.slice(0, 7)}): ${subject}.`);
+    } else lines.push("Bez zmian od poprzedniej kopii: historia repozytorium nie dostała nowego wpisu.");
+    if (copied.push && copied.remote !== null) {
+      copied.unsent = 0;
+      copied.sentAt = at;
+      lines.push("Wysłano repozytorium na serwer (git push).");
+    }
+    copied.last = { at, ok: true, message: lines.join("\n") };
+    copied.mark = log.length;
+    copied.running = false;
+  };
+
   return {
     demo: true,
     info: async () => {
@@ -899,6 +991,7 @@ export function createDemoBackend(): Backend {
           model: AI_PROVIDER_META[providers[0] ?? "anthropic"].defaultModel,
           providers,
           channels: Object.fromEntries(providers.map((provider) => [provider, channelOf(provider)])),
+          note: "Autor pisze po polsku: prozę, krótkie formy, szkice pomysłów i dziennik. Zdarzają mu się błędy ortograficzne i interpunkcyjne i chce je poprawiać.",
         },
         transcription: { available: true, engine: "przykładowe" },
       };
@@ -1050,6 +1143,72 @@ export function createDemoBackend(): Backend {
         }
       }
       throw new Error("Nie ma takiej wersji.");
+    },
+
+    // Serwer na niby: wersja pokazowa nie ma żadnego, więc pokazuje taki, jaki zwykle stoi za Skrybą.
+    async serverStatus() {
+      needServer();
+      await delay(200);
+      const providers = connectedProviders();
+      return {
+        version: __PROJECT__.version,
+        startedAt: new Date(Date.now() - 9 * 24 * 3_600_000 - 5 * 3_600_000).toISOString(),
+        runtime: "24.11.1",
+        seq: 18_400 + log.length,
+        devices: 1,
+        auth: "cloudflare-access",
+        hosts: [],
+        dataDir: "/var/lib/skryba",
+        account: "skryba",
+        model: { id: AI_PROVIDER_META[providers[0] ?? "anthropic"].defaultModel, set: false },
+        transcription: true,
+      };
+    },
+
+    async copies() {
+      needServer();
+      await delay(200);
+      return copiesReport();
+    },
+    async changeGitCopy(change) {
+      needServer();
+      await delay(250);
+      if (copied.running) throw new BackendError("Kopia właśnie trwa. Zmień ustawienia, gdy się skończy.", 409);
+      if (change.schedule) copied.schedule = change.schedule;
+      if (change.remote !== undefined) {
+        const address = (change.remote ?? "").trim();
+        if (address === "") {
+          copied.remote = null;
+          copied.push = false;
+        } else if (/^https?:\/\//i.test(address)) {
+          throw new BackendError("Podaj adres SSH repozytorium, na przykład git@github.com:ty/kopia-skryby.git. Adres https wymagałby hasła, a serwer łączy się tylko kluczem.", 400);
+        } else if (!/^(ssh:\/\/)?[a-z_][a-z0-9_.-]*@[a-z0-9][a-z0-9.-]*[:/][a-z0-9_.~/:-]+$/i.test(address)) {
+          throw new BackendError("To nie wygląda na adres SSH repozytorium. Ma postać git@serwer:ścieżka/repozytorium.git albo ssh://git@serwer/ścieżka.", 400);
+        } else {
+          if (copied.remote !== address) copied.unsent = copied.commits;
+          copied.remote = address;
+        }
+      }
+      if (change.push !== undefined) {
+        if (change.push && copied.remote === null) throw new BackendError("Najpierw podaj adres repozytorium, do którego kopia ma wychodzić.", 409);
+        if (change.push && copied.key === null) throw new BackendError("Najpierw utwórz klucz i dodaj go w ustawieniach repozytorium.", 409);
+        copied.push = change.push;
+      }
+      return copiesReport();
+    },
+    async runGitCopy() {
+      needServer();
+      if (copied.running) throw new BackendError("Kopia właśnie trwa.", 409);
+      copied.running = true;
+      setTimeout(finishCopy, 1800);
+      await delay(150);
+      return copiesReport();
+    },
+    async newGitCopyKey() {
+      needServer();
+      await delay(300);
+      copied.key = (copied.key ?? -1) + 1;
+      return copiesReport();
     },
 
     // Zmyślona biblioteka po kilku latach pisania: wersja pokazowa nie ma dysku, a bez liczb nie byłoby czego pokazać.

@@ -1,5 +1,5 @@
 import { AI_PROVIDER_META, AI_SUBSCRIPTION_META, type AiChannel, type AiLimits, type AiLogin, type AiProvider, type AiProviderStatus, type AiProvidersReport } from "@skryba/core";
-import { Check, ChevronDown, Copy, ExternalLink, KeyRound, LogIn, LogOut, RefreshCw } from "lucide-react";
+import { ChevronDown, ExternalLink, KeyRound, LogIn, LogOut, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,7 +11,7 @@ import { BackendError } from "../backend/types.ts";
 import { channelLabel } from "../lib/assistant.ts";
 import { limitsSummary, momentLabel, windowLine } from "../lib/limits.ts";
 import { sync, useSync } from "../sync.ts";
-import { Group, Row } from "./settings-parts.tsx";
+import { CopyButton, Group, Row } from "./settings-parts.tsx";
 
 /**
  * Połączenia serwera z dostawcami modeli: klucz API wpisany w aplikacji albo subskrypcja autora w oficjalnym
@@ -481,30 +481,6 @@ function LoginSteps({ provider, login, title, disabled, run }: { provider: AiPro
         </Button>
       </div>
     </div>
-  );
-}
-
-function CopyButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 2000);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={() => {
-        // Schowek bywa niedostępny (strona bez HTTPS, odmowa przeglądarki): tekst stoi obok i da się go zaznaczyć.
-        void navigator.clipboard?.writeText(text).then(
-          () => setCopied(true),
-          () => {},
-        );
-      }}
-    >
-      {copied ? <Check /> : <Copy />} {copied ? "Skopiowano" : label}
-    </Button>
   );
 }
 

@@ -270,3 +270,26 @@ test("wejście pytań do biblioteki: rozmowa i jej miejsca przechodzą sprawdzon
     close();
   }
 });
+
+test("zdania o autorze: wpisane w Ustawieniach zastępują te z konfiguracji serwera, zdjęte do nich wracają", async () => {
+  await withClaude({ answer: "Odpowiedź." }, async ({ ai, engine, requests }) => {
+    engine.dispatch([created("latarnik", TEXT)], true);
+    const work = engine.state.works.latarnik;
+    assert.ok(work);
+    const note = (authorNote: string | null, id: string): AnyDraftEvent => ({ id, at: "2026-12-21T11:00:00.000Z", device: "test", type: "prefs.set", payload: { authorNote } }) as AnyDraftEvent;
+    const system = (index: number) => requests[index]?.system[0]?.text ?? "";
+
+    await ai.ask(work, TEXT, "Kto czeka na górze?");
+    assert.match(system(0), /Autor pisze prozę\. Głos, rytm i dobór słów są jego/);
+
+    assert.deepEqual(engine.dispatch([note("Autorka pisze reportaże z wybrzeża.", "o1")], true).rejected, []);
+    await ai.ask(work, TEXT, "Kto czeka na górze?");
+    assert.match(system(1), /Autorka pisze reportaże z wybrzeża\. Głos, rytm i dobór słów są jego/);
+    assert.ok(!system(1).includes("Autor pisze prozę."), "zdania serwera ustępują w całości");
+
+    assert.deepEqual(engine.dispatch([note(null, "o2")], true).rejected, []);
+    await ai.ask(work, TEXT, "Kto czeka na górze?");
+    assert.match(system(2), /Autor pisze prozę\./);
+    assert.equal(ai.authorNote, "Autor pisze prozę.", "aplikacja dostaje zdania serwera do pokazania");
+  });
+});

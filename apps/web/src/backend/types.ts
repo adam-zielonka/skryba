@@ -4,11 +4,13 @@ import type {
   AiProvidersReport,
   AnyDraftEvent,
   AskResult,
+  CopiesReport,
   BlobRef,
   CoherenceResult,
   DefinitionResult,
   DetailsProposal,
   Exchange,
+  GitCopyChange,
   LibraryAnswer,
   LibraryExchange,
   PostEventsResponse,
@@ -16,6 +18,7 @@ import type {
   RevisionMeta,
   ServerInfo,
   ServerMessage,
+  ServerStatus,
   Snapshot,
   StorageReport,
 } from "@skryba/core";
@@ -41,6 +44,17 @@ export interface Backend {
   revisionText(workId: string, revisionId: string): Promise<string>;
   /** Ile miejsca zajmuje biblioteka na serwerze: same liczby, do pokazania w ustawieniach. */
   storage(): Promise<StorageReport>;
+  /** Stan samego serwera: wersja, czas pracy i to, co ustawia się w jego pliku środowiska. Do czytania. */
+  serverStatus(): Promise<ServerStatus>;
+  /**
+   * Kopie biblioteki, o których wie serwer: kopia w repozytorium Git, którą sam prowadzi, i kopia zapasowa katalogu
+   * danych. Każda zmiana oddaje stan po niej; klucza prywatnego nie oddaje nic. `runGitCopy` tylko zaczyna kopię:
+   * o jej koniec pyta się przez `copies`, dopóki `git.running`.
+   */
+  copies(): Promise<CopiesReport>;
+  changeGitCopy(change: GitCopyChange): Promise<CopiesReport>;
+  runGitCopy(): Promise<CopiesReport>;
+  newGitCopyKey(): Promise<CopiesReport>;
   /**
    * Połączenia serwera z dostawcami modeli: skąd jest klucz, czy działa subskrypcja i którędy idą zadania.
    * `fresh` każe serwerowi zapytać narzędzia od nowa. Każda zmiana oddaje stan po niej; klucza nie oddaje nic.

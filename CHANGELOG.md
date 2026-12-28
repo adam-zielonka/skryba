@@ -14,6 +14,54 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.33.0 — 2026-12-28
+
+### Nowe
+
+- **Kopie w Ustawieniach.** Nowa sekcja „Kopie” mówi, co chroni Twoje teksty poza samą bazą serwera, i pozwala
+  ustawić to bez terminala.
+  - **Kopia w repozytorium Git.** Serwer sam zapisuje wszystkie teksty jako pliki Markdown w repozytorium Git
+    w swoim katalogu danych i dopisuje wpis do jego historii, gdy coś się zmieniło. Wybierasz, jak często: tylko
+    na żądanie, co godzinę albo raz na dobę, nocą; „Zrób kopię teraz” robi ją od ręki. Sekcja pokazuje ostatni
+    wpis, liczbę wpisów w historii, termin następnej kopii i powód, gdy ostatnia się nie udała.
+  - **Wysyłka poza serwer.** Podajesz adres SSH prywatnego repozytorium, serwer tworzy klucz tylko do tej kopii
+    i pokazuje jego publiczną połowę do wklejenia w ustawieniach repozytorium (klucz wdrożeniowy z prawem
+    zapisu). Po włączeniu wysyłki każda kopia wychodzi także tam, a ta, której nie udało się wysłać, wychodzi
+    z następną. Prywatna połowa klucza nie opuszcza serwera, a aplikacja pokazuje odcisk klucza serwera
+    repozytorium zapamiętany przy pierwszym połączeniu.
+  - **Stan kopii zapasowej serwera.** Gdy program robiący kopię całego katalogu danych zostawia w nim plik
+    stanu, sekcja pokazuje, kiedy powstała ostatnia udana kopia, ile zajmuje, ile zdarzeń przybyło od niej
+    w dzienniku, oraz mówi wprost, gdy kopia się spóźnia albo ostatnia próba się nie udała.
+- **Sekcja „Serwer”.** Wersja serwera (i to, czy jest ta sama co aplikacja na urządzeniu), od kiedy działa,
+  numer ostatniego zdarzenia, liczba połączonych urządzeń, sposób logowania i adres, pod którym serwer przyjmuje
+  zmiany. Osobna grupa wymienia to, co celowo zostaje w konfiguracji serwera, i mówi, jak jest teraz ustawione:
+  katalog danych, przepisywanie nagrań, model domyślny, skrypty importu.
+- **Zdania o autorze w aplikacji.** Kilka zdań o Tobie i Twoim pisaniu, dołączanych do korekty, oceny
+  spójności, pytania o tekst i propozycji zbioru dla zapisku, wpisujesz teraz w Ustawieniach → AI i dyktowanie.
+  Dotąd dało się je zmienić tylko w pliku konfiguracji serwera. Są wspólne dla Twoich urządzeń, a puste pole
+  wraca do zdań z konfiguracji.
+
+### Dla prowadzących serwer
+
+- Kopia w Gicie z aplikacji żyje w katalogu `git-copy` katalogu danych: repozytorium, ustawienia, klucz (tryb
+  0600) i zapamiętane klucze serwera repozytorium. Kopia zapasowa katalogu danych niesie więc także ten klucz.
+  Serwer potrzebuje programów `git`, `ssh` i `ssh-keygen`; bez nich sekcja mówi, czego brakuje. Wydanie niesie
+  teraz skrypty `export.mjs` i `export-git.mjs` obok serwera, a serwer uruchamia ten sam skrypt, którym kopię
+  robiło się dotąd z terminala, jako osobny proces. Adres repozytorium musi być adresem SSH; serwer łączy się
+  tylko własnym kluczem i nie czyta ustawień Gita ani SSH konta, na którym działa.
+- Własny zegar systemd z kopią do Gita działa dalej, ale nie jest już potrzebny. Nie kieruj go na repozytorium
+  w `git-copy`: dwie kopie naraz w jednym repozytorium wchodziłyby sobie w drogę.
+- Stan kopii zapasowej serwer czyta z pliku `backup-status.json` w katalogu danych. Zapisuje go program kopii
+  po każdej próbie: `name`, `at` (chwila ostatniej udanej kopii), `seq` (numer ostatniego zdarzenia w kopii),
+  `bytes`, `attachments`, `kept`, `everyHours` i `failed` (`at`, `reason`), gdy ostatnia próba się nie udała.
+  Każde pole poza `name` jest opcjonalne; plik może być też listą takich opisów. Bez pliku sekcja mówi, że
+  serwer o żadnej kopii nie wie.
+- Ustawienia mają nowe, opcjonalne pole `authorNote` w zdarzeniu `prefs.set`. Serwer 0.32.0 odtwarza taki
+  dziennik bez przeszkód (pola nie zna i go pomija), więc cofnięcie wersji jest bezpieczne: zdania o autorze
+  wracają wtedy do `SKRYBA_AUTHOR_NOTE`, a katalog `git-copy` leży nieużywany.
+- „Prywatność” w Ustawieniach → O projekcie ma nowy wiersz o kopiach: włączona wysyłka wynosi wszystkie teksty
+  poza koszem do wskazanego repozytorium, otwartym tekstem.
+
 ## 0.32.0 — 2026-12-27
 
 ### Nowe

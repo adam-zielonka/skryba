@@ -57,8 +57,10 @@ const DEFAULT_ROUTES = [
   "#/ustawienia/pisanie",
   "#/ustawienia/urzadzenie",
   "#/ustawienia/biblioteka",
+  "#/ustawienia/kopie",
   "#/ustawienia/claude",
   "#/ustawienia/kosz",
+  "#/ustawienia/serwer",
   "#/ustawienia/o-projekcie",
 ];
 const routes = flag("routes", null) ? String(flag("routes")).split(",") : DEFAULT_ROUTES;

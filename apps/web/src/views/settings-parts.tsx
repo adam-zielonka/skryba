@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { Check, Copy } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 /** Części wspólne sekcji ustawień: grupa z tytułem, wiersz ustawienia i znacznik „włączone”. */
@@ -43,5 +45,29 @@ export function Status({ on }: { on: boolean }) {
       <span className={cn("size-2 rounded-full", on ? "bg-add" : "bg-ink-3")} aria-hidden />
       {on ? "Włączone" : "Wyłączone"}
     </span>
+  );
+}
+
+export function CopyButton({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={() => {
+        // Schowek bywa niedostępny (strona bez HTTPS, odmowa przeglądarki): tekst stoi obok i da się go zaznaczyć.
+        void navigator.clipboard?.writeText(text).then(
+          () => setCopied(true),
+          () => {},
+        );
+      }}
+    >
+      {copied ? <Check /> : <Copy />} {copied ? "Skopiowano" : label}
+    </Button>
   );
 }

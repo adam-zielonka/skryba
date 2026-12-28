@@ -1,6 +1,6 @@
 ---
 name: skryba-deploy
-description: Deploy a Skryba release on the machine that hosts it with scripts/deploy-local.sh, verify it, or roll it back; also how to set up the scheduled copy of the library into a private Git repository (apps/server/scripts/export-git.ts with a systemd timer). Use for authorized production updates of a self-hosted Skryba and when the owner asks for the Git copy to be switched on, checked or repaired. Excludes imports of texts, the GitHub Pages demo build and server administration outside the Skryba service.
+description: Deploy a Skryba release on the machine that hosts it with scripts/deploy-local.sh, verify it, or roll it back; also how the copy of the library into a private Git repository works (set up in the app from 0.33.0, or apps/server/scripts/export-git.ts with a systemd timer) and how a backup program reports its state to Ustawienia → Kopie. Use for authorized production updates of a self-hosted Skryba and when the owner asks for the Git copy to be switched on, checked or repaired. Excludes imports of texts, the GitHub Pages demo build and server administration outside the Skryba service.
 ---
 
 # Deploying Skryba on its host
@@ -91,6 +91,38 @@ prints the service status and exits 1 with the new release still linked.
   keys in the environment file. A model the author added in the app is unknown
   to the older release, which then uses the server's default model.
 
+## Copies and server state in the app (from 0.33.0)
+
+- Ustawienia → Kopie runs the Git copy from the server itself: schedule, remote
+  address, deploy key and push are set there by the owner, not by an agent on
+  the host. Everything lives in `git-copy` in the data directory (the
+  repository, `settings.json`, `state.json`, the private key with mode 0600,
+  `known_hosts`). Never print the key file, and treat a backup of the data
+  directory as carrying it. The server needs `git`, `ssh` and `ssh-keygen` on
+  the service's `PATH`; the section says which one is missing.
+- The release now carries `apps/server/dist/export.mjs` and `export-git.mjs`
+  next to `server.mjs`; the server spawns the latter with its own Node. A
+  deploy that copies only `server.mjs` leaves the section saying that the copy
+  script is missing.
+- The unit's `ReadWritePaths=/var/lib/skryba` is enough: nothing is written
+  outside the data directory. Outgoing SSH (port 22, or the port in an
+  `ssh://` address) must be allowed from the host for the push.
+- The state of the backup of the whole data directory is shown only when the
+  backup program writes `backup-status.json` into the data directory, readable
+  by the service user: `{ "name", "at", "seq", "bytes", "attachments", "kept",
+  "everyHours", "failed": { "at", "reason" } }`, every field but `name`
+  optional, or a list of such objects (up to eight). `at` and `seq` describe
+  the last copy that succeeded and stay when a later attempt fails; `failed`
+  is written by a failed attempt and removed by the next success. Write the
+  file atomically (temporary file, then rename) and never put paths with
+  secrets or remote credentials in `reason`: the app shows it to the author.
+  Changing a host's backup script to write this file is server administration
+  and needs the owner's word.
+- `prefs.set` may carry `authorNote`. Releases from 0.32.0 replay such a log
+  unchanged and fall back to `SKRYBA_AUTHOR_NOTE`, and `git-copy` is simply
+  left unused, so rolling back across 0.33.0 is safe. A systemd timer set up
+  earlier keeps working; do not point it at the repository in `git-copy`.
+
 ## Rollback
 
 Point `current` at an earlier directory from `releases`
@@ -116,7 +148,11 @@ server still runs and wait until nothing is waiting to be sent.
 ## A copy of the library in a Git repository
 
 Optional, and switched on only when the owner asks for it: the copy holds every
-text in the clear, and with `--push` it leaves the machine.
+text in the clear, and with `--push` it leaves the machine. From 0.33.0 the
+owner can switch it on in the app (Ustawienia → Kopie, see above), which needs
+no checkout, timer or unit; what follows is the older way, run from a terminal
+or a systemd timer, still supported for a repository kept outside the data
+directory.
 
 ```
 pnpm run export:git --data <data dir> --repo <directory in a Git repository> [--push]

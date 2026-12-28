@@ -6,6 +6,7 @@ import {
   Check,
   ChevronRight,
   Code,
+  DatabaseBackup,
   Download,
   ExternalLink,
   Eye,
@@ -22,6 +23,7 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Server as ServerIcon,
   Sparkles,
   Sun,
   Trash,
@@ -48,6 +50,7 @@ import {
   type AiTask,
   type Capture,
   type Library,
+  MAX_AUTHOR_NOTE,
   REMINDER_FILE,
   type ShelfView,
   type StorageReport,
@@ -57,6 +60,7 @@ import {
   aiProviderOf,
   aiStats,
   cleanAiPrefs,
+  cleanAuthorNote,
   countWords,
   currentAiModel,
   excerpt,
@@ -73,6 +77,7 @@ import { Kbd } from "@/components/ui/kbd";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
@@ -89,7 +94,9 @@ import { formatBytes } from "../lib/bytes.ts";
 import { saveFile } from "../lib/download.ts";
 import { libraryArchive } from "../lib/files.ts";
 import { useShell } from "../shell/context.ts";
+import { CopiesSection } from "./SettingsCopies.tsx";
 import { ProvidersGroup } from "./SettingsProviders.tsx";
+import { ServerSection } from "./SettingsServer.tsx";
 import { Group, Row, Status } from "./settings-parts.tsx";
 import { BackendError } from "../backend/types.ts";
 import { formatRelative, plural, pluralForm } from "../lib/history.ts";
@@ -119,8 +126,10 @@ const SECTIONS: SectionMeta[] = [
   { id: "pisanie", label: "Pisanie", icon: Type, group: "Aplikacja", keywords: "krój pisma czcionka font rozmiar tekstu szerokość kolumny interlinia pisownia typografia cudzysłowy myślnik pauza wielokropek dzienny tygodniowy miesięczny cel słów dni wolne weekend seria ściąga markdown skróty klawiszowe klawiatura pomoc nagłówek kursywa pogrubienie lista cytat" },
   { id: "urzadzenie", label: "To urządzenie", icon: MonitorSmartphone, group: "Aplikacja", keywords: "nazwa urządzenia synchronizacja połączenie niewysłane zmiany offline historia wersji bez sieci miejsce wyczyść wyniki korekta spójność" },
   { id: "biblioteka", label: "Biblioteka", icon: LibraryBig, group: "Warsztat", keywords: "zbiory książki dzienniki teczki liczba tekstów słów rodzaj zbioru kopia zapasowa pobierz bibliotekę eksport import wgraj pliki archiwum zip markdown word docx miejsce na dysku zajętość rozmiar bazy zdjęcia nagrania załączniki" },
-  { id: "claude", label: "AI i dyktowanie", icon: Sparkles, group: "Warsztat", keywords: "claude gpt openai anthropic ai api klucz model rozumowanie namysł haiku sonnet opus fable korekta słownik spójność zdjęcia przepisywanie nagrań whisper zużycie koszt próg wydatków budżet limit kosztów dolary ostrzeżenie logowanie konto dostawcy dostawca subskrypcja chatgpt codex zaloguj połączenie własny model własne modele" },
+  { id: "kopie", label: "Kopie", icon: DatabaseBackup, group: "Warsztat", keywords: "kopia zapasowa backup stan kopii ostatnia kopia repozytorium git github deploy key klucz wdrożeniowy ssh wysyłka push harmonogram co godzinę nocą onedrive chmura archiwum odtwarzanie" },
+  { id: "claude", label: "AI i dyktowanie", icon: Sparkles, group: "Warsztat", keywords: "o autorze zdania o autorze notka claude gpt openai anthropic ai api klucz model rozumowanie namysł haiku sonnet opus fable korekta słownik spójność zdjęcia przepisywanie nagrań whisper zużycie koszt próg wydatków budżet limit kosztów dolary ostrzeżenie logowanie konto dostawcy dostawca subskrypcja chatgpt codex zaloguj połączenie własny model własne modele" },
   { id: "kosz", label: "Kosz", icon: Trash, group: "Warsztat", keywords: "usunięte teksty odrzucone zapiski zebrane przywróć" },
+  { id: "serwer", label: "Serwer", icon: ServerIcon, group: "Skryba", keywords: "serwer stan wersja serwera działa od uptime restart logowanie cloudflare access adres aplikacji host katalog danych plik środowiska zmienne whisper model domyślny node połączone urządzenia dziennik zdarzeń skrypty import" },
   { id: "o-projekcie", label: "O projekcie", icon: Info, group: "Skryba", keywords: "wersja aktualizacja aktualizacje sprawdź nowa wersja prywatność serwer licencja licencje snowball wolne oprogramowanie kod źródłowy github historia zmian błąd pomysł wersja pokazowa" },
 ];
 
@@ -235,9 +244,11 @@ export function SettingsView({ section, library, shelves, onClose }: { section: 
                 {current === "pisanie" && <Writing library={library} />}
                 {current === "urzadzenie" && <Device />}
                 {current === "biblioteka" && <LibrarySection library={library} shelves={shelves} />}
+                {current === "kopie" && <CopiesSection />}
                 {current === "claude" && <Claude library={library} />}
                 {current === "kosz" && <TrashSection library={library} />}
                 {current === "kosz" && <DiscardedCaptures library={library} />}
+                {current === "serwer" && <ServerSection />}
                 {current === "o-projekcie" && <About />}
               </div>
             )}
@@ -986,6 +997,7 @@ function Claude({ library }: { library: Library }) {
       </Group>
       <ProvidersGroup />
       <AiSettings prefs={library.prefs.ai ?? {}} serverModel={info.ai.model} providers={serverProviders(info)} />
+      <AuthorNote saved={library.prefs.authorNote ?? ""} serverNote={info.ai.note} />
       <Group title="Zużycie">
         <Row
           title="Ten miesiąc"
@@ -1093,6 +1105,49 @@ function ChoiceSelects({ label, choice, prefs, serverModel, providers, taskEffor
         </SelectContent>
       </Select>
     </div>
+  );
+}
+
+/**
+ * Zdania o autorze, które serwer dołącza do próśb do modelu (`prefs.authorNote`). Dotąd dało się je ustawić tylko
+ * w pliku środowiska serwera i autor nie widział, co o nim idzie; teraz pole pokazuje zdania serwera jako podpowiedź,
+ * a wpisane tutaj je zastępują. Zapis jest jawny, przyciskiem: to treść wysyłana na zewnątrz.
+ */
+function AuthorNote({ saved, serverNote }: { saved: string; serverNote: string | undefined }) {
+  const [text, setText] = useState(saved);
+  // Zdania zmienione na innym urządzeniu: pole idzie za biblioteką, dopóki autor nie zaczął tu pisać.
+  const base = useRef(saved);
+  useEffect(() => {
+    if (base.current === saved) return;
+    if (text === base.current) setText(saved);
+    base.current = saved;
+  }, [saved, text]);
+  const clean = cleanAuthorNote(text);
+  const changed = clean !== saved;
+  return (
+    <Group title="O autorze">
+      <Row
+        stack
+        title="Kilka zdań o Tobie i Twoim pisaniu"
+        hint="Idą do modelu razem z korektą, oceną spójności, pytaniem o tekst i propozycją zbioru dla zapisku, żeby wiedział, czyj tekst czyta i czego po nim chcesz. Zawsze dochodzi do nich zastrzeżenie, że głos i dobór słów są Twoje. Puste pole wraca do zdań z konfiguracji serwera."
+        status={saved ? "Do modelu idą zdania wpisane tutaj." : serverNote ? `Teraz do modelu idą zdania z konfiguracji serwera: „${serverNote}”` : "Teraz do modelu idą zdania z konfiguracji serwera."}
+      >
+        <div className="flex w-full flex-col gap-2">
+          {/* Zdania serwera stoją pod polem, nie w nim: podpowiedź dłuższą niż wiersz iPhone ucina. */}
+          <Textarea value={text} onChange={(event) => setText(event.target.value)} rows={3} maxLength={MAX_AUTHOR_NOTE} placeholder="Co i jak piszesz" aria-label="Zdania o autorze dołączane do próśb do modelu" className="bg-background" />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" disabled={!changed} onClick={() => act("prefs.set", { authorNote: clean || null })}>
+              Zapisz
+            </Button>
+            {changed && (
+              <Button variant="ghost" size="sm" onClick={() => setText(saved)}>
+                Porzuć zmianę
+              </Button>
+            )}
+          </div>
+        </div>
+      </Row>
+    </Group>
   );
 }
 
@@ -1456,7 +1511,7 @@ function About() {
         />
         <Row
           title="Narzędzia AI"
-          hint="Do wybranego modelu trafia to, co wyślesz narzędziem. Korekta, pytanie do tekstu i spójność wysyłają otwarty tekst, słownik — słowo ze zdaniem, w którym stoi. Tekst idzie cały, razem z uwagami na marginesie i przypisami. Dopytanie niesie też wcześniejsze pytania i odpowiedzi z tej samej rozmowy. Propozycja tytułu, streszczenia i etykiet wysyła otwarty tekst z jego tytułem i etykietami oraz nazwy etykiet używanych w bibliotece. Spójność dołącza inne teksty ze zbioru albo wcześniejsze rozdziały książki, gdy zaznaczysz porównanie z nimi. „Korekta i spójność” w książce wysyła wybrane rozdziały po kolei, każdy osobno, a przy spójności także te, które stoją przed nim: w całości albo, gdy się nie mieszczą, jako Twoje streszczenia. Zanim cokolwiek pójdzie, okno mówi, które to rozdziały. Część próśb niesie też kilka zdań o autorze z konfiguracji serwera. Narzędzie „Styl” liczy tekst na urządzeniu i niczego nie wysyła."
+          hint="Do wybranego modelu trafia to, co wyślesz narzędziem. Korekta, pytanie do tekstu i spójność wysyłają otwarty tekst, słownik — słowo ze zdaniem, w którym stoi. Tekst idzie cały, razem z uwagami na marginesie i przypisami. Dopytanie niesie też wcześniejsze pytania i odpowiedzi z tej samej rozmowy. Propozycja tytułu, streszczenia i etykiet wysyła otwarty tekst z jego tytułem i etykietami oraz nazwy etykiet używanych w bibliotece. Spójność dołącza inne teksty ze zbioru albo wcześniejsze rozdziały książki, gdy zaznaczysz porównanie z nimi. „Korekta i spójność” w książce wysyła wybrane rozdziały po kolei, każdy osobno, a przy spójności także te, które stoją przed nim: w całości albo, gdy się nie mieszczą, jako Twoje streszczenia. Zanim cokolwiek pójdzie, okno mówi, które to rozdziały. Korekta, spójność, pytanie o tekst i propozycja zbioru dla zapisku niosą też kilka zdań o autorze: te, które wpiszesz w „AI i dyktowanie”, a bez nich te z konfiguracji serwera. Narzędzie „Styl” liczy tekst na urządzeniu i niczego nie wysyła."
         />
         <Row
           title="Zdjęcia i nagrania"
@@ -1470,6 +1525,11 @@ function About() {
         <Row
           title="Czytanie na głos"
           hint="Tekst czyta głos urządzenia: nic nie trafia do AI ani na serwer. Głos oznaczony „przez internet” należy do dostawcy przeglądarki albo systemu i może wysyłać mu czytany tekst. „Obok”, widok do czytania i ściąga niczego nie wysyłają."
+        />
+        {/* Zgadza się z `apps/server/src/copies.ts`: wysyłka idzie tylko pod adres zapisany w sekcji „Kopie” i tylko po włączeniu. */}
+        <Row
+          title="Kopie"
+          hint="Kopia w repozytorium Git leży na tym serwerze. Dopiero gdy w sekcji „Kopie” podasz adres repozytorium i włączysz wysyłkę, wszystkie teksty poza koszem wychodzą tam otwartym tekstem i zostają w jego historii także po usunięciu tutaj; zapiski, zdjęcia i nagrania nie wychodzą. Klucz do wysyłki leży w katalogu danych serwera: nie trafia do biblioteki ani na urządzenia. Kopię zapasową katalogu danych robi osobny program na serwerze, a dokąd ją wysyła, zależy od tego, kto go ustawił."
         />
         {/* Zgadza się z `apps/server/src/ai.ts`: obraz do Claude buduje tylko `transcribePhotos`, z plików zapisku. */}
         <Row

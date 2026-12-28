@@ -400,7 +400,8 @@ export class Ai {
   private readonly anthropics = new Map<string, Anthropic>();
   private readonly openais = new Map<string, OpenAI>();
 
-  private readonly author: string;
+  /** Zdania o autorze z konfiguracji serwera; obowiązują, dopóki autor nie wpisze własnych w aplikacji. */
+  readonly authorNote: string;
 
   /**
    * `providers`: lista firm, których klucz jest w zmiennych serwera, albo źródło, które zna też klucze wpisane
@@ -410,7 +411,12 @@ export class Ai {
     this.engine = engine;
     this.defaultModel = model;
     this.source = "channel" in providers ? providers : envKeys(providers);
-    this.author = `${authorNote} ${VOICE}`;
+    this.authorNote = authorNote;
+  }
+
+  /** Kto pisze: zdania autora z Ustawień albo te z konfiguracji serwera, i zawsze zastrzeżenie o jego głosie. */
+  private get author(): string {
+    return `${this.engine.state.prefs.authorNote || this.authorNote} ${VOICE}`;
   }
 
   get model(): string {

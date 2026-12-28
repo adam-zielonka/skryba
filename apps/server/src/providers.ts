@@ -66,7 +66,7 @@ export interface ServiceAccount {
  * przełączyć samo. Logowanie narzędzia zrobione z konta administratora zostawiłoby w katalogu danych jego pliki,
  * których serwer nie przeczyta.
  */
-function serviceAccount(): ServiceAccount | null {
+export function serviceAccount(): ServiceAccount | null {
   try {
     const info = os.userInfo();
     return { name: info.username, login: !/\/(nologin|false)$/.test(info.shell ?? "") };
@@ -76,9 +76,9 @@ function serviceAccount(): ServiceAccount | null {
 }
 
 /** Zmienne, które przekierowałyby narzędzie subskrypcji na klucz API albo inny adres: dziecko ich nie dostaje. */
-const KEY_VARIABLES = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_API_KEY"];
+export const KEY_VARIABLES = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEX_API_KEY"];
 /** Zmienne serwera Skryby i pośrednika logowania: zostają w serwerze. */
-const OWN_VARIABLES = /^(SKRYBA_|CF_ACCESS_)/;
+export const OWN_VARIABLES = /^(SKRYBA_|CF_ACCESS_)/;
 
 const MAX_KEY = 400;
 /** Klucz API to jeden wiersz znaków drukowalnych; reszta to pomyłka przy wklejaniu. */
@@ -113,7 +113,7 @@ function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<{
 const firstNumber = (text: string): string | undefined => /\d+\.\d+(\.\d+)?/.exec(text)?.[0];
 
 /** Argument polecenia zapisany tak, żeby powłoka wzięła go dosłownie. */
-const quoted = (value: string): string => (/^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`);
+export const quoted = (value: string): string => (/^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`);
 
 interface Probe {
   at: number;

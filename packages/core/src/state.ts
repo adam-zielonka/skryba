@@ -176,6 +176,8 @@ export interface Prefs {
   aiBudget?: number;
   /** Wybór modelu i namysłu Claude; brak oznacza ustawienia domyślne. */
   ai?: AiPrefs;
+  /** Zdania o autorze dołączane do próśb do modelu; brak pola: obowiązują zdania z konfiguracji serwera. */
+  authorNote?: string;
 }
 
 export interface Library {
@@ -260,6 +262,10 @@ export const MAX_GOAL = 1_000_000;
 /** Granice miesięcznego progu wydatków na Claude, w dolarach. */
 export const MIN_AI_BUDGET = 0.01;
 export const MAX_AI_BUDGET = 100_000;
+/** Najdłuższe „o autorze”: kilka zdań, które idą z prośbami do modelu. */
+export const MAX_AUTHOR_NOTE = 600;
+/** Zdania o autorze w postaci, w jakiej trzyma je biblioteka i dostaje model: jeden akapit. */
+export const cleanAuthorNote = (value: unknown): string => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, MAX_AUTHOR_NOTE) : "");
 /** Najdłuższy konspekt i najdłuższa lista pozycji migawki. */
 const MAX_OUTLINE = 5000;
 const KINDS: readonly string[] = ["book", "journal", "collection"];
@@ -611,6 +617,8 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       if (budget !== undefined && budget !== null && (typeof budget !== "number" || !Number.isFinite(budget) || budget < MIN_AI_BUDGET || budget > MAX_AI_BUDGET)) {
         return "Miesięczny próg wydatków na AI to kwota od 0,01 do 100 000 dolarów.";
       }
+      const note = event.payload.authorNote;
+      if (note !== undefined && note !== null && !isString(note, MAX_AUTHOR_NOTE)) return `Zdania o autorze mogą mieć najwyżej ${MAX_AUTHOR_NOTE} znaków.`;
       const ai = event.payload.ai;
       if (ai !== undefined && ai !== null) return aiPrefsError(ai);
       return null;
@@ -902,6 +910,12 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         const next = ai === null ? {} : cleanAiPrefs(ai);
         if (Object.keys(next).length > 0) prefs.ai = next;
         else delete prefs.ai;
+      }
+      const note = event.payload.authorNote;
+      if (note !== undefined) {
+        const text = cleanAuthorNote(note);
+        if (text) prefs.authorNote = text;
+        else delete prefs.authorNote;
       }
       return { ...lib, prefs };
     }

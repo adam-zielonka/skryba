@@ -13,8 +13,8 @@
  * SKRYBA_BROWSER=firefox albo webkit wybiera inną przeglądarkę niż Chromium, o ile wskazany
  * playwright-core ma ją zainstalowaną; nagłówki otwarcia kanału zmian widać tylko w Chromium.
  */
-import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
 import { createRequire } from "node:module";
 import net from "node:net";
@@ -566,6 +566,89 @@ try {
   const fresh = await seq();
   await until("odświeżone liczby", async () => new RegExp(`: ${fresh} zdarze`).test(await diskText()));
   note("„Odśwież” pyta serwer jeszcze raz, a zestawienie samo niczego nie zmienia", (one.accepted ?? []).length === 1 && stale && fresh === settled + 1 && (await seq()) === fresh, `zdarzeń ${settled} → ${fresh}`);
+  await a1.page.keyboard.press("Escape");
+
+  // ——— 8. Kopie: zbudowany serwer sam robi kopię w repozytorium Git i mówi o swoim stanie ———
+  const json = async (address, init) => {
+    const answer = await fetch(`${app}${address}`, init);
+    return { status: answer.status, body: await answer.json().catch(() => null) };
+  };
+  const put = (body, headers = {}) => json("api/copies/git", { method: "PUT", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  const copyDir = path.join(dataDir, "git-copy");
+  // Git pytany o repozytorium kopii nie czyta ustawień użytkownika ani otoczenia tej próby.
+  const git = (...args) =>
+    new Promise((resolve) => execFile("git", ["-C", path.join(copyDir, "repo"), ...args], { env: { PATH: process.env.PATH ?? "", GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_CEILING_DIRECTORIES: copyDir } }, (error, stdout) => resolve(error ? `błąd: ${error.message}` : stdout.trim())));
+  const pkg = JSON.parse(await readFile(path.join(repo, "package.json"), "utf8"));
+  const told = (await json("api/server")).body;
+  note("serwer podaje swoją wersję, numer ostatniego zdarzenia i tryb logowania", told?.version === pkg.version && told?.seq === (await seq()) && told?.auth === "off" && told?.dataDir === dataDir, `wersja ${told?.version}, zdarzenie ${told?.seq}, logowanie ${told?.auth}`);
+  const start8 = (await json("api/copies")).body;
+  note("przed pierwszą kopią serwer nie ma repozytorium, klucza ani kopii zapasowej do pokazania", start8?.git?.commits === 0 && start8?.git?.publicKey === null && start8?.git?.remote === null && start8?.git?.schedule === "off" && start8?.git?.unavailable === undefined && start8?.backups?.length === 0, JSON.stringify(start8?.git ?? null).slice(0, 160));
+
+  await goto(a1.page, "#/ustawienia/kopie");
+  const gitGroup = a1.page.locator("section", { has: a1.page.getByRole("heading", { name: "Kopia w repozytorium Git" }) });
+  const gitText = async () => (await gitGroup.innerText()).replace(/\s+/g, " ");
+  await gitGroup.getByRole("button", { name: "Zrób kopię teraz", exact: true }).click();
+  await until("pierwsza kopia w repozytorium", async () => /Ostatni wpis: dziś o \d?\d:\d\d/.test(await gitText()), 40000);
+  const subjects = (await git("log", "--format=%s")).split("\n");
+  const files = await git("ls-files");
+  const copyOfText = (await readdir(path.join(copyDir, "repo", "Próby")).catch(() => [])).find((name) => name.includes("Latarnia"));
+  const copied = copyOfText ? await readFile(path.join(copyDir, "repo", "Próby", copyOfText), "utf8") : "";
+  note(
+    "„Zrób kopię teraz” zapisuje teksty biblioteki plikami i jednym wpisem w historii repozytorium",
+    subjects.length === 1 && /^Kopia biblioteki Skryby z \d{4}-\d\d-\d\d: /.test(subjects[0]) && files.includes(".skryba-export.json") && copied.includes("Latarnik liczył fale"),
+    `${subjects[0]}; plików ${files.split("\n").length}`,
+  );
+  note("okno mówi o tym wpisie i nie pokazuje błędu", /W historii repozytorium jest 1 wpis\./.test(await gitText()) && (await a1.page.locator('[data-testid="copy-failure"]').count()) === 0, (await gitText()).match(/Ostatni wpis:[^.]*\./)?.[0] ?? "");
+
+  // Druga kopia bez zmian w tekstach nie dopisuje niczego do historii.
+  const again = await json("api/copies/git/run", { method: "POST" });
+  await until("koniec drugiej kopii", async () => (await json("api/copies")).body?.git?.running === false, 40000);
+  const second = (await json("api/copies")).body.git;
+  note("kopia bez zmian nie zostawia wpisu", again.status === 200 && second.commits === 1 && second.last?.ok === true && second.last.message.includes("Bez zmian od poprzedniej kopii") && (await git("log", "--format=%s")).split("\n").length === 1, second.last?.message.split("\n").pop() ?? "");
+  note("katalog z danymi nie wycieka do komunikatu kopii", !JSON.stringify(second).includes(dataDir), "");
+
+  // Zmieniony tekst to nowy wpis; harmonogram zapisuje się na serwerze i przeżywa jego restart (sprawdza to niżej plik ustawień).
+  const tip = (await json("api/snapshot")).body.library.works[workId]?.headRevisionId;
+  const revised = await json("api/events", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ events: [event(5, "work.revised", { workId, revisionId: `${workId}-kopia`, baseRevisionId: tip, text: "Latarnik liczył fale, mewy, statki i kopie.", origin: "editor" })] }) });
+  await json("api/copies/git/run", { method: "POST" });
+  await until("koniec trzeciej kopii", async () => (await json("api/copies")).body?.git?.running === false, 40000);
+  const third = (await json("api/copies")).body.git;
+  note("zmieniony tekst daje drugi wpis z jednym zmienionym plikiem", (revised.body?.accepted ?? []).length === 1 && third.commits === 2 && /: 1 zmieniony plik$/.test(third.commit?.subject ?? ""), third.commit?.subject ?? JSON.stringify(revised.body?.rejected ?? []));
+
+  const hourly = await put({ schedule: "hourly" });
+  const settings = JSON.parse(await readFile(path.join(copyDir, "settings.json"), "utf8"));
+  const due = Date.parse(hourly.body?.git?.next ?? "") - Date.now();
+  note("harmonogram zapisuje się w katalogu danych, a serwer mówi, kiedy zrobi następną kopię", hourly.status === 200 && settings.schedule === "hourly" && due > 50 * 60_000 && due <= 60 * 60_000, `następna za ${Math.round(due / 60_000)} min`);
+  await put({ schedule: "off" });
+
+  // Klucz: aplikacja dostaje tylko publiczną połowę, prywatna leży w pliku czytelnym dla samej usługi.
+  const badRemote = await put({ remote: "https://example.org/kopia.git" });
+  const noKey = await put({ remote: "git@git.example.org:proba/kopia.git", push: true });
+  const key = await json("api/copies/git/key", { method: "POST" });
+  const keyFile = await stat(path.join(copyDir, "key")).catch(() => null);
+  note(
+    "adres inny niż SSH i wysyłka bez klucza są odrzucane, a klucz prywatny nie wychodzi z serwera",
+    badRemote.status === 400 && noKey.status === 409 && key.status === 200 && /^ssh-ed25519 \S+ skryba-kopia$/.test(key.body?.git?.publicKey ?? "") && !JSON.stringify(key.body).includes("PRIVATE") && keyFile !== null && (keyFile.mode & 0o777) === 0o600,
+    `odmowy ${badRemote.status} i ${noKey.status}, plik klucza ${keyFile ? (keyFile.mode & 0o777).toString(8) : "brak"}`,
+  );
+  const outsider = await put({ schedule: "hourly" }, { origin: "https://obca.example" });
+  note("obca strona nie zmieni ustawień kopii", outsider.status === 403 && (await json("api/copies")).body.git.schedule === "off", `odpowiedź ${outsider.status}`);
+  await put({ remote: null });
+
+  // Stan kopii zapasowej: serwer czyta plik, który zostawia program kopii, i sam liczy, ile zdarzeń przybyło.
+  const behindSeq = (await seq()) - 3;
+  await writeFile(path.join(dataDir, "backup-status.json"), JSON.stringify({ name: "Dysk z próby", at: new Date(Date.now() - 80 * 3600_000).toISOString(), seq: behindSeq, bytes: 3 * 1024 * 1024, attachments: 2, kept: 14, everyHours: 24 }));
+  const backups = a1.page.locator("section", { has: a1.page.getByRole("heading", { name: "Kopia zapasowa serwera" }) });
+  await backups.getByRole("button", { name: "Odśwież", exact: true }).click();
+  await until("stan kopii zapasowej w ustawieniach", async () => (await backups.innerText()).includes("Dysk z próby"));
+  const backupText = (await backups.innerText()).replace(/\s+/g, " ");
+  note("Ustawienia → Kopie pokazują kopię zapasową z pliku stanu i mówią, że się spóźnia", backupText.includes("Spóźniona") && backupText.includes("przybyły 3 zdarzenia") && backupText.includes("Kopia się spóźnia: miała powstawać co dobę."), backupText.match(/Ostatnia udana:[^.]*\./)?.[0] ?? backupText.slice(0, 120));
+
+  await goto(a1.page, "#/ustawienia/serwer");
+  const serverText = async () => (await a1.page.getByRole("dialog").innerText()).replace(/\s+/g, " ");
+  await until("stan serwera w ustawieniach", async () => (await serverText()).includes("Wersja serwera"));
+  const shownServer = await serverText();
+  note("Ustawienia → Serwer pokazują wersję, tryb lokalny i katalog danych", shownServer.includes(pkg.version) && shownServer.includes("Ta sama co aplikacja na tym urządzeniu.") && shownServer.includes("Tryb lokalny") && shownServer.includes(dataDir), shownServer.match(/Wersja serwera[^.]*\./)?.[0] ?? "");
   await a1.page.keyboard.press("Escape");
 
   for (const [label, errors] of consoles) {

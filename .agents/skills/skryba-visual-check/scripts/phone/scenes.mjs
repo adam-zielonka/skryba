@@ -1911,7 +1911,7 @@ await scene("statystyki", "#/statystyki", async (s) => {
   await bar.tap({ force: true, timeout: 2000 }).catch(() => {});
   await s.check("po dotknięciu wykresu");
 });
-for (const section of ["", "wyglad", "pisanie", "urzadzenie", "biblioteka", "claude", "kosz", "o-projekcie"]) {
+for (const section of ["", "wyglad", "pisanie", "urzadzenie", "biblioteka", "kopie", "claude", "kosz", "serwer", "o-projekcie"]) {
   await scene(`ustawienia-${section || "spis"}`, `#/ustawienia${section ? `/${section}` : ""}`, async (s) => {
     await s.check("", { end: true });
     if (section === "claude") {
@@ -1955,6 +1955,57 @@ await scene("ustawienia-dostawcy", "#/ustawienia/claude", async (s) => {
   await s.check("najdłuższa nazwa własnego modelu", { end: true });
   await s.tap("combobox", "Model: Wszystkie zadania");
   await s.check("lista modeli z najdłuższą nazwą");
+});
+// Kopie: kopia w toku i jej wynik, najdłuższy adres repozytorium, pytanie przed wymianą klucza, odmowa adresu i stan bez sieci.
+await scene("ustawienia-kopie", "#/ustawienia/kopie", async (s) => {
+  const group = s.page.locator("section", { has: s.page.getByRole("heading", { name: "Kopia w repozytorium Git" }) });
+  const show = async (locator) => {
+    await locator.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    await settle(s.page, 250);
+  };
+  await group.waitFor({ timeout: 8000 });
+  await s.tap("button", "Zrób kopię teraz");
+  await show(group.getByRole("button", { name: "Kopia trwa" }));
+  await s.check("kopia w toku");
+  await group.getByRole("button", { name: "Zrób kopię teraz" }).waitFor({ timeout: 8000 });
+  await s.check("po kopii bez zmian", { end: true });
+  await s.tap("combobox", "Jak często serwer robi kopię w repozytorium Git");
+  await s.check("lista harmonogramu");
+  await s.tap("option", "Co godzinę");
+  await s.fill("textbox", "Adres SSH repozytorium kopii", `ssh://git@${"bardzo-dlugi-adres.".repeat(6)}example.org:2222/${"katalog/".repeat(8)}kopia.git`);
+  await s.tap("button", "Zapisz adres");
+  await show(s.page.getByRole("textbox", { name: "Adres SSH repozytorium kopii" }));
+  await s.check("najdłuższy adres repozytorium", { end: true });
+  await s.fill("textbox", "Adres SSH repozytorium kopii", "https://example.org/kopia.git");
+  await s.tap("button", "Zapisz adres");
+  await show(s.page.locator("[data-testid=copy-note]"));
+  await s.check("odmowa adresu, który nie jest adresem SSH");
+  await s.tap("button", "Wymień klucz");
+  await show(group.getByRole("button", { name: "Wymień mimo to" }));
+  await s.check("pytanie przed wymianą klucza");
+  await s.tap("button", "Wymień mimo to");
+  await show(s.page.locator("[data-testid=copy-public-key]"));
+  await s.check("nowy klucz", { end: true });
+  await s.tap("switch", "Wysyłaj kopię do repozytorium poza serwerem");
+  await s.check("wysyłka wyłączona", { end: true });
+  await s.page.context().setOffline(true);
+  await group.getByText("Bez połączenia z serwerem").waitFor({ timeout: 8000 });
+  await show(group.getByRole("heading", { name: "Kopia w repozytorium Git" }));
+  await s.check("bez sieci: stan zostaje, przyciski czekają", { end: true });
+  await s.page.context().setOffline(false);
+});
+// Zdania o autorze: najdłuższa treść, jaką przyjmuje biblioteka, przed zapisem i po nim.
+await scene("ustawienia-o-autorze", "#/ustawienia/claude", async (s) => {
+  const field = s.page.getByRole("textbox", { name: "Zdania o autorze dołączane do próśb do modelu" });
+  await field.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await s.check("pole bez własnych zdań");
+  await s.fill("textbox", "Zdania o autorze dołączane do próśb do modelu", "Autorka pisze reportaże z wybrzeża i powieść o latarniku. ".repeat(12).slice(0, 600));
+  await field.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await s.check("najdłuższe zdania przed zapisem");
+  await s.page.locator("section", { has: s.page.getByRole("heading", { name: "O autorze" }) }).getByRole("button", { name: "Zapisz", exact: true }).tap();
+  await settle(s.page, 400);
+  await field.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await s.check("najdłuższe zdania po zapisie");
 });
 // Miejsce na dysku: przykładowe liczby serwera, najdłuższe wartości, jakie mogą stanąć w wierszach, i stan bez sieci.
 const diskGroup = (page) => page.locator("section", { has: page.getByRole("heading", { name: "Miejsce na dysku" }) });

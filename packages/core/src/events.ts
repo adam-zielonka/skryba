@@ -342,6 +342,11 @@ export interface EventPayloads {
      * null wraca do modelu z konfiguracji serwera i namysłu dobranego do zadania.
      */
     ai?: AiPrefs | null;
+    /**
+     * Kilka zdań o autorze i jego pisaniu, które serwer dołącza do próśb do modelu zamiast zdań ze swojej
+     * konfiguracji (`SKRYBA_AUTHOR_NOTE`). null albo pusty napis wraca do zdań serwera.
+     */
+    authorNote?: string | null;
   };
   /** Serwer: zużycie kredytów API przez jedną operację. */
   "ai.used": {
