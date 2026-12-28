@@ -120,8 +120,10 @@ export function go(route: Route): void {
 export function replaceRoute(route: Route): void {
   const target = href(route);
   if (location.hash === target) return;
-  // Wpis, który przestaje być oknem, nie ma już drogi powrotnej do pilnowania.
-  history.replaceState(isOverlay(route) ? history.state : { skryba: {} }, "", target);
+  // Wpis, który przestaje być oknem, nie ma już drogi powrotnej do pilnowania. Pokazuje odtąd co innego, więc
+  // dostanie nowy znacznik wizyty; to, co leży w historii pod nim, zostaje, czym było.
+  const from = stepOf(history.state)?.from;
+  history.replaceState(isOverlay(route) ? history.state : { skryba: from ? { from } : {} }, "", target);
   window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
 
@@ -147,6 +149,18 @@ interface Step {
   under?: number;
   /** Adres tego widoku. */
   base?: string;
+  /** Znacznik wizyty: pod nim widok trzyma to, do czego „wstecz” ma wrócić (`lib/visit.ts`). */
+  id?: string;
+  /** Adres, z którego autor przeszedł do tego wpisu, czyli wpisu leżącego w historii tuż pod nim. */
+  from?: string;
+}
+
+let serial = 0;
+
+/** Znacznik nie może powtórzyć się po przeładowaniu strony: wpisy historii je przeżywają, licznik nie. */
+function newId(): string {
+  serial += 1;
+  return `${Date.now().toString(36)}.${serial}`;
 }
 
 function stepOf(state: unknown): Step | null {
@@ -161,11 +175,16 @@ let last: { route: Route; step: Step } = { route: current(), step: {} };
  * Każdy wpis historii dostaje znacznik, gdy aplikacja staje na nim pierwszy raz. Wpis bez znacznika
  * jest więc nowym krokiem (kliknięty odnośnik, `go`), a powrót do znanego wpisu niczego nie zmienia.
  */
-function track(): void {
+function track(start = false): void {
   const route = current();
   let step = stepOf(history.state);
   if (!step) {
     step = !isOverlay(route) ? {} : !isOverlay(last.route) ? { under: 1, base: href(last.route) } : last.step.under ? { under: last.step.under + 1, base: last.step.base } : {};
+    // Wpis, od którego aplikacja startuje, nie ma pod sobą niczego, co byłoby jej widokiem.
+    if (!start) step.from = href(last.route);
+  }
+  if (!step.id) {
+    step = { ...step, id: newId() };
     history.replaceState({ skryba: step }, "");
   }
   last = { route, step };
@@ -177,11 +196,65 @@ function track(): void {
  */
 export function startHere(): void {
   last = { route: current(), step: {} };
-  track();
+  track(true);
 }
 
 startHere();
-window.addEventListener("hashchange", track);
+window.addEventListener("hashchange", () => track());
+
+/**
+ * Znacznik wizyty: wpisu historii, na którym aplikacja stoi. Nowy krok (odnośnik, `go`) i adres zastąpiony
+ * innym widokiem dostają nowy, a „wstecz” i „dalej” wracają do dawnego.
+ */
+export function currentVisit(): string {
+  // Adres mógł zmienić się przed chwilą, a zdarzenie o tym jeszcze nie przyszło.
+  track();
+  return last.step.id ?? "";
+}
+
+/** Widok, z którego autor przeszedł tutaj, czyli ten, do którego prowadzi „wstecz”. `null`, gdy aplikacja tego nie wie. */
+export function cameFrom(): Route | null {
+  track();
+  const from = last.step.from;
+  return from === undefined ? null : parse(from);
+}
+
+let returning: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Powrót do widoku, z którego autor tu przyszedł: gdy w historii tuż pod spodem leży `to`, cofa historię, więc
+ * widok wraca w stanie, w jakim został (`lib/visit.ts`), a „wstecz” nie prowadzi potem z powrotem tutaj.
+ * W każdym innym razie to zwykłe przejście.
+ */
+export function goBackTo(to: Route): void {
+  if (returning !== undefined) return;
+  const from = cameFrom();
+  if (!from || href(from) !== href(to)) {
+    go(to);
+    return;
+  }
+  const settle = () => {
+    clearTimeout(returning);
+    returning = undefined;
+    window.removeEventListener("hashchange", settle);
+    // Historia się nie cofnęła albo pod spodem leżało już co innego: autor i tak ma trafić tam, dokąd szedł.
+    if (href(current()) !== href(to)) go(to);
+  };
+  window.addEventListener("hashchange", settle);
+  returning = setTimeout(settle, 500);
+  history.back();
+}
+
+/** Powrót jest w drodze: historia cofa się chwilę po `goBackTo`, a adres przez ten czas jest jeszcze dawny. */
+export function isReturning(): boolean {
+  return returning !== undefined;
+}
+
+/** Czy `goBackTo(to)` cofnie historię, zamiast dokładać do niej krok. */
+export function isBehind(to: Route): boolean {
+  const from = cameFrom();
+  return from !== null && href(from) === href(to);
+}
 
 let closing: ReturnType<typeof setTimeout> | undefined;
 
@@ -220,4 +293,9 @@ function subscribe(listener: () => void): () => void {
 
 export function useRoute(): Route {
   return useSyncExternalStore(subscribe, current);
+}
+
+/** Znacznik wizyty pod bieżącym adresem (`currentVisit`). */
+export function useVisit(): string {
+  return useSyncExternalStore(subscribe, currentVisit);
 }

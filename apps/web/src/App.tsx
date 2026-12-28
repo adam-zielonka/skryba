@@ -15,9 +15,10 @@ import { announceBudget } from "./lib/budget.ts";
 import { startImages } from "./lib/images.ts";
 import { forgetPlace, lastPlace, rememberPlace } from "./lib/place.ts";
 import { applePlatform } from "./lib/platform.ts";
-import { type Route, closeOverlay, currentRoute, go, href, isOverlay, replaceRoute, useRoute } from "./lib/router.ts";
+import { type Route, closeOverlay, currentRoute, go, href, isOverlay, isReturning, replaceRoute, useRoute, useVisit } from "./lib/router.ts";
 import { warmSearch } from "./lib/search.ts";
 import { takeCaptureRequest } from "./lib/shared.ts";
+import { VisitContext } from "./lib/visit.ts";
 import { AppSidebar } from "./shell/AppSidebar.tsx";
 import { CommandPalette } from "./shell/CommandPalette.tsx";
 import { MobileTabs } from "./shell/MobileTabs.tsx";
@@ -75,7 +76,13 @@ export function App() {
   // Po przeładowaniu strony z otwartym oknem pod spodem jest miejsce zapamiętane na urządzeniu.
   const background = useRef<Route | null>(null);
   background.current ??= lastPlace() ?? { name: "home" };
-  if (!isOverlay(address)) background.current = address;
+  // Widok pod spodem pamięta swoje miejsce pod wpisem historii, na którym stoi; okno nad nim ma własny wpis.
+  const visit = useVisit();
+  const under = useRef("");
+  if (!isOverlay(address)) {
+    background.current = address;
+    under.current = visit;
+  }
   const route = background.current;
   useEffect(() => rememberPlace(route), [route]);
   const [capturing, setCapturing] = useState(false);
@@ -99,7 +106,9 @@ export function App() {
   const awaited = unknown && !state.caughtUp;
   const lost = state.ready && !awaited && (unknown || (route.name === "work" && work?.trashed === true));
   useEffect(() => {
-    if (lost) replaceRoute({ name: "home" });
+    // Tekst wyrzucony do kosza właśnie wraca do listy, z której autor go otworzył (`goBackTo`): adres jest jeszcze
+    // jego, ale tylko przez chwilę. Zastąpiony teraz stroną Dziś zgubiłby tę drogę.
+    if (lost && !isReturning()) replaceRoute({ name: "home" });
   }, [lost]);
   useEffect(() => {
     if (!awaited) return;
@@ -257,6 +266,7 @@ export function App() {
             <div className="min-h-0 flex-1">
               {/* Błąd jednego widoku zostaje w nim: pasek, zakładki, komunikaty i synchronizacja działają dalej. */}
               <ErrorBoundary resetKey={href(route)} fallback={(retry) => <ViewFailed retry={retry} home={route.name === "home" ? undefined : () => leaveFailed(route)} />}>
+                <VisitContext.Provider value={under.current}>
                 {route.name === "home" && <Home library={state.library} shelves={shelves} inboxCount={inboxCount} />}
                 {route.name === "writing" && <Writing library={state.library} shelves={shelves} />}
                 {route.name === "journal" && <JournalView key="wszystkie" shelves={shelves} current={journals.length === 1 ? (journals[0] ?? null) : null} route={route} />}
@@ -270,6 +280,7 @@ export function App() {
                     <Spinner label="Otwieram…" />
                   </div>
                 )}
+                </VisitContext.Provider>
               </ErrorBoundary>
             </div>
             {!writing && <MobileTabs active={tab} inboxCount={inboxCount} />}

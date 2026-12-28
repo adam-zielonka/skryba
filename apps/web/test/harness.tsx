@@ -4,6 +4,7 @@ import { type Root, createRoot } from "react-dom/client";
 import { type AnyDraftEvent, type Exchange, type Library, type RevisionMeta, type ServerMessage, type StoredEvent, apply, countWords, emptyLibrary, joinTranscript, validate } from "@skryba/core";
 import { App } from "../src/App.tsx";
 import type { Backend, LinkStatus } from "../src/backend/types.ts";
+import { startHere } from "../src/lib/router.ts";
 import { type Sync, initSync } from "../src/sync.ts";
 
 /**
@@ -185,6 +186,8 @@ export async function until(check: () => boolean, what: string, timeout = 8000):
 /** Otwiera aplikację od zera pod podanym adresem. */
 export async function launch(backend: Backend, hash: string): Promise<void> {
   history.replaceState(null, "", `${location.pathname}${hash}`);
+  // Jak przy prawdziwym starcie (`main.tsx`): wpis, od którego aplikacja zaczyna, nie ma pod sobą jej widoku.
+  startHere();
   host = document.createElement("div");
   document.body.append(host);
   sync = initSync(backend);

@@ -18,6 +18,7 @@ import { plural } from "../lib/history.ts";
 import { formatFullDate, formatMonth, formatNumber, formatWeekday, monthName, tintOf, titleOf } from "../lib/meta.ts";
 import { type JournalScope, type Route, go, href } from "../lib/router.ts";
 import { filterWorks } from "../lib/search.ts";
+import { useVisitState } from "../lib/visit.ts";
 import { useShell } from "../shell/context.ts";
 import { PlaceChip, PlacesDialog } from "./JournalPlaces.tsx";
 import { JournalReviewView } from "./JournalReview.tsx";
@@ -164,8 +165,9 @@ function shiftMonth(month: string, delta: number): string {
 function Calendar({ entries, tintFor, showJournal, journals, current, review }: { entries: Work[]; tintFor(work: Work): string; showJournal: boolean; journals: ShelfView[]; current: ShelfView | null; review: ((period: string) => string) | null }) {
   const now = today();
   const dated = useMemo(() => entries.filter((w) => w.date !== null), [entries]);
-  const [month, setMonth] = useState(() => dated[0]?.date?.slice(0, 7) ?? now.slice(0, 7));
-  const [day, setDay] = useState<string | null>(() => dated[0]?.date ?? null);
+  // Miesiąc i dzień wracają razem z widokiem: wpis otwarty z kalendarza prowadzi „wstecz” do tego samego dnia.
+  const [month, setMonth] = useVisitState("kalendarz.miesiac", () => dated[0]?.date?.slice(0, 7) ?? now.slice(0, 7));
+  const [day, setDay] = useVisitState<string | null>("kalendarz.dzien", () => dated[0]?.date ?? null);
   const byDay = useMemo(() => {
     const map = new Map<string, Work[]>();
     for (const work of dated) {
@@ -331,7 +333,8 @@ export function JournalView({ shelves, current, route }: { shelves: ShelfView[];
   const narrow = useNarrow();
   const selection = useSelection();
   const journals = useMemo(() => shelves.filter((s) => s.kind === "journal"), [shelves]);
-  const [query, setQuery] = useState("");
+  // Filtr należy do wizyty: po powrocie z wpisu lista jest zawężona tak samo i stoi w tym samym miejscu.
+  const [query, setQuery] = useVisitState("filtr", "");
   const [placesOpen, setPlacesOpen] = useState(false);
   const here = (scope: JournalScope = {}): Route => (route.name === "shelf" ? { name: "shelf", shelf: route.shelf, ...scope } : { name: "journal", ...scope });
   const [view, setViewState] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === "calendar" ? "calendar" : "timeline"));

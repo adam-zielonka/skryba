@@ -659,12 +659,15 @@ test("pusty tekst wyrzucony do kosza nie dostaje obietnicy, że da się go przyw
   await menu(more(), "Do kosza");
   expect(library().works[blank]?.trashed).toBe(true);
   expect(sync.getState().notice?.text).toBe("Pusty tekst został usunięty.");
+  // Wpis otwarty z listy wraca do niej cofnięciem historii, a to trwa chwilę.
+  await until(() => opened() === "", "powrót do dziennika");
 
   // Tekst z treścią czeka w koszu i komunikat mówi, gdzie go szukać.
   await visit("#/w/w1");
   await until(() => view() !== null, "edytor");
   await menu(more(), "Do kosza");
   expect(sync.getState().notice?.text).toBe("„Wtorek” jest w koszu. Przywrócisz go w Ustawieniach.");
+  await until(() => opened() === "", "powrót do dziennika");
 
   // To samo w konspekcie książki.
   await visit(`#/z/${encodeURIComponent("Powieść")}`);

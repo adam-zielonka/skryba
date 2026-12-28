@@ -1,20 +1,39 @@
 import { ArrowLeft, Check, ChevronDown } from "lucide-react";
-import type { ReactNode } from "react";
+import { type MouseEvent, type ReactNode, useRef } from "react";
 import { STATUSES, type Work, type WorkStatus } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { act } from "../lib/actions.ts";
 import { STATUS_META } from "../lib/meta.ts";
-import { type Route, href } from "../lib/router.ts";
+import { type Route, goBackTo, href, isBehind } from "../lib/router.ts";
+import { useVisitScroll } from "../lib/visit.ts";
 
-/** Przewijana strona widoku z wyśrodkowaną kolumną treści. */
+/** Przewijana strona widoku z wyśrodkowaną kolumną treści. Po powrocie „wstecz” stoi tam, gdzie autor ją zostawił. */
 export function Page({ children, wide }: { children: ReactNode; wide?: boolean }) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  useVisitScroll(scroller, content);
   return (
-    <div className="h-full overflow-y-auto">
-      <div className={cn("mx-auto flex w-full flex-col gap-6 px-4 pt-5 pb-16 md:px-8 md:pt-8", wide ? "max-w-6xl" : "max-w-4xl")}>{children}</div>
+    <div ref={scroller} className="h-full overflow-y-auto" data-page>
+      <div ref={content} className={cn("mx-auto flex w-full flex-col gap-6 px-4 pt-5 pb-16 md:px-8 md:pt-8", wide ? "max-w-6xl" : "max-w-4xl")}>
+        {children}
+      </div>
     </div>
   );
+}
+
+/**
+ * Naciśnięcie odnośnika „wróć”: gdy widok, do którego prowadzi, leży w historii tuż pod spodem, cofa historię,
+ * więc autor wraca w miejsce, które zostawił, a nie na początek tego widoku. Otwieranie w nowej karcie
+ * (Ctrl, ⌘, środkowy przycisk) zostaje zwykłym odnośnikiem.
+ */
+export function backOnClick(to: Route): (event: MouseEvent) => void {
+  return (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || !isBehind(to)) return;
+    event.preventDefault();
+    goBackTo(to);
+  };
 }
 
 /**
@@ -50,7 +69,7 @@ export function PageHeader({
         <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center @lg:items-start">
           {back && (
             <Button asChild variant="ghost" size="icon" className="col-start-1 row-start-1 mr-1 -ml-2 @lg:row-span-4 @lg:row-start-1 md:hidden">
-              <a href={href(back)} aria-label="Wróć">
+              <a href={href(back)} aria-label="Wróć" onClick={backOnClick(back)}>
                 <ArrowLeft />
               </a>
             </Button>

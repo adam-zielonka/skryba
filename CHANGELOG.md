@@ -14,6 +14,21 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.33.2 — 2026-12-28
+
+### Poprawione
+
+- **Lista wraca tam, gdzie była.** Po otwarciu wpisu z dziennika i powrocie lista stawała na początku, bez filtra,
+  a kalendarz na ostatnim miesiącu. Teraz „wstecz” (gest, przycisk przeglądarki i strzałka nad tekstem) wraca do listy
+  w tym samym miejscu, z tym samym filtrem, miesiącem i dniem kalendarza. To samo dotyczy teczki (filtr, kolejność,
+  etap), książki (zakładka, z której otwarto rozdział albo notatkę), strony Dziś, Pisania i Zebranych, a także
+  powrotu po wyrzuceniu tekstu do kosza. Wejście do widoku od nowa, na przykład z zakładek u dołu ekranu, zaczyna
+  jak dotąd od początku.
+- **Strzałka nad tekstem cofa, zamiast iść dalej.** Gdy tekst został otwarty z listy, strzałka wraca do tej listy
+  (także do „Wszystkich wpisów” i do przeglądu miesiąca), a „wstecz” nie prowadzi potem z powrotem do tekstu.
+- W teczce etap wybrany jako filtr zostaje na liście etapów także wtedy, gdy nie ma w nim już żadnego tekstu,
+  więc zawsze da się go wyłączyć.
+
 ## 0.33.1 — 2026-12-28
 
 ### Poprawione

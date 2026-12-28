@@ -523,6 +523,21 @@ Interfejs i komunikaty są po polsku.
   narysowaniu (`replaceRoute` w zegarze albo w efekcie), sprawdza więc najpierw w `currentRoute()`, czy adres
   jest dalej jego: inaczej cofa przejście, które autor właśnie zrobił (zapis zapytania w `views/Search.tsx`,
   zdejmowanie miejsca z adresu tekstu w `WorkView.tsx`).
+- Pamięć wizyty (`apps/web/src/lib/visit.ts`). Widok pod spodem jest po każdej zmianie adresu rysowany od nowa,
+  więc to, do czego „wstecz” ma wrócić, leży pod wpisem historii przeglądarki: każdy wpis ma w `history.state`
+  znacznik (`Step.id`, `currentVisit` w `router.ts`), a `App` podaje widokowi znacznik jego wpisu (`VisitContext`;
+  okno nad widokiem ma własny wpis, więc nie zmienia tego, co pamięta widok pod nim). `Page` trzyma tam przewinięcie
+  (`useVisitScroll`), a widok stan, który ma wrócić razem z nim (`useVisitState`: filtr listy, miesiąc i dzień
+  kalendarza, zakładka książki, kolejność i etap w teczce). Nowe przejście (odnośnik, zakładka u dołu, `go`) to
+  nowy wpis, więc zaczyna od początku; `replaceRoute` na zwykły widok też daje nowy znacznik. Pamięć żyje w karcie
+  i ma granicę (`VISITS_LIMIT`). Strzałka „wróć” (`PageHeader`, nagłówek tekstu, także po „Do kosza”) cofa historię,
+  gdy widok, do którego prowadzi, leży tuż pod spodem (`Step.from`, `goBackTo`, `backOnClick`), inaczej jest zwykłym
+  odnośnikiem; w tekście strzałka bierze każdą listę z tym tekstem, a odnośnik z nazwą zbioru tylko ten zbiór
+  (`listBehind` w `WorkView.tsx`). Cofnięcie historii trwa chwilę: przez ten czas adres jest dawny (`isReturning`),
+  a test, który zaraz potem zmienia adres, czeka najpierw na powrót. Nowy stan listy, po którym autor trafia
+  do tekstu, bierz z `useVisitState`; filtr, który wraca, musi dać się wyłączyć także wtedy, gdy nic już do niego
+  nie pasuje (etap bez tekstów w teczce). Wyniki wyszukiwania tej pamięci nie mają: wracają z zapytaniem z adresu,
+  od początku listy.
 - Okno nad widokiem (ustawienia, statystyki, wyszukiwanie) zamyka `closeOverlay`
   z `apps/web/src/lib/router.ts`, nie `go`: inaczej „wstecz” otwierałoby je z powrotem. Stronę
   przeładowuje tylko `apps/web/src/lib/update.ts`, i tylko gdy nic nie jest w toku (`isBusy`),

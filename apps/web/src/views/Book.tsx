@@ -44,6 +44,7 @@ import { useHold } from "../lib/busy.ts";
 import { formatRelative, plural } from "../lib/history.ts";
 import { STATUS_META, formatFullDate, formatNumber } from "../lib/meta.ts";
 import { go, href } from "../lib/router.ts";
+import { useVisitState } from "../lib/visit.ts";
 import { sync } from "../sync.ts";
 import { CheckStatus, CheckWindow } from "./BookCheck.tsx";
 import { BookNotes, ChapterCast } from "./BookNotes.tsx";
@@ -639,7 +640,8 @@ export function BookView({ shelf, library }: { shelf: ShelfView; library: Librar
   const book = useMemo(() => manuscript(library, shelf.name), [library, shelf.name]);
   // Karty postaci i miejsc oraz to, gdzie ich nazwy padają w rękopisie: liczone raz dla wszystkich widoków książki.
   const cast = useMemo(() => castOf(book), [book]);
-  const [tab, setTab] = useState<Tab>("manuscript");
+  // Zakładka należy do wizyty: notatka otwarta z „Notatek” prowadzi „wstecz” do notatek, nie do rękopisu.
+  const [tab, setTab] = useVisitState<Tab>("zakladka", "manuscript");
   const [view, setViewState] = useState<View>(() => {
     const stored = localStorage.getItem(VIEW_KEY);
     return stored === "cards" || stored === "read" || stored === "timeline" ? stored : "outline";

@@ -86,7 +86,7 @@ import { ROLE_LABEL, formatNumber, titleOf } from "../lib/meta.ts";
 import type { MoveSession } from "../lib/moves.ts";
 import { type Spot, rememberSpot, spotOf } from "../lib/place.ts";
 import { applePlatform, shortcut } from "../lib/platform.ts";
-import { type Route, currentRoute, go, href, replaceRoute } from "../lib/router.ts";
+import { type Route, cameFrom, currentRoute, go, goBackTo, href, replaceRoute } from "../lib/router.ts";
 import { highlighterFor } from "../lib/search.ts";
 import { type Typing, strokeAt, writtenSeconds } from "../lib/writingtime.ts";
 import { useShell } from "../shell/context.ts";
@@ -111,7 +111,7 @@ import { NotesPanel } from "./NotesPanel.tsx";
 import { SourcePanel } from "./SourcePanel.tsx";
 import { StylePanel } from "./StylePanel.tsx";
 import { MoveDialogs, type MoveKind, MoveMenuItems, moveRefusal } from "./TextMoves.tsx";
-import { StatusMenu } from "./bits.tsx";
+import { StatusMenu, backOnClick } from "./bits.tsx";
 import { MoveDialog, ShelfMark } from "./shelf.tsx";
 import { Modal } from "./ui.tsx";
 
@@ -653,7 +653,8 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
 
   // Porównanie wersji potrzebuje listy także wtedy, gdy panel historii jest schowany (wąski ekran).
   const history = useRevisions(work, panel === "history" || selectedRevision !== null, refresh);
-  const shelf = useMemo(() => shelfViews(library).find((s) => s.name === work.shelf), [library, work.shelf]);
+  const shelves = useMemo(() => shelfViews(library), [library]);
+  const shelf = useMemo(() => shelves.find((s) => s.name === work.shelf), [shelves, work.shelf]);
   // Cel ma tylko rozdział rękopisu książki; u notatki, wpisu dziennika i tekstu w teczce stopka go nie pokazuje.
   const goal = chapterGoalOf(work, shelf?.kind);
   // Odpowiedź Claude zachowana jako notatka zostaje przy tekście: w jego książce albo teczce. Dziennik to wpisy autora, więc tam autor wybiera miejsce sam.
@@ -706,6 +707,18 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
   }, [panel, sources.length]);
   const focus = shell.focus;
   const shelfRoute: Route = shelf ? { name: "shelf", shelf: shelf.name } : { name: "home" };
+  /**
+   * Lista, z której autor otworzył ten tekst, o ile leży w historii tuż pod nim: powrót do niej cofa historię,
+   * więc lista stoi tam, gdzie została (`lib/visit.ts`). Strzałka „wróć” bierze każdą listę z tym tekstem, także
+   * wspólną dla wszystkich dzienników i przegląd okresu; odnośnik z nazwą zbioru tylko taką, która jest tym zbiorem.
+   */
+  const listBehind = (named: boolean): Route => {
+    const from = cameFrom();
+    if (!shelf || !from || (from.name !== "shelf" && from.name !== "journal")) return shelfRoute;
+    if (from.name === "shelf") return from.shelf === shelf.name && !(named && from.review) ? from : shelfRoute;
+    if (shelf.kind !== "journal") return shelfRoute;
+    return named && (from.review || shelves.filter((s) => s.kind === "journal").length > 1) ? shelfRoute : from;
+  };
 
   const update = (patch: { date?: string | null }) => act("work.updated", { workId, ...patch });
 
@@ -822,7 +835,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
     const blank = isBlankWork(entryOf(sync().getState().library.works, workId) ?? work);
     if (!act("work.trashed", { workId })) return;
     sync().notify(blank ? "Pusty tekst został usunięty." : `„${work.title || "Bez tytułu"}” jest w koszu. Przywrócisz go w Ustawieniach.`);
-    go(shelfRoute);
+    goBackTo(listBehind(false));
   };
 
   // Kopia nieprzyjętej wersji, którą synchronizacja odłożyła do Zebranych.
@@ -874,12 +887,12 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
           <header className="@container border-b bg-background safe-top">
             <div className="flex h-12 items-center gap-1 pr-2 pl-1 md:pl-4">
               <Button asChild variant="ghost" size="icon" className="shrink-0 md:hidden">
-                <a href={href(shelfRoute)} aria-label={`Wróć: ${work.shelf}`}>
+                <a href={href(shelfRoute)} aria-label={`Wróć: ${work.shelf}`} onClick={(event) => backOnClick(listBehind(false))(event)}>
                   <ArrowLeft />
                 </a>
               </Button>
               <nav className="flex min-w-0 flex-1 items-center gap-1 text-sm" aria-label="Położenie tekstu">
-                <a href={href(shelfRoute)} className={cn("flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 font-medium text-muted-foreground hover:bg-accent hover:text-foreground", place.chapters && "max-md:hidden")}>
+                <a href={href(shelfRoute)} onClick={(event) => backOnClick(listBehind(true))(event)} className={cn("flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 font-medium text-muted-foreground hover:bg-accent hover:text-foreground", place.chapters && "max-md:hidden")}>
                   {shelf && <ShelfMark shelf={shelf} />}
                   <span className="truncate">{work.shelf}</span>
                 </a>

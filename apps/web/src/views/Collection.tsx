@@ -15,6 +15,7 @@ import { formatRelative, plural } from "../lib/history.ts";
 import { STATUS_META, formatNumber, titleOf } from "../lib/meta.ts";
 import { go, href } from "../lib/router.ts";
 import { filterWorks } from "../lib/search.ts";
+import { useVisitState } from "../lib/visit.ts";
 import { ShelfActions } from "./ShelfActions.tsx";
 
 type Sort = "updated" | "title" | "created" | "status";
@@ -39,9 +40,10 @@ const COMPARE: Record<Sort, (a: Work, b: Work) => number> = {
 export function CollectionView({ shelf }: { shelf: ShelfView }) {
   const narrow = useNarrow();
   const selection = useSelection();
-  const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<Sort>("updated");
-  const [status, setStatus] = useState<WorkStatus | null>(null);
+  // Filtr, kolejność i etap należą do wizyty: po powrocie z tekstu lista jest ta sama i stoi w tym samym miejscu.
+  const [query, setQuery] = useVisitState("filtr", "");
+  const [sort, setSort] = useVisitState<Sort>("kolejnosc", "updated");
+  const [status, setStatus] = useVisitState<WorkStatus | null>("etap", null);
   const [title, setTitle] = useState("");
   // Filtr to ta sama wyszukiwarka co w oknie szukania, zawężona do tej teczki; kolejność wybiera autor obok.
   const names = useMemo(() => [shelf.name], [shelf.name]);
@@ -50,7 +52,9 @@ export function CollectionView({ shelf }: { shelf: ShelfView }) {
   const filter = useMemo(() => filterWorks(deferred, names), [deferred, names, shelf.works]);
 
   const works = useMemo(() => shelf.works.filter((w) => (!status || w.status === status) && (!filter || filter.ids.has(w.id))).sort(COMPARE[sort]), [shelf.works, filter, sort, status]);
-  const used = STATUSES.filter((s) => shelf.works.some((w) => w.status === s));
+  // Wybrany etap zostaje na liście etapów, także gdy nie ma już w nim żadnego tekstu: filtr wraca razem z widokiem,
+  // a tekst, który autor tymczasem przeniósł do innego etapu, nie może zostawić go bez przycisku do wyłączenia.
+  const used = STATUSES.filter((s) => s === status || shelf.works.some((w) => w.status === s));
 
   const add = (event: FormEvent) => {
     event.preventDefault();
