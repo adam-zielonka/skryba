@@ -536,8 +536,12 @@ Interfejs i komunikaty są po polsku.
   (`listBehind` w `WorkView.tsx`). Cofnięcie historii trwa chwilę: przez ten czas adres jest dawny (`isReturning`),
   a test, który zaraz potem zmienia adres, czeka najpierw na powrót. Nowy stan listy, po którym autor trafia
   do tekstu, bierz z `useVisitState`; filtr, który wraca, musi dać się wyłączyć także wtedy, gdy nic już do niego
-  nie pasuje (etap bez tekstów w teczce). Wyniki wyszukiwania tej pamięci nie mają: wracają z zapytaniem z adresu,
-  od początku listy.
+  nie pasuje (etap bez tekstów w teczce). Okno wyszukiwania ma wizytę własnego wpisu (`App` podaje ją oknom nad
+  widokiem osobno), a pisane zapytanie zastępuje adres tego samego wpisu, więc wizyta zostaje: pod nią leżą
+  przewinięcie wyników, rodzaj, zbiór, kolejność, „też w koszu”, długość listy i wybrany wynik, a zapytanie niesie
+  adres. Okno otwarte z zapytaniem z adresu nie liczy go jako pisanego (`typed` w `views/Search.tsx`): wyniki są
+  od razu ostateczne, a to, co wróciło z wizytą, nie jest zerowane (`shownFor`); zeruje je dopiero zmiana zapytania
+  albo filtra. Odnośnik z szukanym słowem nad tekstem cofa do wyników tak jak strzałka do listy.
 - Okno nad widokiem (ustawienia, statystyki, wyszukiwanie) zamyka `closeOverlay`
   z `apps/web/src/lib/router.ts`, nie `go`: inaczej „wstecz” otwierałoby je z powrotem. Stronę
   przeładowuje tylko `apps/web/src/lib/update.ts`, i tylko gdy nic nie jest w toku (`isBusy`),

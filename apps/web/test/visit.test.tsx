@@ -1,7 +1,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { forgetVisits } from "../src/lib/visit.ts";
-import { button, click, created, draft, fakeServer, host, launch, page, shutdown, sync, type, until, view, visit } from "./harness.tsx";
+import { button, choose, click, created, draft, fakeServer, host, launch, page, shutdown, sync, type, until, view, visit } from "./harness.tsx";
 
 const { disk } = vi.hoisted(() => ({ disk: new Map<string, unknown>() }));
 vi.mock("idb-keyval", () => ({
@@ -243,4 +243,93 @@ test("teczka: etap wybrany jako filtr wraca z listą i daje się wyłączyć, gd
   await click(chip("Szkic") as Element);
   await until(() => entryLink("s1") !== null && entryLink("s2") !== null, "cała lista");
   expect(chip("Szkic")).toBeUndefined();
+});
+
+/** Wyniki wyszukiwania: okno stoi nad widokiem, poza jego drzewem. */
+const results = () => document.querySelector<HTMLElement>('[data-testid="search-results"]') as HTMLElement;
+const hits = () => [...document.querySelectorAll<HTMLElement>('[data-testid="search-hit"]')];
+const searchbox = () => document.querySelector<HTMLInputElement>('input[role="searchbox"]');
+const order = () => document.querySelector<HTMLElement>('[aria-label="Kolejność wyników"]');
+const found = "#/szukaj/latarnia";
+
+/** Czterdzieści wpisów z tym samym słowem: więcej, niż lista wyników pokazuje od razu. */
+function lighthouses(server: ReturnType<typeof fakeServer>): void {
+  server.seed(journal(TRAVELS), ...Array.from({ length: 40 }, (_, i) => entry(`l${i}`, `2025-${String(1 + (i % 12)).padStart(2, "0")}-${String(1 + (i % 28)).padStart(2, "0")}`, `Dzień ${i}. Latarnia świeciła nad zatoką.`)));
+}
+
+/** Autor szuka słowa, zmienia kolejność, rozwija listę i przewija ją. */
+async function searched(server: ReturnType<typeof fakeServer>): Promise<void> {
+  await launch(server.backend, "#/dziennik");
+  await until(() => filter() !== null, "dziennik");
+  await visit("#/szukaj");
+  await until(() => searchbox() !== null, "okno wyszukiwania");
+  await type(searchbox(), "latarnia");
+  await until(() => location.hash === found && hits().length === 30, "pierwsze wyniki");
+  await choose(order(), "Najstarsze");
+  await until(() => order()?.textContent?.includes("Najstarsze") === true, "kolejność wyników");
+  await click(button(/^Pokaż więcej/));
+  await until(() => hits().length === 40, "cała lista wyników");
+  await act(async () => {
+    results().scrollTop = 700;
+    results().dispatchEvent(new Event("scroll"));
+  });
+}
+
+/** Telefon: wynik otwiera się naciśnięciem. Na szerokim ekranie naciśnięcie go wybiera, a otwiera przycisk w wierszu. */
+const phone = () => vi.spyOn(window, "matchMedia").mockImplementation((query) => ({ matches: query === "(max-width: 639px)", media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
+
+const openHit = async (index: number, wide = false) => {
+  const hit = hits()[index] as HTMLElement;
+  await click(hit);
+  if (wide) await click(button(/^Otwórz: /, hit));
+  await until(() => location.hash.startsWith("#/w/") && view() !== null, "tekst otwarty z wyników");
+};
+
+const backInResults = async () => {
+  await until(() => location.hash === found && hits().length > 0, "powrót do wyników");
+  expect(hits().length).toBe(40);
+  expect(order()?.textContent).toContain("Najstarsze");
+  expect(results().scrollTop).toBe(700);
+  expect(searchbox()?.value).toBe("latarnia");
+};
+
+test("wyniki wyszukiwania: odnośnik z szukanym słowem nad tekstem wraca do listy tam, gdzie była", async () => {
+  phone();
+  const server = fakeServer();
+  lighthouses(server);
+  await searched(server);
+  const before = history.length;
+
+  await openHit(35);
+  expect(history.length).toBe(before + 1);
+  await follow(document.querySelector('[data-testid="find-bar"] a'));
+  await backInResults();
+  // powrót cofnął historię, zamiast otwierać wyszukiwanie od nowa
+  expect(history.length).toBe(before + 1);
+});
+
+test("wyniki wyszukiwania: „wstecz” przeglądarki wraca do listy tam, gdzie była, a nowe szukanie zaczyna od początku", async () => {
+  const server = fakeServer();
+  lighthouses(server);
+  await searched(server);
+
+  // szeroki ekran: wybrany wynik stoi w podglądzie obok listy i też wraca
+  await openHit(12, true);
+  await act(async () => history.back());
+  await backInResults();
+  expect(hits()[12]?.getAttribute("aria-current")).toBe("true");
+
+  // zmiana zapytania zaczyna listę od początku, jak dotąd
+  await type(searchbox(), "latarnia zatoką");
+  await until(() => location.hash === `#/szukaj/${encodeURIComponent("latarnia zatoką")}`, "nowe zapytanie w adresie");
+  expect(hits().length).toBe(30);
+
+  // okno otwarte od nowa niczego nie pamięta
+  await click(button("Zamknij wyszukiwanie"));
+  await until(() => searchbox() === null, "okno zamknięte");
+  await visit(found);
+  await until(() => hits().length > 0, "wyniki od nowa");
+  expect(hits().length).toBe(30);
+  expect(order()?.textContent).toContain("Najtrafniejsze");
+  expect(results().scrollTop).toBe(0);
 });

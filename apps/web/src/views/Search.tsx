@@ -21,6 +21,7 @@ import { localStamp } from "../lib/media.ts";
 import { KIND_META, formatFullDate, titleOf } from "../lib/meta.ts";
 import { type Route, currentRoute, go, replaceRoute } from "../lib/router.ts";
 import { forgetSearches, recentSearches, rememberSearch, searchLibrary } from "../lib/search.ts";
+import { useVisitScroll, useVisitState } from "../lib/visit.ts";
 import { sync } from "../sync.ts";
 
 const PAGE = 30;
@@ -108,13 +109,15 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
   const [query, setQuery] = useState(initial);
   const deferred = useDeferredValue(query);
   const [settled, setSettled] = useState(true);
-  const [kind, setKind] = useState<"all" | ShelfKind>("all");
-  const [shelf, setShelf] = useState<string | null>(null);
-  const [sort, setSort] = useState<SearchSort>("relevance");
-  const [trashed, setTrashed] = useState(false);
-  const [limit, setLimit] = useState(PAGE);
-  const [selected, setSelected] = useState(0);
-  const [focusAt, setFocusAt] = useState<number | null>(null);
+  // Zawężenie, kolejność, długość listy i wybrany wynik należą do wizyty (`lib/visit.ts`): „wstecz” z tekstu
+  // otwartego z wyników wraca do tej samej listy, w tym samym miejscu. Zapytanie niesie adres.
+  const [kind, setKind] = useVisitState<"all" | ShelfKind>("rodzaj", "all");
+  const [shelf, setShelf] = useVisitState<string | null>("zbior", null);
+  const [sort, setSort] = useVisitState<SearchSort>("kolejnosc", "relevance");
+  const [trashed, setTrashed] = useVisitState("kosz", false);
+  const [limit, setLimit] = useVisitState("ile", PAGE);
+  const [selected, setSelected] = useVisitState("wybrany", 0);
+  const [focusAt, setFocusAt] = useVisitState<number | null>("miejsce", null);
   // Rozmowa z Claude o bibliotece żyje poza tym oknem: wraca po powrocie ze źródła, które otwarło tekst.
   const talk = useLibraryTalk();
   useHold(talk.pending !== null || talk.turns.length > 0 || talk.draft.trim() !== "");
@@ -124,6 +127,9 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
   const narrow = useNarrow();
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLUListElement>(null);
+  const results = useRef<HTMLDivElement>(null);
+  const resultsBody = useRef<HTMLDivElement>(null);
+  useVisitScroll(results, resultsBody);
   /** Ostatnie zapytanie zapisane w adresie przez ten widok; inne oznacza nawigację przeglądarki. */
   const written = useRef(initial);
   const blocked = useAiBlocked("library");
@@ -140,7 +146,12 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
   }, [initial]);
 
   // Adres nadąża za zapytaniem, żeby „wstecz” z otwartego tekstu wracało do tych samych wyników.
+  // Zapytania, z którym okno się otworzyło, nikt nie pisze i adres już je niesie: wyniki są od razu ostateczne.
+  // Inaczej lista, do której autor wraca, zmieniałaby się na chwilę pod zapamiętanym miejscem.
+  const typed = useRef(query);
   useEffect(() => {
+    if (typed.current === query) return;
+    typed.current = query;
     setSettled(false);
     const settle = setTimeout(() => setSettled(true), SETTLE_MS);
     const address = setTimeout(() => {
@@ -175,12 +186,17 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
     return { base: whole, out: shelf ? run([shelf]) : whole };
   }, [deferred, settled, scope, shelf, trashed, sort, limit, kind, library]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: nowe zapytanie albo filtr zaczyna listę od początku
+  // Nowe zapytanie albo filtr zaczyna listę od początku. Okno otwarte z tym, co zostało pod wizytą, niczego
+  // nie zmieniło: wybrany wynik i długość listy zostają.
+  const asked = [deferred, kind, shelf ?? "", sort, trashed].join("\u0000");
+  const shownFor = useRef(asked);
   useEffect(() => {
+    if (shownFor.current === asked) return;
+    shownFor.current = asked;
     setSelected(0);
     setFocusAt(null);
     setLimit(PAGE);
-  }, [deferred, kind, shelf, sort, trashed]);
+  }, [asked, setSelected, setFocusAt, setLimit]);
 
   const entries = useMemo<Entry[]>(
     () =>
@@ -361,7 +377,7 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
                   <SelectItem value="oldest">Najstarsze</SelectItem>
                 </SelectContent>
               </Select>
-              <Button variant={trashed ? "secondary" : "ghost"} size="sm" aria-pressed={trashed} onClick={() => setTrashed((on) => !on)} className={cn("shrink-0", !trashed && "text-muted-foreground")}>
+              <Button variant={trashed ? "secondary" : "ghost"} size="sm" aria-pressed={trashed} onClick={() => setTrashed(!trashed)} className={cn("shrink-0", !trashed && "text-muted-foreground")}>
                 Też w koszu
               </Button>
               <span className="flex-1" />
@@ -376,194 +392,196 @@ export function SearchView({ initial, library, shelves, onClose }: { initial: st
 
         <div className="flex min-h-0 flex-1">
           <div className={cn("flex min-h-0 w-full flex-col", wide && current && "lg:w-[27rem] lg:shrink-0 lg:border-r xl:w-[31rem]")}>
-            <div className="min-h-0 flex-1 overflow-y-auto" data-testid="search-results">
-              <LibraryTalkCard talk={talk} shelves={askScope} blocked={blocked} />
+            <div ref={results} className="min-h-0 flex-1 overflow-y-auto" data-testid="search-results">
+              <div ref={resultsBody}>
+                <LibraryTalkCard talk={talk} shelves={askScope} blocked={blocked} />
 
-              {idle ? (
-                <div className="flex flex-col gap-5 px-3 py-4 md:px-5">
-                  {recent.length > 0 && (
-                    <section className="flex flex-col gap-2">
-                      <div className="flex items-center justify-between">
-                        <h2 className="text-sm font-semibold text-muted-foreground">Ostatnio szukane</h2>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="text-muted-foreground"
-                          onClick={() => {
-                            forgetSearches();
-                            setRecent([]);
-                          }}
-                        >
-                          Wyczyść
-                        </Button>
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {recent.map((item) => (
-                          <Button key={item} variant="outline" size="sm" onClick={() => fill(item)} className="max-w-full">
-                            <span className="truncate">{item}</span>
+                {idle ? (
+                  <div className="flex flex-col gap-5 px-3 py-4 md:px-5">
+                    {recent.length > 0 && (
+                      <section className="flex flex-col gap-2">
+                        <div className="flex items-center justify-between">
+                          <h2 className="text-sm font-semibold text-muted-foreground">Ostatnio szukane</h2>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="text-muted-foreground"
+                            onClick={() => {
+                              forgetSearches();
+                              setRecent([]);
+                            }}
+                          >
+                            Wyczyść
                           </Button>
-                        ))}
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {recent.map((item) => (
+                            <Button key={item} variant="outline" size="sm" onClick={() => fill(item)} className="max-w-full">
+                              <span className="truncate">{item}</span>
+                            </Button>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+                    {labels.length > 0 && (
+                      <section className="flex flex-col gap-2" data-testid="labels">
+                        <h2 className="text-sm font-semibold text-muted-foreground">Etykiety</h2>
+                        <div className="flex flex-wrap gap-1.5">
+                          {(allLabels ? labels : labels.slice(0, LABELS_SHOWN)).map(({ tag, count }) => (
+                            <Button key={tag} variant="outline" size="sm" onClick={() => fill(tagQuery(tag))} className="max-w-full" aria-label={`Etykieta ${tag}: ${plural(count, "tekst", "teksty", "tekstów")}`}>
+                              <span className="truncate">{tag}</span>
+                              <span className="text-xs text-muted-foreground tabular-nums">{count}</span>
+                            </Button>
+                          ))}
+                          {!allLabels && labels.length > LABELS_SHOWN && (
+                            <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setAllLabels(true)}>
+                              Pokaż wszystkie ({labels.length})
+                            </Button>
+                          )}
+                        </div>
+                      </section>
+                    )}
+                    <section className="flex flex-col gap-2">
+                      <h2 className="text-sm font-semibold text-muted-foreground">Jak szukać</h2>
+                      <p className="max-w-prose text-sm text-muted-foreground">
+                        Wpisz słowo w dowolnej formie: „latarnia” znajdzie też „latarni” i „latarnią”, a literówka nie przeszkadza. Poniższe zapisy zawężają wyniki; kliknij, żeby
+                        spróbować.
+                      </p>
+                      <div className="-mx-2 max-w-xl">
+                        <Syntax onPick={fill} />
                       </div>
                     </section>
-                  )}
-                  {labels.length > 0 && (
-                    <section className="flex flex-col gap-2" data-testid="labels">
-                      <h2 className="text-sm font-semibold text-muted-foreground">Etykiety</h2>
-                      <div className="flex flex-wrap gap-1.5">
-                        {(allLabels ? labels : labels.slice(0, LABELS_SHOWN)).map(({ tag, count }) => (
-                          <Button key={tag} variant="outline" size="sm" onClick={() => fill(tagQuery(tag))} className="max-w-full" aria-label={`Etykieta ${tag}: ${plural(count, "tekst", "teksty", "tekstów")}`}>
-                            <span className="truncate">{tag}</span>
-                            <span className="text-xs text-muted-foreground tabular-nums">{count}</span>
-                          </Button>
+                    <section className="flex max-w-prose flex-col gap-1.5">
+                      <h2 className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
+                        <Sparkles className="size-3.5" aria-hidden /> Zapytaj {assistantName("library")}
+                      </h2>
+                      <p className="text-sm text-muted-foreground">
+                        Gdy pamiętasz sens, a nie słowa, wpisz pytanie zwykłym zdaniem, na przykład „w którym wpisie była burza nad morzem?”. {assistantName("library")} dobierze słowa do
+                        szukania, przeczyta znalezione fragmenty i odpowie, wskazując miejsca w tekstach. Pod odpowiedzią możesz dopytać albo zachować ją jako
+                        notatkę. Do {assistantName("library")} idzie pytanie i te fragmenty, a z dopytaniem także wcześniejsza część rozmowy; nigdy cała biblioteka. Samo wyszukiwanie
+                        działa na tym urządzeniu i niczego nie wysyła.
+                      </p>
+                    </section>
+                  </div>
+                ) : (
+                  <>
+                    <p className="px-3 pt-3 pb-1 text-xs text-muted-foreground md:px-5" role="status" data-testid="search-summary">
+                      {out.total === 0
+                        ? `Nic nie pasuje do „${deferred.trim()}”.`
+                        : `${plural(out.total, "tekst", "teksty", "tekstów")}${out.occurrences > 0 ? ` · ${plural(out.occurrences, "trafienie", "trafienia", "trafień")} w treści` : ""}`}
+                    </p>
+                    {out.corrections.length > 0 && (
+                      <p className="px-3 pb-1 text-sm md:px-5">
+                        {out.corrections.map((fix) => (
+                          <span key={fix.from} className="mr-2">
+                            Nie ma słowa „{fix.from}”. Pokazuję podobne:{" "}
+                            <span className="whitespace-nowrap">
+                              <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" onClick={() => fill(replaceWord(query, fix.from, fix.to))}>
+                                {fix.to}
+                              </button>
+                              .
+                            </span>
+                          </span>
                         ))}
-                        {!allLabels && labels.length > LABELS_SHOWN && (
-                          <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={() => setAllLabels(true)}>
-                            Pokaż wszystkie ({labels.length})
+                      </p>
+                    )}
+                    {out.total === 0 && (
+                      <div className="flex max-w-prose flex-col gap-2 px-3 py-2 text-sm text-muted-foreground md:px-5">
+                        <p>Spróbuj innego słowa albo mniej słów naraz. Jeśli pamiętasz tylko sens, a nie słowa, zapytaj {assistantName("library")} zwykłym zdaniem.</p>
+                        {(kind !== "all" || shelf) && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="self-start"
+                            onClick={() => {
+                              setKind("all");
+                              setShelf(null);
+                            }}
+                          >
+                            Szukaj we wszystkich zbiorach
                           </Button>
                         )}
                       </div>
-                    </section>
-                  )}
-                  <section className="flex flex-col gap-2">
-                    <h2 className="text-sm font-semibold text-muted-foreground">Jak szukać</h2>
-                    <p className="max-w-prose text-sm text-muted-foreground">
-                      Wpisz słowo w dowolnej formie: „latarnia” znajdzie też „latarni” i „latarnią”, a literówka nie przeszkadza. Poniższe zapisy zawężają wyniki; kliknij, żeby
-                      spróbować.
-                    </p>
-                    <div className="-mx-2 max-w-xl">
-                      <Syntax onPick={fill} />
-                    </div>
-                  </section>
-                  <section className="flex max-w-prose flex-col gap-1.5">
-                    <h2 className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
-                      <Sparkles className="size-3.5" aria-hidden /> Zapytaj {assistantName("library")}
-                    </h2>
-                    <p className="text-sm text-muted-foreground">
-                      Gdy pamiętasz sens, a nie słowa, wpisz pytanie zwykłym zdaniem, na przykład „w którym wpisie była burza nad morzem?”. {assistantName("library")} dobierze słowa do
-                      szukania, przeczyta znalezione fragmenty i odpowie, wskazując miejsca w tekstach. Pod odpowiedzią możesz dopytać albo zachować ją jako
-                      notatkę. Do {assistantName("library")} idzie pytanie i te fragmenty, a z dopytaniem także wcześniejsza część rozmowy; nigdy cała biblioteka. Samo wyszukiwanie
-                      działa na tym urządzeniu i niczego nie wysyła.
-                    </p>
-                  </section>
-                </div>
-              ) : (
-                <>
-                  <p className="px-3 pt-3 pb-1 text-xs text-muted-foreground md:px-5" role="status" data-testid="search-summary">
-                    {out.total === 0
-                      ? `Nic nie pasuje do „${deferred.trim()}”.`
-                      : `${plural(out.total, "tekst", "teksty", "tekstów")}${out.occurrences > 0 ? ` · ${plural(out.occurrences, "trafienie", "trafienia", "trafień")} w treści` : ""}`}
-                  </p>
-                  {out.corrections.length > 0 && (
-                    <p className="px-3 pb-1 text-sm md:px-5">
-                      {out.corrections.map((fix) => (
-                        <span key={fix.from} className="mr-2">
-                          Nie ma słowa „{fix.from}”. Pokazuję podobne:{" "}
-                          <span className="whitespace-nowrap">
-                            <button type="button" className="font-medium text-primary underline-offset-2 hover:underline" onClick={() => fill(replaceWord(query, fix.from, fix.to))}>
-                              {fix.to}
-                            </button>
-                            .
-                          </span>
-                        </span>
-                      ))}
-                    </p>
-                  )}
-                  {out.total === 0 && (
-                    <div className="flex max-w-prose flex-col gap-2 px-3 py-2 text-sm text-muted-foreground md:px-5">
-                      <p>Spróbuj innego słowa albo mniej słów naraz. Jeśli pamiętasz tylko sens, a nie słowa, zapytaj {assistantName("library")} zwykłym zdaniem.</p>
-                      {(kind !== "all" || shelf) && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="self-start"
-                          onClick={() => {
-                            setKind("all");
-                            setShelf(null);
-                          }}
-                        >
-                          Szukaj we wszystkich zbiorach
-                        </Button>
-                      )}
-                    </div>
-                  )}
-                  <ul ref={list} className="flex flex-col px-1.5 pb-4 md:px-3" aria-label="Wyniki wyszukiwania">
-                    {entries.map((entry, index) => {
-                      const heading = tierLabel(entry.hit.tier);
-                      const first = heading && entries[index - 1]?.hit.tier !== entry.hit.tier;
-                      const active = wide && index === selected;
-                      return (
-                        <li key={`${entry.hit.kind}-${entry.hit.id}`} data-index={index}>
-                          {first && <p className="px-2 pt-4 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{heading}</p>}
-                          {/* biome-ignore lint/a11y/useKeyWithClickEvents: wybór klawiaturą obsługują strzałki i Enter w polu szukania */}
-                          {/* biome-ignore lint/a11y/noStaticElementInteractions: wiersz zawiera własne przyciski, więc sam nie może być przyciskiem */}
-                          <div
-                            className={cn("group flex cursor-pointer flex-col gap-1 rounded-lg px-2 py-2.5 md:px-2.5", active ? "bg-accent" : "hover:bg-accent/50")}
-                            data-testid="search-hit"
-                            aria-current={active ? "true" : undefined}
-                            onClick={() => (wide ? pick(index) : open(entry))}
-                            onDoubleClick={() => open(entry)}
-                          >
-                            <div className="flex items-start gap-2">
-                              {entry.hit.kind === "capture" ? <InboxIcon className="mt-1 size-4 shrink-0 text-muted-foreground" aria-hidden /> : <FileText className="mt-1 size-4 shrink-0 text-muted-foreground" aria-hidden />}
-                              <div className="min-w-0 flex-1">
-                                <p className="truncate font-serif text-base leading-snug font-semibold">
-                                  <Marked text={entry.title} marks={entry.titleMarks} />
-                                </p>
-                                <p className="truncate text-xs text-muted-foreground">
-                                  {entry.meta}
-                                  {entry.hit.count > 1 && ` · ${plural(entry.hit.count, "trafienie", "trafienia", "trafień")}`}
-                                </p>
+                    )}
+                    <ul ref={list} className="flex flex-col px-1.5 pb-4 md:px-3" aria-label="Wyniki wyszukiwania">
+                      {entries.map((entry, index) => {
+                        const heading = tierLabel(entry.hit.tier);
+                        const first = heading && entries[index - 1]?.hit.tier !== entry.hit.tier;
+                        const active = wide && index === selected;
+                        return (
+                          <li key={`${entry.hit.kind}-${entry.hit.id}`} data-index={index}>
+                            {first && <p className="px-2 pt-4 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{heading}</p>}
+                            {/* biome-ignore lint/a11y/useKeyWithClickEvents: wybór klawiaturą obsługują strzałki i Enter w polu szukania */}
+                            {/* biome-ignore lint/a11y/noStaticElementInteractions: wiersz zawiera własne przyciski, więc sam nie może być przyciskiem */}
+                            <div
+                              className={cn("group flex cursor-pointer flex-col gap-1 rounded-lg px-2 py-2.5 md:px-2.5", active ? "bg-accent" : "hover:bg-accent/50")}
+                              data-testid="search-hit"
+                              aria-current={active ? "true" : undefined}
+                              onClick={() => (wide ? pick(index) : open(entry))}
+                              onDoubleClick={() => open(entry)}
+                            >
+                              <div className="flex items-start gap-2">
+                                {entry.hit.kind === "capture" ? <InboxIcon className="mt-1 size-4 shrink-0 text-muted-foreground" aria-hidden /> : <FileText className="mt-1 size-4 shrink-0 text-muted-foreground" aria-hidden />}
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate font-serif text-base leading-snug font-semibold">
+                                    <Marked text={entry.title} marks={entry.titleMarks} />
+                                  </p>
+                                  <p className="truncate text-xs text-muted-foreground">
+                                    {entry.meta}
+                                    {entry.hit.count > 1 && ` · ${plural(entry.hit.count, "trafienie", "trafienia", "trafień")}`}
+                                  </p>
+                                </div>
+                                <Button
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  className="-mt-0.5 shrink-0 text-muted-foreground max-lg:hidden"
+                                  aria-label={`Otwórz: ${entry.title}`}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    open(entry);
+                                  }}
+                                >
+                                  <ArrowUpRight />
+                                </Button>
                               </div>
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                className="-mt-0.5 shrink-0 text-muted-foreground max-lg:hidden"
-                                aria-label={`Otwórz: ${entry.title}`}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  open(entry);
-                                }}
-                              >
-                                <ArrowUpRight />
-                              </Button>
+                              {entry.fields.map((field) => (
+                                <p key={field.label} className="ml-6 px-1.5 text-sm text-muted-foreground">
+                                  {field.label}: <Marked text={field.text} marks={field.marks} />
+                                </p>
+                              ))}
+                              {entry.hit.snippets.length === 0 && entry.text.trim() && <p className="ml-6 line-clamp-2 px-1.5 font-serif text-sm leading-relaxed text-muted-foreground">{excerpt(entry.text, 180)}</p>}
+                              {entry.hit.snippets.map((snippet) => (
+                                <button
+                                  key={snippet.at}
+                                  type="button"
+                                  className="ml-6 rounded-md px-1.5 py-0.5 text-left font-serif text-sm leading-relaxed text-foreground/85 hover:bg-background/70"
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    if (!wide) return open(entry, snippet.at);
+                                    setSelected(index);
+                                    setFocusAt(snippet.at);
+                                  }}
+                                >
+                                  {snippet.clippedStart && "…"}
+                                  <Marked text={snippet.text} marks={snippet.marks} />
+                                  {snippet.clippedEnd && "…"}
+                                </button>
+                              ))}
                             </div>
-                            {entry.fields.map((field) => (
-                              <p key={field.label} className="ml-6 px-1.5 text-sm text-muted-foreground">
-                                {field.label}: <Marked text={field.text} marks={field.marks} />
-                              </p>
-                            ))}
-                            {entry.hit.snippets.length === 0 && entry.text.trim() && <p className="ml-6 line-clamp-2 px-1.5 font-serif text-sm leading-relaxed text-muted-foreground">{excerpt(entry.text, 180)}</p>}
-                            {entry.hit.snippets.map((snippet) => (
-                              <button
-                                key={snippet.at}
-                                type="button"
-                                className="ml-6 rounded-md px-1.5 py-0.5 text-left font-serif text-sm leading-relaxed text-foreground/85 hover:bg-background/70"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  if (!wide) return open(entry, snippet.at);
-                                  setSelected(index);
-                                  setFocusAt(snippet.at);
-                                }}
-                              >
-                                {snippet.clippedStart && "…"}
-                                <Marked text={snippet.text} marks={snippet.marks} />
-                                {snippet.clippedEnd && "…"}
-                              </button>
-                            ))}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  {out.total > entries.length && (
-                    <div className="px-3 pb-6 md:px-5">
-                      <Button variant="outline" size="sm" onClick={() => setLimit((value) => value + PAGE)}>
-                        Pokaż więcej ({out.total - entries.length})
-                      </Button>
-                    </div>
-                  )}
-                </>
-              )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    {out.total > entries.length && (
+                      <div className="px-3 pb-6 md:px-5">
+                        <Button variant="outline" size="sm" onClick={() => setLimit(limit + PAGE)}>
+                          Pokaż więcej ({out.total - entries.length})
+                        </Button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
             </div>
             {wide && !idle && entries.length > 0 && (
               <p className="flex shrink-0 items-center gap-3 border-t px-5 py-2 text-xs text-muted-foreground">

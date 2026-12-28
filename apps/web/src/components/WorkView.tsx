@@ -1096,7 +1096,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
         {find && !focus && (
           <div className="flex shrink-0 items-center gap-1 border-b bg-muted/60 py-1 pr-1.5 pl-3 text-sm md:pl-5" role="search" aria-label="Szukane w tym tekście" data-testid="find-bar">
             <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-            <a href={href({ name: "search", query: find })} className="min-w-0 truncate rounded px-1 font-medium hover:bg-accent" title="Wróć do wyników wyszukiwania">
+            <a href={href({ name: "search", query: find })} onClick={backOnClick({ name: "search", query: find })} className="min-w-0 truncate rounded px-1 font-medium hover:bg-accent" title="Wróć do wyników wyszukiwania">
               {find}
             </a>
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums" aria-live="polite" data-testid="find-count">

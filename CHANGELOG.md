@@ -14,6 +14,20 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.33.3 — 2026-12-28
+
+### Poprawione
+
+- **Wyniki wyszukiwania wracają tam, gdzie były.** Po otwarciu tekstu z wyników i powrocie lista stawała na początku,
+  skrócona do pierwszych trzydziestu pozycji i bez wybranego zawężenia. Teraz „wstecz” (gest, przycisk przeglądarki
+  i szukane słowo nad tekstem) wraca do wyników w tym samym miejscu: z tym samym rodzajem zbioru, zbiorem,
+  kolejnością, „Też w koszu”, listą rozwiniętą przez „Pokaż więcej” i tym samym wynikiem w podglądzie obok.
+  Nowe zapytanie i wyszukiwanie otwarte od nowa zaczynają jak dotąd od początku.
+- Szukane słowo nad tekstem cofa do wyników, zamiast otwierać wyszukiwanie jeszcze raz, więc „wstecz” nie prowadzi
+  potem z powrotem do tekstu.
+- Wyszukiwanie otwarte z gotowym zapytaniem (z adresu albo z zaznaczonego fragmentu) pokazuje od razu ostateczne
+  wyniki, bez chwili, w której lista była liczona jak dla słowa w trakcie pisania.
+
 ## 0.33.2 — 2026-12-28
 
 ### Poprawione

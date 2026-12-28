@@ -267,19 +267,19 @@ export function App() {
               {/* Błąd jednego widoku zostaje w nim: pasek, zakładki, komunikaty i synchronizacja działają dalej. */}
               <ErrorBoundary resetKey={href(route)} fallback={(retry) => <ViewFailed retry={retry} home={route.name === "home" ? undefined : () => leaveFailed(route)} />}>
                 <VisitContext.Provider value={under.current}>
-                {route.name === "home" && <Home library={state.library} shelves={shelves} inboxCount={inboxCount} />}
-                {route.name === "writing" && <Writing library={state.library} shelves={shelves} />}
-                {route.name === "journal" && <JournalView key="wszystkie" shelves={shelves} current={journals.length === 1 ? (journals[0] ?? null) : null} route={route} />}
-                {shelf?.kind === "book" && <BookView key={shelf.name} shelf={shelf} library={state.library} />}
-                {route.name === "shelf" && shelf?.kind === "journal" && <JournalView key={shelf.name} shelves={shelves} current={shelf} route={route} />}
-                {shelf?.kind === "collection" && <CollectionView key={shelf.name} shelf={shelf} />}
-                {route.name === "work" && work && !work.trashed && <WorkView key={work.id} work={work} find={route.find} at={route.at} />}
-                {route.name === "inbox" && <Inbox />}
-                {awaited && (
-                  <div className="grid h-full place-items-center">
-                    <Spinner label="Otwieram…" />
-                  </div>
-                )}
+                  {route.name === "home" && <Home library={state.library} shelves={shelves} inboxCount={inboxCount} />}
+                  {route.name === "writing" && <Writing library={state.library} shelves={shelves} />}
+                  {route.name === "journal" && <JournalView key="wszystkie" shelves={shelves} current={journals.length === 1 ? (journals[0] ?? null) : null} route={route} />}
+                  {shelf?.kind === "book" && <BookView key={shelf.name} shelf={shelf} library={state.library} />}
+                  {route.name === "shelf" && shelf?.kind === "journal" && <JournalView key={shelf.name} shelves={shelves} current={shelf} route={route} />}
+                  {shelf?.kind === "collection" && <CollectionView key={shelf.name} shelf={shelf} />}
+                  {route.name === "work" && work && !work.trashed && <WorkView key={work.id} work={work} find={route.find} at={route.at} />}
+                  {route.name === "inbox" && <Inbox />}
+                  {awaited && (
+                    <div className="grid h-full place-items-center">
+                      <Spinner label="Otwieram…" />
+                    </div>
+                  )}
                 </VisitContext.Provider>
               </ErrorBoundary>
             </div>
@@ -301,9 +301,12 @@ export function App() {
             ) : null;
           }}
         >
-          {address.name === "settings" && <SettingsView section={address.section ?? null} library={state.library} shelves={shelves} onClose={() => closeOverlay(route)} />}
-          {address.name === "stats" && <StatsView library={state.library} shelves={shelves} year={address.year ?? null} onClose={() => closeOverlay(route)} />}
-          {address.name === "search" && <SearchView initial={address.query ?? ""} library={state.library} shelves={shelves} onClose={() => closeOverlay(route)} />}
+          {/* Okno ma własny wpis historii, więc własną pamięć wizyty: wyniki wyszukiwania wracają tam, gdzie były. */}
+          <VisitContext.Provider value={isOverlay(address) ? visit : ""}>
+            {address.name === "settings" && <SettingsView section={address.section ?? null} library={state.library} shelves={shelves} onClose={() => closeOverlay(route)} />}
+            {address.name === "stats" && <StatsView library={state.library} shelves={shelves} year={address.year ?? null} onClose={() => closeOverlay(route)} />}
+            {address.name === "search" && <SearchView initial={address.query ?? ""} library={state.library} shelves={shelves} onClose={() => closeOverlay(route)} />}
+          </VisitContext.Provider>
         </ErrorBoundary>
         <CommandPalette open={searching} onOpenChange={setSearching} library={state.library} shelves={shelves} />
         {capturing && <CaptureSheet onClose={() => setCapturing(false)} stay={writing} />}
