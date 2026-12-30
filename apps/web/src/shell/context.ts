@@ -24,12 +24,14 @@ export interface Shell {
    * w oknie ma to przetrwać.
    */
   journalSetup(shelf: string, what: JournalSetupKind): void;
+  /** Okno zakładek teczki. Należy do całej aplikacji z tego samego powodu co okna dziennika. */
+  folderTabs(shelf: string): void;
   /** Tryb skupienia: znika wszystko poza tekstem. */
   focus: boolean;
   setFocus(on: boolean): void;
 }
 
-export const ShellContext = createContext<Shell>({ capture() {}, search() {}, jump() {}, newShelf() {}, importFiles() {}, journalSetup() {}, focus: false, setFocus() {} });
+export const ShellContext = createContext<Shell>({ capture() {}, search() {}, jump() {}, newShelf() {}, importFiles() {}, journalSetup() {}, folderTabs() {}, focus: false, setFocus() {} });
 
 export function useShell(): Shell {
   return useContext(ShellContext);

@@ -26,6 +26,7 @@ import { type JournalSetupKind, type Shell, ShellContext } from "./shell/context
 import { sync, useSync } from "./sync.ts";
 import { BookView } from "./views/Book.tsx";
 import { CollectionView } from "./views/Collection.tsx";
+import { FolderTabsDialog } from "./views/FolderTabs.tsx";
 import { Home } from "./views/Home.tsx";
 import { ImportDialog } from "./views/Import.tsx";
 import { JournalView } from "./views/Journal.tsx";
@@ -90,6 +91,7 @@ export function App() {
   const [newShelf, setNewShelf] = useState<ShelfKind | null>(null);
   const [importing, setImporting] = useState<{ shelf?: string } | null>(null);
   const [journalSetup, setJournalSetup] = useState<{ shelf: string; what: JournalSetupKind } | null>(null);
+  const [folderTabs, setFolderTabs] = useState<string | null>(null);
   const [focus, setFocus] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem(SIDEBAR_KEY) !== "0");
   const demo = sync().backend.demo;
@@ -186,6 +188,7 @@ export function App() {
       newShelf: setNewShelf,
       importFiles: (shelf) => setImporting(shelf === undefined ? {} : { shelf }),
       journalSetup: (shelf, what) => setJournalSetup({ shelf, what }),
+      folderTabs: (shelf) => setFolderTabs(shelf),
       focus,
       setFocus,
     }),
@@ -313,6 +316,7 @@ export function App() {
         {newShelf && <NewShelfDialog initialKind={newShelf} onClose={() => setNewShelf(null)} />}
         {importing && <ImportDialog {...(importing.shelf !== undefined ? { shelf: importing.shelf } : {})} onClose={() => setImporting(null)} />}
         {journalSetup && <JournalSetupDialog key={`${journalSetup.what}:${journalSetup.shelf}`} journal={journalSetup.shelf} what={journalSetup.what} onClose={() => setJournalSetup(null)} />}
+        {folderTabs !== null && <FolderTabsDialog key={folderTabs} folder={folderTabs} onClose={() => setFolderTabs(null)} />}
 
         {/* W tekście komunikat stoi nad paskiem stanu, a gdy narzędzie zakrywa ekran i ma u dołu pole — nad tym polem (`Panel`). */}
         {notice && (

@@ -110,8 +110,8 @@ export function splitWork(session: MoveSession, title: string): boolean {
   const name = title.trim();
   const workId = newId();
   // 1. Najpierw nowy tekst z dalszym ciągiem. Dopóki nie powstał, ten tekst zostaje nietknięty. Nowy
-  //    dziedziczy to, co mówi, gdzie leży i kiedy powstał: zbiór, datę, godzinę, miejsce, etap i miejsce
-  //    w książce. Wpis dziennika z tą samą datą i godziną stoi za pierwszą częścią, bo powstał później.
+  //    dziedziczy to, co mówi, gdzie leży i kiedy powstał: zbiór, zakładkę teczki, datę, godzinę, miejsce,
+  //    etap i miejsce w książce. Wpis dziennika z tą samą datą i godziną stoi za pierwszą częścią, bo powstał później.
   const created = act("work.created", {
     workId,
     revisionId: newId(),
@@ -125,6 +125,7 @@ export function splitWork(session: MoveSession, title: string): boolean {
     ...(work.role ? { role: work.role } : {}),
     ...(work.time ? { time: work.time } : {}),
     ...(work.place ? { place: work.place } : {}),
+    ...(work.tab ? { tab: work.tab } : {}),
   });
   if (!created) return false;
   if (work.tags.length > 0) act("work.updated", { workId, tags: work.tags });
@@ -194,6 +195,7 @@ export function cutWork(session: MoveSession, title: string, book: boolean): boo
     ...(book ? { role: "cut" as const } : {}),
     ...(work.time ? { time: work.time } : {}),
     ...(work.place ? { place: work.place } : {}),
+    ...(work.tab ? { tab: work.tab } : {}),
   });
   if (!created) return false;
   // 2. Potem fragment znika z tego tekstu. Gdyby ta zmiana przepadła, byłby w obu.

@@ -157,7 +157,7 @@ Interfejs i komunikaty są po polsku.
   zdarzeń (`keepOrphans`); komunikat liczy wtedy pozycje list (`JournalWriting.count`), nie dzienniki. Kopia
   biblioteki je niesie (`portable.ts`), a wgrywanie oddaje je tylko dziennikowi, który samo założyło.
 - Zbiór bez tekstów bywa więc niepusty. „Usuń zbiór” (`ShelfSettingsDialog` w `components/shelf.tsx`) pyta, zanim
-  usunie taki, który ma szablony, pytania, strony dodatkowe książki albo jej migawki, i mówi, ile ich zniknie
+  usunie taki, który ma szablony, pytania, zakładki, strony dodatkowe książki albo jej migawki, i mówi, ile ich zniknie
   (migawki zostają w dzienniku, tylko bez książki nie ma ich skąd otworzyć); liczy to, co leży
   w bibliotece, nie rodzaj zbioru, bo dziennik zmieniony w teczkę dalej je trzyma. To okno ma też drugie pytanie,
   o porzucenie niezapisanych stron i okładki (`asking`); pytanie o usunięcie ma własny stan (`removing`).
@@ -165,6 +165,25 @@ Interfejs i komunikaty są po polsku.
   jakie było, bo urządzenia mogą mieć to zdarzenie w kolejkach. „Cofnij” z komunikatu żyje dłużej niż okno i niż
   dziennik: po dodaniu pytań nie zakłada na nowo dziennika, którego już nie ma (`undoAdded`), a po usunięciu
   szablonu albo pytania oddaje tekst autora, więc dziennik zakłada.
+- Zakładki teczki (`packages/core/src/tabs.ts`, `views/FolderTabs.tsx`, pasek w `views/Collection.tsx`) to pole
+  `tabs` w `shelf.set`: cała lista `{ id, name }` (`MAX_TABS`, `MAX_TAB_NAME`), zapisywana jak szablony, czyli
+  nakładana na listę z biblioteki w chwili zapisu (`withItem`, `withoutItem`, `movedItem`); okno należy do całej
+  aplikacji (`Shell.folderTabs`) i idzie za teczką, której zmieniono nazwę (`useFollowedShelf`). Tekst wskazuje
+  zakładkę identyfikatorem (`tab` w `work.created` i `work.updated`, `null` zdejmuje), więc nazwę zmienia się
+  w jednym miejscu. Zakładka liczy się tylko wtedy, gdy zbiór tekstu ma zakładkę o tym identyfikatorze (`tabOf`,
+  `tabOfWork`): po usunięciu zakładki albo przeniesieniu tekstu wskazanie czeka przy tekście, tekst jest „bez
+  zakładki”, a „Cofnij” i powrót do teczki oddają mu miejsce bez osobnego zdarzenia. `validate` nie sprawdza więc,
+  czy zakładka istnieje (zmiana bez sieci dociera po czasie), a dwie zakładki mogą nazywać się tak samo: pilnuje
+  tego tylko okno. Pusty tekst z zakładką dalej jest pusty (`isBlankWork`): zakładka to miejsce, jak zbiór. Lista
+  zostaje przy zbiorze, który przestał być teczką, ale interfejs pokazuje ją tylko w teczce. Pasek nad listą
+  (`ALL`, zakładki, `LOOSE`, gdy są teksty bez zakładki) zawęża teksty, zanim policzą się etapy i filtr; otwartą
+  zakładkę pamięta wizyta (`useVisitState`), nowy tekst trafia do niej, a część podzielonego albo wyciętego tekstu
+  dziedziczy ją (`lib/moves.ts`). Zaznaczone teksty przenosi `MoveDialog` (`setWorksTab`): zakładki tej teczki stoją
+  w nim nad zbiorami. Plik tekstu i wpis w kopii Git niosą nazwę zakładki (`tab: "…"` w nagłówku; `libraryTree`
+  składa plik od nowa, gdy nazwa się zmieni, choć obiekt tekstu jest ten sam: `Rendered`), spis kopii listę
+  zakładek, a wgrywanie oddaje ją teczce, którą samo założyło, i dopasowuje teksty po nazwie (`tabNamed`); plik
+  z nazwą, której teczka nie ma, wchodzi bez zakładki. Zakładek nie zna wyszukiwarka, składanie do pliku ani
+  propozycja zbioru dla zapisku (nie idą do Claude; gdyby miały iść, notka o prywatności zmienia się razem z tym).
 - Wpis z gotowym początkiem (szablon albo pytanie) zakłada `startEntry` w `views/NewEntry.tsx`. `work.created`
   niesie wtedy `prefilled`, więc `apply` nie dopisuje tej treści do śladu pisania, a `NewWork.seed` mówi, gdzie
   stanąć kursorem (`takeStart`, raz) i co powiedzieć, gdy autor wyjdzie, nic nie zmieniwszy. Taki wpis nie jest

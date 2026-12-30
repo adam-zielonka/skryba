@@ -188,6 +188,41 @@ test("zmiany opisu wielu tekstów z jednej chwili to jeden wpis, a zmiana daty a
   assert.deepEqual(status(repo), []);
 });
 
+test("zakładka teczki stoi w nagłówku pliku: jej zmiana i nowa nazwa to wpisy, a teksty bez zakładki zostają nietknięte", () => {
+  const tabs = [{ id: "t-urodziny", name: "Urodzinowe" }, { id: "t-swieta", name: "Święta" }];
+  const wish = (id: string, title: string, tab?: string) => ev("work.created", { workId: id, revisionId: `${id}-1`, title, shelf: "Życzenia", date: null, text: `${title}: wszystkiego dobrego.`, origin: "editor", ...(tab ? { tab } : {}) });
+  const { data, change } = library([ev("shelf.set", { shelf: "Życzenia", kind: "collection", tabs }), wish("w1", "Dla babci", "t-urodziny"), wish("w2", "Dla brata", "t-urodziny"), wish("w3", "Na każdą okazję")]);
+  const repo = repository();
+  assert.equal(copy(["--data", data, "--repo", repo]).status, 0);
+  assert.match(git(repo, ["show", "HEAD:Życzenia/Dla babci.md"]), /\nshelf: "Życzenia"\ntab: "Urodzinowe"\n/);
+  assert.doesNotMatch(git(repo, ["show", "HEAD:Życzenia/Na każdą okazję.md"]), /^tab:/m);
+
+  // Przeniesienie do innej zakładki zmienia jeden plik i ma własną nazwę w historii.
+  change([at("2026-12-30T10:00:00.000Z", "work.updated", { workId: "w2", tab: "t-swieta" })]);
+  assert.equal(copy(["--data", data, "--repo", repo]).status, 0);
+  assert.equal(log(repo)[0], "Życzenia / Dla brata: zmiana zakładki");
+  assert.deepEqual(lastChange(repo), ["M", "Życzenia/Dla brata.md"]);
+  assert.match(git(repo, ["show", "HEAD:Życzenia/Dla brata.md"]), /^tab: "Święta"$/m);
+
+  // Nowa nazwa zakładki leży przy zbiorze: obiekty tekstów się nie zmieniają, a ich pliki tak.
+  change([at("2026-12-30T10:05:00.000Z", "shelf.set", { shelf: "Życzenia", tabs: [{ id: "t-urodziny", name: "Na urodziny" }, tabs[1] as { id: string; name: string }] })]);
+  assert.equal(copy(["--data", data, "--repo", repo]).status, 0);
+  assert.equal(log(repo)[0], "Zbiór „Życzenia”: zmiana ustawień");
+  assert.deepEqual(lastChange(repo), ["M", "Życzenia/Dla babci.md"]);
+  assert.match(git(repo, ["show", "HEAD:Życzenia/Dla babci.md"]), /^tab: "Na urodziny"$/m);
+
+  // Usunięta zakładka i zdjęcie z zakładki zdejmują wiersz z pliku.
+  change([at("2026-12-30T10:10:00.000Z", "shelf.set", { shelf: "Życzenia", tabs: [tabs[1] as { id: string; name: string }] }), at("2026-12-30T10:15:00.000Z", "work.updated", { workId: "w2", tab: null })]);
+  assert.equal(copy(["--data", data, "--repo", repo]).status, 0);
+  assert.deepEqual(log(repo).slice(0, 2), ["Życzenia / Dla brata: zdjęty z zakładki", "Zbiór „Życzenia”: zmiana ustawień"]);
+  for (const name of ["Dla babci", "Dla brata", "Na każdą okazję"]) assert.doesNotMatch(git(repo, ["show", `HEAD:Życzenia/${name}.md`]), /^tab:/m, name);
+  // Druga kopia z tego samego stanu niczego nie dopisuje: pliki zgadzają się z biblioteką.
+  const before = head(repo);
+  assert.equal(copy(["--data", data, "--repo", repo]).status, 0);
+  assert.equal(head(repo), before);
+  assert.deepEqual(status(repo), []);
+});
+
 test("tekst odłożony z zapisku stoi w historii pod własną, dawną datą, a późniejsza praca pod swoją", () => {
   const { data, change } = library();
   const now = "2026-12-30T10:00:00.000Z";

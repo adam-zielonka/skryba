@@ -42,6 +42,8 @@ export interface NewWork {
   role?: WorkRole;
   /** Karta postaci albo miejsca: notatka książki, która mówi, o kim albo o czym jest. */
   card?: CardKind;
+  /** Zakładka teczki, w której tekst ma stanąć: ta, którą autor miał otwartą. */
+  tab?: string;
   /**
    * Treść początkowa, którą autor sam wybrał (szablon wpisu, pytanie na dziś), a nie napisał: statystyki
    * jej nie liczą, kursor staje w `cursor`, a o wpisie zostawionym bez zmian mówi komunikat `unchanged`.
@@ -123,6 +125,7 @@ export function createWork(shelf: string, options: NewWork = {}): string | null 
     origin: "editor",
     ...(options.role && options.role !== "manuscript" ? { role: options.role } : {}),
     ...(options.card ? { card: options.card } : {}),
+    ...(options.tab ? { tab: options.tab } : {}),
     ...(seed ? { prefilled: true } : {}),
   });
   if (ok && !options.title?.trim() && !options.text?.trim()) untouched.add(workId);
@@ -141,5 +144,12 @@ export function createShelf(name: string, kind: ShelfKind, extra: { description?
 export function moveWorks(workIds: string[], shelf: string): number {
   let moved = 0;
   for (const workId of workIds) if (act("work.updated", { workId, shelf, role: "manuscript" })) moved++;
+  return moved;
+}
+
+/** Stawia teksty w zakładce teczki albo zdejmuje je z zakładki (`null`); zwraca liczbę zmienionych. */
+export function setWorksTab(workIds: readonly string[], tab: string | null): number {
+  let moved = 0;
+  for (const workId of workIds) if (act("work.updated", { workId, tab })) moved++;
   return moved;
 }

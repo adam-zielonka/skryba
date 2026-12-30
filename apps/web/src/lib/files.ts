@@ -27,6 +27,8 @@ import {
   readDocx,
   relinkText,
   shelfViews,
+  tabNamed,
+  tabsOf,
   withoutLinkTargets,
 } from "@skryba/core";
 import { sync } from "../sync.ts";
@@ -855,6 +857,8 @@ export class ImportRun {
         ...(listed?.goal ? { goal: listed.goal } : {}),
         ...(listed?.templates && kind === "journal" ? { templates: listed.templates } : {}),
         ...(listed?.questions && kind === "journal" ? { questions: listed.questions } : {}),
+        // Zakładki wracają razem ze zbiorem, który ten import zakłada; pliki tekstów trafią w nie po nazwie.
+        ...(listed?.tabs ? { tabs: listed.tabs } : {}),
       });
       if (made) this.fresh.add(name);
     }
@@ -919,6 +923,7 @@ export class ImportRun {
     const text = this.relink(parsed.text, state.library.works);
     const date = dateOf(row, kind, this.plan.fileDates);
     const time = parsed.time ?? (parsed.capture && kind === "journal" && !parsed.date ? capturedOn(row)?.time : undefined);
+    const tab = parsed.tab ? tabNamed(tabsOf(entryOf(state.library.shelves, shelf)), parsed.tab) : undefined;
     const made = this.send(row.name, "work.created", {
       workId,
       revisionId: newId(),
@@ -937,6 +942,9 @@ export class ImportRun {
       ...(parsed.aliases?.length && kind === "book" && (parsed.card || parsed.id) ? { aliases: parsed.aliases } : {}),
       ...(time ? { time } : {}),
       ...(parsed.place ? { place: parsed.place } : {}),
+      // Zakładka z pliku liczy się, gdy zbiór ma dziś zakładkę o tej nazwie (z tej kopii albo własną autora);
+      // nazwa, której zbiór nie zna, niczego nie zakłada: tekst wchodzi bez zakładki.
+      ...(tab ? { tab: tab.id } : {}),
     });
     if (!made) return;
     this.created++;

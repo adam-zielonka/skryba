@@ -34,6 +34,8 @@ const LONG_TITLE = "Opowieść o tym, jak latarnik z Rozewia przez czterdzieści
 const LONG_PLACE = "Schronisko pod przełęczą, ostatnia ława przy piecu, tam gdzie zawsze suszą się cudze rękawice";
 /** Nazwa szablonu wpisu na całą długość pola (80 znaków). */
 const LONG_TEMPLATE = "Powrót z długiej podróży, kiedy wszystko trzeba spisać, zanim zniknie z pamięci";
+/** Nazwa zakładki teczki na całą długość pola (60 znaków). */
+const LONG_TAB = "Imieninowe dla dalszej rodziny i sąsiadów z drugiej klatki";
 /** Pytanie dziennika na trzy wiersze karty i listy. */
 const LONG_QUESTION = "Co z tego, co dziś widziałem, słyszałem albo przeczytałem po drodze do pracy i z powrotem, chciałbym umieć opisać tak, żeby ktoś, kto tam nie był, zobaczył to samo?";
 const LONG_NOTICE =
@@ -157,6 +159,7 @@ function silentWav(seconds = 1, rate = 8000) {
 const book = `#/z/${encodeURIComponent("Kantor pamięci")}`;
 const journal = `#/z/${encodeURIComponent("Sennik")}`;
 const folder = `#/z/${encodeURIComponent("Opowiadania")}`;
+const wishes = `#/z/${encodeURIComponent("Życzenia")}`;
 
 // --- Nowy zapisek -------------------------------------------------------------------------------------------------
 await scene("zapisek-tekst", "#/", async (s) => {
@@ -1765,6 +1768,55 @@ await scene("teczka-filtr", folder, async (s) => {
   await s.page.getByRole("searchbox").first().fill("etap:redakcja");
   await s.wait(600);
   await s.check("filtr: etap pracy");
+});
+// Teczka z zakładkami: pasek nad listą łamie się na wiersze, okno zakładek z nazwą na całą długość pola,
+// pytanie przed wyjściem, pusta zakładka, przenoszenie zaznaczonych do zakładki i pola w dwóch formularzach.
+await scene("teczka-zakladki", wishes, async (s) => {
+  await s.check("pasek zakładek", { end: true });
+  await s.tap("tab", /^Urodzinowe/);
+  await s.check("otwarta zakładka", { end: true });
+  await s.tap("button", "Ustaw zakładki");
+  await s.check("okno zakładek");
+  await s.page.locator("#tab-new").fill(LONG_TAB);
+  await s.check("długa nazwa w polu");
+  await s.tap("button", "Dodaj zakładkę");
+  await s.check("długa nazwa na liście", { end: true });
+  await s.tap("button", "Zmień nazwę zakładki: Święta");
+  await s.page.getByRole("textbox", { name: "Nazwa zakładki" }).fill("Święta i imieniny");
+  await s.check("zmiana nazwy");
+  await s.tap("button", "Gotowe");
+  await s.check("pytanie przed wyjściem", { end: true });
+  await s.tap("button", "Pisz dalej");
+  await s.tap("button", "Zapisz nazwę");
+  await s.tap("button", "Usuń zakładkę: Noworoczne");
+  await s.check("po usunięciu zakładki z tekstem", { end: true });
+  // Komunikat z „Cofnij” leży na telefonie na stopce okna, jak przy szablonach dziennika: scena go zamyka.
+  await s.page.locator('[data-notice] button[aria-label="Zamknij komunikat"]').tap({ timeout: 4000 });
+  await s.tap("button", "Gotowe");
+  await s.check("pasek z długą nazwą", { end: true });
+  await s.tap("tab", new RegExp(`^${LONG_TAB.slice(0, 12)}`));
+  await s.check("pusta zakładka", { end: true });
+  await s.tap("tab", /^Wszystkie/);
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Zaznacz teksty");
+  await s.page.locator("main [role=checkbox]").first().tap();
+  await s.tap("button", "Przenieś do…");
+  await s.check("przenoszenie: zakładki i zbiory", { end: true });
+  await s.tap("button", new RegExp(`^${LONG_TAB.slice(0, 12)}`));
+  await s.check("po przeniesieniu do zakładki");
+});
+await scene("teczka-zakladki-szczegoly", "#/w/zyczenia-wigilia", async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Szczegóły tekstu");
+  await s.page.locator("#work-tab").scrollIntoViewIfNeeded();
+  await s.check("pole zakładki w szczegółach tekstu");
+  await s.page.locator("#work-tab").tap();
+  await s.check("lista zakładek");
+});
+await scene("teczka-zakladki-ustawienia", wishes, async (s) => {
+  await s.tap("button", "Więcej działań");
+  await s.tap("menuitem", "Ustawienia zbioru");
+  await s.check("wiersz zakładek w ustawieniach teczki", { end: true });
 });
 await scene("zbior-ustawienia-dziennik", journal, async (s) => {
   await s.tap("button", "Więcej działań");

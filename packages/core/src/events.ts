@@ -98,6 +98,19 @@ export interface JournalQuestion {
 export const MAX_QUESTIONS = 366;
 export const MAX_QUESTION_TEXT = 300;
 
+/**
+ * Zakładka teczki: nazwa, pod którą autor trzyma część tekstów zbioru („Urodzinowe” w teczce „Życzenia”).
+ * Tekst wskazuje zakładkę identyfikatorem, więc zmiana nazwy niczego nie przenosi.
+ */
+export interface ShelfTab {
+  id: string;
+  name: string;
+}
+
+/** Granice zakładek jednego zbioru: te same w oknie zakładek i w `validate`. */
+export const MAX_TABS = 24;
+export const MAX_TAB_NAME = 60;
+
 /** Największy załącznik zapisku (zdjęcie albo nagranie), jaki przyjmuje serwer. */
 export const MAX_BLOB_BYTES = 40 * 1024 * 1024;
 
@@ -146,6 +159,8 @@ export interface EventPayloads {
      * dopisze.
      */
     prefilled?: boolean;
+    /** Zakładka teczki, w której tekst powstaje: identyfikator z listy `tabs` zbioru. */
+    tab?: string;
   };
   "work.revised": {
     workId: string;
@@ -187,6 +202,11 @@ export interface EventPayloads {
      * i tekst może mieć oba. Liczy się tylko, gdy tekst jest rozdziałem rękopisu książki; poza nim czeka zapisany.
      */
     goal?: number | null;
+    /**
+     * Zakładka teczki (identyfikator z listy `tabs` zbioru); null zdejmuje tekst z zakładki. Liczy się tylko
+     * w zbiorze, który taką zakładkę ma; w innym pole czeka przy tekście.
+     */
+    tab?: string | null;
   };
   "work.trashed": {
     workId: string;
@@ -235,6 +255,8 @@ export interface EventPayloads {
     templates?: EntryTemplate[];
     /** Pytania dziennika, z których jedno jest każdego dnia „pytaniem na dziś”. Cała lista naraz; pusta zdejmuje pytania. */
     questions?: JournalQuestion[];
+    /** Zakładki teczki, w kolejności, w jakiej stoją nad listą tekstów. Cała lista naraz; pusta zdejmuje zakładki. */
+    tabs?: ShelfTab[];
   };
   "shelf.renamed": { from: string; to: string };
   /** Usuwa pusty zbiór. */

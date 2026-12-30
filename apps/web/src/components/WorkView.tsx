@@ -67,6 +67,8 @@ import {
   placeKey,
   shelfViews,
   sourcesOf,
+  tabOf,
+  tabsOf,
   tagCounts,
 } from "@skryba/core";
 import { Button } from "@/components/ui/button";
@@ -1480,10 +1482,13 @@ function useFollowing(current: string, normal: (value: string) => string = (valu
   return { value: edit?.to ?? current, set, changed };
 }
 
+/** Wartość pola „Zakładka” dla tekstu, który nie stoi w żadnej: lista wyboru nie przyjmuje pustej. */
+const NO_TAB = "-";
+
 function DetailsDialog({ work, shelf, currentText, onClose }: { work: Work; shelf: ShelfView | undefined; /** Treść z edytora w tej chwili. */ currentText(): string; onClose(): void }) {
   // Wartości z chwili otwarcia okna. Zapisują się tylko pola, które autor sam zmienił: to, co w tym czasie
   // zmieniło inne urządzenie, zostaje nietknięte.
-  const [initial] = useState(() => ({ date: work.date, time: work.time ?? "", place: work.place ?? "", role: work.role ?? ("manuscript" as WorkRole), limit: work.limit, goal: work.goal }));
+  const [initial] = useState(() => ({ date: work.date, time: work.time ?? "", place: work.place ?? "", role: work.role ?? ("manuscript" as WorkRole), limit: work.limit, goal: work.goal, tab: tabOf(work, tabsOf(shelf?.meta))?.id ?? NO_TAB }));
   const [limitCount, setLimitCount] = useState(() => limitText(initial.limit));
   const [goalCount, setGoalCount] = useState(() => goalText(initial.goal));
   // Konkursy i wydawnictwa najczęściej podają znaki ze spacjami, więc od nich zaczyna pusta lista.
@@ -1523,6 +1528,9 @@ function DetailsDialog({ work, shelf, currentText, onClose }: { work: Work; shel
   // Karta postaci albo miejsca: tylko notatka książki, więc blok pokazuje się przy tej roli.
   const [card, setCard] = useState(() => cardDraft(work));
   const isNote = shelf?.kind === "book" && role === "note";
+  // Zakładki ma teczka; lista idzie za biblioteką, bo okno zakładek zapisuje od razu, także na innym urządzeniu.
+  const tabs = shelf?.kind === "collection" ? tabsOf(shelf.meta) : [];
+  const [tab, setTab] = useState(initial.tab);
   const aimed = shelf?.kind === "book" && role === "manuscript";
   const dateField = useRef<HTMLInputElement>(null);
   // Teksty, które prowadzą tu odnośnikiem: autor widzi, co się do tego tekstu odwołuje, zanim go przeniesie albo usunie.
@@ -1547,6 +1555,8 @@ function DetailsDialog({ work, shelf, currentText, onClose }: { work: Work; shel
       ...(time !== initial.time ? { time: time || null } : {}),
       ...(place.trim() !== initial.place ? { place: place.trim() || null } : {}),
       ...(role !== initial.role ? { role } : {}),
+      // Zakładka, której lista już nie ma, liczy się jak brak wyboru: zapis nie odsyła tekstu do usuniętej.
+      ...(tabs.length > 0 && tab !== initial.tab && (tab === NO_TAB || tabs.some((item) => item.id === tab)) ? { tab: tab === NO_TAB ? null : tab } : {}),
       ...cardChange,
     };
     // „Zapisz” bez żadnej zmiany tylko zamyka okno: puste zdarzenie nie trafia do dziennika.
@@ -1654,6 +1664,24 @@ function DetailsDialog({ work, shelf, currentText, onClose }: { work: Work; shel
                   {ROLES.map((option) => (
                     <SelectItem key={option} value={option}>
                       {ROLE_LABEL[option]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+          {tabs.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="work-tab">Zakładka</Label>
+              <Select value={tab === NO_TAB || tabs.some((item) => item.id === tab) ? tab : NO_TAB} onValueChange={setTab}>
+                <SelectTrigger id="work-tab" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_TAB}>Bez zakładki</SelectItem>
+                  {tabs.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>
+                      {item.name}
                     </SelectItem>
                   ))}
                 </SelectContent>

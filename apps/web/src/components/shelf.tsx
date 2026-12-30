@@ -1,6 +1,6 @@
-import { BookOpenText, CalendarDays, Check, FolderInput, FolderOpen, MoreHorizontal, Settings2, Trash2, X } from "lucide-react";
+import { Bookmark, BookOpenText, CalendarDays, Check, FolderInput, FolderOpen, MoreHorizontal, Settings2, Trash2, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { type BookCover, type BookPages, type ShelfKind, type ShelfView, bookPages, entryOf, isBlankWork, replaceWord, shelfViews, snapshotsOf } from "@skryba/core";
+import { type BookCover, type BookPages, type ShelfKind, type ShelfTab, type ShelfView, bookPages, entryOf, isBlankWork, replaceWord, shelfViews, snapshotsOf, tabCounts, tabsOf } from "@skryba/core";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -9,13 +9,14 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { act, createShelf, moveWorks } from "../lib/actions.ts";
+import { act, createShelf, moveWorks, setWorksTab } from "../lib/actions.ts";
 import { returnFocus } from "../lib/focus.ts";
 import { plural } from "../lib/history.ts";
 import { KIND_META, TINTS, tintOf } from "../lib/meta.ts";
 import { go } from "../lib/router.ts";
 import type { ListFilter } from "../lib/search.ts";
 import { sync, useSync } from "../sync.ts";
+import { FolderTabsRow } from "../views/FolderTabs.tsx";
 import { JournalSetupRows } from "../views/JournalSetup.tsx";
 import { BookCoverField, coverChanged } from "./BookCoverField.tsx";
 import { BookPagesFields, changedPages, pageNames } from "./BookPagesFields.tsx";
@@ -118,10 +119,30 @@ export function useSelection() {
 export type Selection = ReturnType<typeof useSelection>;
 
 /** Pasek działań na zaznaczonych tekstach, przyklejony do dołu listy. */
-export function SelectionBar({ selection, visible, from, kind }: { selection: Selection; visible: string[]; from?: string; /** Rodzaj proponowany dla nowego zbioru. */ kind?: ShelfKind }) {
+export function SelectionBar({
+  selection,
+  visible,
+  from,
+  kind,
+  tabs = [],
+}: {
+  selection: Selection;
+  visible: string[];
+  from?: string;
+  /** Rodzaj proponowany dla nowego zbioru. */
+  kind?: ShelfKind;
+  /** Zakładki teczki, z której pochodzą teksty: okno „Przenieś do…” pozwala wtedy przenieść zaznaczone także między nimi. */
+  tabs?: readonly ShelfTab[];
+}) {
   const [moving, setMoving] = useState(false);
   if (!selection.active) return null;
   const ids = [...(selection.selected ?? [])];
+  const toTab = (tab: ShelfTab | null) => {
+    const moved = setWorksTab(ids, tab?.id ?? null);
+    if (moved > 0) sync().notify(tab ? `${plural(moved, "tekst stoi", "teksty stoją", "tekstów stoi")} teraz w zakładce „${tab.name}”.` : `${plural(moved, "tekst stoi", "teksty stoją", "tekstów stoi")} teraz bez zakładki.`);
+    setMoving(false);
+    selection.stop();
+  };
   const allVisible = visible.length > 0 && visible.every((id) => selection.has(id));
   return (
     <>
@@ -166,6 +187,8 @@ export function SelectionBar({ selection, visible, from, kind }: { selection: Se
           count={ids.length}
           from={from}
           kind={kind}
+          tabs={tabs}
+          onTab={toTab}
           onClose={() => setMoving(false)}
           onMove={(shelf) => {
             const moved = moveWorks(ids, shelf);
@@ -179,13 +202,34 @@ export function SelectionBar({ selection, visible, from, kind }: { selection: Se
   );
 }
 
-/** Wybór zbioru docelowego; pozwala też od razu założyć nowy. */
-export function MoveDialog({ count, from, kind: defaultKind, onMove, onClose }: { count: number; from?: string; kind?: ShelfKind; onMove(shelf: string): void; onClose(): void }) {
+/**
+ * Wybór zbioru docelowego; pozwala też od razu założyć nowy. Z teczki, która ma zakładki, okno prowadzi najpierw do
+ * nich: przeniesienie do zakładki zostawia tekst w teczce, więc stoi osobno od zbiorów.
+ */
+export function MoveDialog({
+  count,
+  from,
+  kind: defaultKind,
+  tabs = [],
+  onTab,
+  onMove,
+  onClose,
+}: {
+  count: number;
+  from?: string;
+  kind?: ShelfKind;
+  tabs?: readonly ShelfTab[];
+  onTab?(tab: ShelfTab | null): void;
+  onMove(shelf: string): void;
+  onClose(): void;
+}) {
   const { library } = useSync();
   const shelves = useMemo(() => shelfViews(library), [library]);
   const [name, setName] = useState("");
   const [kind, setKind] = useState<ShelfKind>(defaultKind ?? shelves.find((s) => s.name === from)?.kind ?? "collection");
   const taken = shelves.some((s) => s.name === name.trim());
+  const held = useMemo(() => tabCounts(shelves.find((s) => s.name === from)?.works ?? [], tabs), [shelves, from, tabs]);
+  const row = "flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 text-left text-sm font-medium hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
   const create = (event: FormEvent) => {
     event.preventDefault();
@@ -195,8 +239,30 @@ export function MoveDialog({ count, from, kind: defaultKind, onMove, onClose }: 
   };
 
   return (
-    <Modal title="Przenieś do…" description={count === 1 ? "Wybierz zbiór dla tego tekstu. Historia zmian przenosi się razem z nim." : `Wybierz zbiór dla ${plural(count, "tekstu", "tekstów", "tekstów")}. Historia zmian przenosi się razem z nimi.`} onClose={onClose}>
-      <div className="flex flex-col gap-4">
+    <Modal
+      title="Przenieś do…"
+      description={`Wybierz ${onTab && tabs.length > 0 ? "zakładkę tej teczki albo inny zbiór" : "zbiór"} dla ${count === 1 ? "tego tekstu" : plural(count, "tekstu", "tekstów", "tekstów")}. Historia zmian przenosi się razem z ${count === 1 ? "nim" : "nimi"}.`}
+      onClose={onClose}
+    >
+      {/* `min-w-0`: okno jest siatką, a jej pozycja bez tego rośnie do najdłuższej nazwy zamiast ją skracać. */}
+      <div className="flex min-w-0 flex-col gap-4">
+        {onTab && tabs.length > 0 && (
+          <section className="flex flex-col gap-1" aria-label="Zakładki tej teczki">
+            <h3 className="label px-1">Zakładki tej teczki</h3>
+            {tabs.map((tab) => (
+              <button key={tab.id} type="button" onClick={() => onTab(tab)} className={row}>
+                <Bookmark className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="min-w-0 flex-1 truncate">{tab.name}</span>
+                <span className="text-xs font-normal text-muted-foreground tabular-nums">{held.counts.get(tab.id) ?? 0}</span>
+              </button>
+            ))}
+            <button type="button" onClick={() => onTab(null)} className={cn(row, "font-normal")}>
+              <span className="size-4 shrink-0" aria-hidden />
+              <span className="min-w-0 flex-1 truncate">Bez zakładki</span>
+              <span className="text-xs font-normal text-muted-foreground tabular-nums">{held.loose}</span>
+            </button>
+          </section>
+        )}
         {KINDS.map((group) => {
           const list = shelves.filter((s) => s.kind === group && s.name !== from);
           if (list.length === 0) return null;
@@ -392,13 +458,14 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
     else onClose();
   };
 
-  // Zbiór bez tekstów bywa niepusty: szablony wpisu, pytania na dziś, strony dodatkowe i migawki książki to praca autora,
+  // Zbiór bez tekstów bywa niepusty: szablony wpisu, pytania na dziś, zakładki, strony dodatkowe i migawki książki to praca autora,
   // a usunięcie zbioru zabiera je bez drogi powrotnej. O taki zbiór program najpierw pyta; pusty znika jak dotąd,
   // od razu. Liczy się to, co leży w bibliotece, nie to, co autor właśnie wpisał w tym oknie.
   const [removing, setRemoving] = useState(false);
   const templates = meta?.templates?.length ?? 0;
   const questions = meta?.questions?.length ?? 0;
   const snapshots = snapshotsOf(library, shelf.name).length;
+  const tabs = tabsOf(meta).length;
   const savedPages = bookPages(meta);
   // Źródło motta jest częścią strony z mottem; samo, bez motta, liczy się jako strona.
   const extraPages = Object.keys(savedPages).filter((page) => page !== "mottoSource" || !("motto" in savedPages)).length;
@@ -408,6 +475,7 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
     extraPages > 0 ? plural(extraPages, "stronę dodatkową książki", "strony dodatkowe książki", "stron dodatkowych książki") : "",
     // Migawki zostają w dzienniku, ale bez książki nie ma widoku, z którego dałoby się je otworzyć.
     snapshots > 0 ? plural(snapshots, "migawkę książki", "migawki książki", "migawek książki") : "",
+    tabs > 0 ? plural(tabs, "zakładkę", "zakładki", "zakładek") : "",
   ].filter(Boolean);
   const kept = keptParts.length > 1 ? `${keptParts.slice(0, -1).join(", ")} i ${keptParts[keptParts.length - 1]}` : (keptParts[0] ?? "");
   // Pytanie znika samo, gdy przestaje być o co pytać (listy opróżniło inne urządzenie albo przybył tekst),
@@ -444,6 +512,7 @@ export function ShelfSettingsDialog({ shelf, onClose }: { shelf: ShelfView; onCl
         )}
         {/* Tylko dla zbioru, który już jest dziennikiem: okna wpisów zapisują od razu, a nie z tym formularzem. */}
         {kind === "journal" && shelf.kind === "journal" && <JournalSetupRows shelf={shelf} />}
+        {kind === "collection" && shelf.kind === "collection" && <FolderTabsRow shelf={shelf} />}
         {kind === "book" && (
           <>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

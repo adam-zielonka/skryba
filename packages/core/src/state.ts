@@ -1,10 +1,11 @@
 import type { AnyDraftEvent, BlobRef, BookCover, CaptureKind, EntryTemplate, EventPayloads, EventType, JournalQuestion, Origin, OutlineItem, ShelfGoal, ShelfKind, SnapshotItem, WorkLimit, WorkRole, WorkStatus } from "./events.ts";
-import type { CardKind, TimelineItem } from "./events.ts";
+import type { CardKind, ShelfTab, TimelineItem } from "./events.ts";
 import { type AiPrefs, aiPrefsError, cleanAiPrefs } from "./assistant.ts";
 import { CARD_KINDS, MAX_ALIAS, MAX_ALIASES, cleanAliases, isAliasList } from "./cards.ts";
-import { CLIENT_EVENT_TYPES, COVER_MIMES, MAX_QUESTIONS, MAX_QUESTION_TEXT, MAX_TEMPLATES, MAX_TEMPLATE_NAME, MAX_TEMPLATE_TEXT } from "./events.ts";
+import { CLIENT_EVENT_TYPES, COVER_MIMES, MAX_QUESTIONS, MAX_QUESTION_TEXT, MAX_TABS, MAX_TAB_NAME, MAX_TEMPLATES, MAX_TEMPLATE_NAME, MAX_TEMPLATE_TEXT } from "./events.ts";
 import { BOOK_PAGES, BOOK_PAGE_LIMIT, BOOK_PAGE_NAME, type BookPages, bookPages } from "./pages.ts";
 import { chapterGoalError, countWords, isBlankWork, isClockTime, isIsoDate, isIsoInstant, limitError, questionLine, rememberWords, wordsOf } from "./text.ts";
+import { tabLine } from "./tabs.ts";
 import { MAX_TIMELINE, MAX_WHEN, cleanTimeline, onTimeline } from "./timeline.ts";
 
 export interface Work {
@@ -37,6 +38,8 @@ export interface Work {
   aliases?: string[];
   /** Cel rozdziału w słowach. Zostaje przy tekście także wtedy, gdy ten przestaje być rozdziałem (`chapterGoalOf`). */
   goal?: number;
+  /** Zakładka teczki. Liczy się tylko w zbiorze, który zakładkę o tym identyfikatorze ma (`tabOf`); w innym pole czeka. */
+  tab?: string;
   /** Ustawione, gdy dwa urządzenia zapisały różne wersje z tej samej podstawy. */
   conflict?: { revisionId: string; otherRevisionId: string };
 }
@@ -102,6 +105,8 @@ export interface Shelf extends BookPages {
   templates?: EntryTemplate[];
   /** Pytania dziennika, każde jednym wierszem; pola nie ma, gdy lista jest pusta. */
   questions?: JournalQuestion[];
+  /** Zakładki teczki; pola nie ma, gdy lista jest pusta. Zostają przy zbiorze, który przestał być teczką. */
+  tabs?: ShelfTab[];
   createdAt: string;
 }
 
@@ -316,7 +321,7 @@ function isOptionalString(value: unknown, max: number): boolean {
 }
 
 /**
- * Lista ustawień dziennika (szablony, pytania) taka, jaką da się bezpiecznie odtworzyć. `validate` pilnuje
+ * Lista ustawień zbioru (szablony, pytania, zakładki) taka, jaką da się bezpiecznie odtworzyć. `validate` pilnuje
  * jej u wejścia, ale serwer sprzed tych pól przyjmował je bez sprawdzania, a `apply` odtwarza także jego
  * dziennik zdarzeń: lista o złej postaci nie zmienia wtedy niczego, zamiast zatrzymać odtwarzanie.
  */
@@ -425,6 +430,8 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       if (p.card !== undefined && !CARD_KINDS.includes(p.card)) return "Nieznany rodzaj karty.";
       if (p.aliases !== undefined && !isAliasList(p.aliases)) return BAD_ALIASES;
       if (p.prefilled !== undefined && typeof p.prefilled !== "boolean") return "Zły znacznik treści początkowej.";
+      // Sam identyfikator: zakładka mogła tymczasem zniknąć albo dopiero czeka w kolejce innego urządzenia.
+      if (p.tab !== undefined && !isId(p.tab)) return "Zły identyfikator zakładki.";
       return null;
     }
     case "work.revised": {
@@ -464,6 +471,7 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
       }
       if (p.card !== undefined && p.card !== null && !CARD_KINDS.includes(p.card)) return "Nieznany rodzaj karty.";
       if (p.aliases !== undefined && !isAliasList(p.aliases)) return BAD_ALIASES;
+      if (p.tab !== undefined && p.tab !== null && !isId(p.tab)) return "Zły identyfikator zakładki.";
       if (p.goal !== undefined && p.goal !== null) return chapterGoalError(p.goal);
       return null;
     }
@@ -522,6 +530,17 @@ export function validate(lib: Library, event: AnyDraftEvent, fromClient: boolean
           if (item === null || typeof item !== "object" || !isId(item.id) || ids.has(item.id)) return "Złe pytania dziennika.";
           ids.add(item.id);
           if (typeof item.text !== "string" || !item.text.trim() || item.text.length > MAX_QUESTION_TEXT) return "Pytanie dziennika jest puste albo za długie.";
+        }
+      }
+      if (p.tabs !== undefined) {
+        if (!Array.isArray(p.tabs)) return "Złe zakładki zbioru.";
+        if (p.tabs.length > MAX_TABS) return `Za dużo zakładek: zbiór mieści ich ${MAX_TABS}.`;
+        const ids = new Set<string>();
+        for (const item of p.tabs) {
+          if (item === null || typeof item !== "object" || !isId(item.id) || ids.has(item.id)) return "Złe zakładki zbioru.";
+          ids.add(item.id);
+          // Dwie zakładki o tej samej nazwie przechodzą: dwa urządzenia mogły dodać ją bez sieci, każde swoją.
+          if (typeof item.name !== "string" || !item.name.trim() || item.name.length > MAX_TAB_NAME) return "Zakładka nie ma nazwy albo ma za długą.";
         }
       }
       return null;
@@ -688,6 +707,7 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         ...(p.place?.trim() ? { place: p.place.trim() } : {}),
         ...(p.card ? { card: p.card } : {}),
         ...(p.aliases && cleanAliases(p.aliases).length > 0 ? { aliases: cleanAliases(p.aliases) } : {}),
+        ...(typeof p.tab === "string" && p.tab ? { tab: p.tab } : {}),
       };
       const count = countWords(p.text);
       rememberWords(work, count);
@@ -733,6 +753,7 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
         ...(p.card !== undefined ? { card: p.card ?? undefined } : {}),
         ...(p.aliases !== undefined ? { aliases: cleanAliases(p.aliases).length > 0 ? cleanAliases(p.aliases) : undefined } : {}),
         ...(p.goal !== undefined ? { goal: p.goal ?? undefined } : {}),
+        ...(p.tab !== undefined ? { tab: typeof p.tab === "string" && p.tab ? p.tab : undefined } : {}),
       }));
     }
     case "shelf.set": {
@@ -777,6 +798,11 @@ export function apply(lib: Library, event: AnyDraftEvent): Library {
       if (questions) {
         if (questions.length === 0) delete next.questions;
         else next.questions = questions.map((item) => ({ id: item.id, text: questionLine(item.text) }));
+      }
+      const tabs = patch.tabs === undefined ? null : settingsList<ShelfTab>(patch.tabs, ["id", "name"]);
+      if (tabs) {
+        if (tabs.length === 0) delete next.tabs;
+        else next.tabs = tabs.map((item) => ({ id: item.id, name: tabLine(item.name) }));
       }
       return { ...lib, shelves: put(lib.shelves, name, next) };
     }

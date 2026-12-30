@@ -14,6 +14,40 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.35.0 — 2026-12-30
+
+### Nowe
+
+- **Zakładki w teczkach.** Teczka może dzielić swoje teksty na grupy: na przykład „Życzenia” z zakładkami
+  „Urodzinowe”, „Święta” i „Noworoczne”. Zakładki zakładasz w menu teczki („Zakładki”) albo w jej ustawieniach;
+  da się je potem przemianować, przestawić i usunąć. Nad listą tekstów staje pasek: „Wszystkie”, każda zakładka
+  z liczbą tekstów i „Bez zakładki”, gdy są teksty poza zakładkami. Otwarta zakładka zawęża listę, etapy pracy
+  i filtr, a „Nowy tekst” trafia od razu do niej.
+- **Tekst stoi najwyżej w jednej zakładce.** Wybierasz ją w „Szczegółach tekstu”, a kilka tekstów naraz
+  przenosisz po „Zaznacz teksty”: okno „Przenieś do…” pokazuje najpierw zakładki tej teczki, potem inne zbiory.
+  Zapisek z Zebranych odkładany do teczki z zakładkami też może dostać zakładkę. Tekst podzielony albo wycięty
+  z innego zostaje w tej samej zakładce.
+- **Usunięcie zakładki niczego nie usuwa.** Jej teksty zostają w teczce bez zakładki, a „Cofnij” z komunikatu
+  oddaje zakładkę razem z nimi. Tekst przeniesiony do innego zbioru pamięta swoją zakładkę i wraca do niej,
+  gdy wróci do teczki.
+- **Zakładka jedzie z plikami.** Plik Markdown tekstu i kopia biblioteki niosą nazwę zakładki, a wgranie kopii
+  odtwarza zakładki teczki, którą samo zakłada. Kopia w repozytorium Git zapisuje zmianę zakładki i jej nową
+  nazwę jak każdą inną zmianę opisu tekstu.
+- Wersja pokazowa ma teczkę „Życzenia” z trzema zakładkami.
+
+### Poprawione
+
+- Okno „Przenieś do…” nie rozpycha się już w bok na telefonie, gdy któryś zbiór ma bardzo długą nazwę.
+
+### Dla prowadzących serwer
+
+- Nowe pola opcjonalne: `tabs` w `shelf.set` (lista zakładek zbioru, najwyżej 24) oraz `tab` w `work.created`
+  i `work.updated` (identyfikator zakładki; `null` zdejmuje). Bez nowych typów zdarzeń.
+- Powrót do 0.34.1 niczego nie psuje i niczego nie kasuje, ale tamten serwer tych pól nie zna: po jego starcie
+  biblioteka nie ma zakładek, dopóki nie wróci 0.35.0 (zdarzenia zostają w dzienniku). Kopia w repozytorium Git
+  zrobiona w tym czasie zapisałaby pliki bez wiersza `tab`.
+- Zakładki nie idą do Claude ani GPT: propozycja zbioru dla zapisku ich nie zna.
+
 ## 0.34.1 — 2026-12-30
 
 ### Poprawione

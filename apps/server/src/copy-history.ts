@@ -1,4 +1,4 @@
-import { type AnyDraftEvent, type Library, type StoredEvent, type Work, apply, safeName, workFile } from "@skryba/core";
+import { type AnyDraftEvent, type Library, type StoredEvent, type Work, apply, safeName, tabOfWork, workFile } from "@skryba/core";
 
 /**
  * Biblioteka jako pliki Markdown i jej historia jako kolejne stany tych plików. Z tego samego układu plików
@@ -13,11 +13,17 @@ export const MANIFEST = ".skryba-export.json";
 export const manifestOf = (paths: Iterable<string>): string => `${JSON.stringify([...paths].sort(), null, 2)}\n`;
 
 /**
+ * Pliki tekstów złożone wcześniej. Plik zależy od tekstu i od nazwy jego zakładki, która leży przy zbiorze:
+ * tekst bywa tym samym obiektem, gdy autor zmienił tylko nazwę zakładki.
+ */
+export type Rendered = WeakMap<Work, { tab: string | undefined; content: string }>;
+
+/**
  * Pliki tekstów w jednej chwili: ścieżka z ukośnikami (zbiór, potem data i tytuł) i treść pliku. Teksty z kosza
  * nie mają pliku. Dwa teksty pod tą samą nazwą dostają numer w kolejności powstania, tak samo jak nazwa, pod którą
  * leży już cudzy plik (`taken`). Plik tekstu, którego obiekt się nie zmienił, nie jest składany drugi raz.
  */
-export function libraryTree(library: Library, taken: (relative: string) => boolean, rendered: WeakMap<Work, string> = new WeakMap()): Map<string, string> {
+export function libraryTree(library: Library, taken: (relative: string) => boolean, rendered: Rendered = new WeakMap()): Map<string, string> {
   const works = Object.values(library.works)
     .filter((work) => !work.trashed)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
@@ -30,12 +36,13 @@ export function libraryTree(library: Library, taken: (relative: string) => boole
     let relative = `${shelf}/${base}.md`;
     for (let n = 2; busy(relative); n++) relative = `${shelf}/${base} (${n}).md`;
     written.add(relative.toLowerCase());
-    let content = rendered.get(work);
-    if (content === undefined) {
-      content = workFile(work);
-      rendered.set(work, content);
+    const tab = tabOfWork(library, work)?.name;
+    let made = rendered.get(work);
+    if (made === undefined || made.tab !== tab) {
+      made = { tab, content: workFile(work, tab) };
+      rendered.set(work, made);
     }
-    tree.set(relative, content);
+    tree.set(relative, made.content);
   }
   return tree;
 }
@@ -121,6 +128,7 @@ function whatHappened(event: AnyDraftEvent, before: Work | undefined, after: Wor
       if (before && after && before.title !== after.title) return before.title ? `zmiana tytułu, dawniej ${named(before.title)}` : "nadany tytuł";
       if (before && after && (before.date ?? null) !== (after.date ?? null)) return before.date ? `zmiana daty, dawniej ${before.date}` : "nadana data";
       if (before && after && (before.time ?? null) !== (after.time ?? null)) return after.time ? `godzina wpisu ${after.time}` : "zdjęta godzina wpisu";
+      if (before && after && (before.tab ?? null) !== (after.tab ?? null)) return after.tab ? "zmiana zakładki" : "zdjęty z zakładki";
       return "zmiana opisu";
     }
     case "work.trashed":

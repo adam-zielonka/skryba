@@ -1,6 +1,6 @@
 import { Camera, FilePlus2, ImageOff, Inbox as InboxIcon, ListChecks, Mic, PenLine, RefreshCw, Sparkles, TextCursorInput, Trash2, Type, X } from "lucide-react";
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type AppendPlace, type BlobRef, type Capture, type ShelfKind, type ShelfView, appendText, entryOf, excerpt, fold, headingsOf, newId, shelfViews } from "@skryba/core";
+import { type AppendPlace, type BlobRef, type Capture, type ShelfKind, type ShelfView, appendText, entryOf, excerpt, fold, headingsOf, newId, shelfViews, tabsOf } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -146,7 +146,7 @@ function remember(key: string, value: string): void {
  * Robi z zapisku albo z kilku zapisków nowy tekst w zbiorze. Datę i godzinę z kartki dostaje tylko
  * wpis dziennika; to, co autor zapisał na kartce, zostaje też w opisie pierwszej wersji.
  */
-function fileAsNew(captures: readonly Capture[], shelves: ShelfView[], draft: { text: string; title: string; shelf: string; date: string }): string | null {
+function fileAsNew(captures: readonly Capture[], shelves: ShelfView[], draft: { text: string; title: string; shelf: string; date: string; /** Zakładka teczki, do której tekst trafia. */ tab?: string }): string | null {
   const lead = captures[0];
   if (!lead) return null;
   const writtenTime = whenOf(lead).time;
@@ -164,6 +164,7 @@ function fileAsNew(captures: readonly Capture[], shelves: ShelfView[], draft: { 
     text: draft.text.trim(),
     origin: "capture",
     ...(kind === "journal" && writtenTime ? { time: writtenTime } : {}),
+    ...(kind === "collection" && draft.tab ? { tab: draft.tab } : {}),
     note: captures.length > 1 ? `Z ${plural(captures.length, "zapisku", "zapisków", "zapisków")}` : `Z zapisku (${KIND[lead.kind].label.toLowerCase()})${written ? `, ${whenSource(lead)}: ${written}` : ""}`,
   });
   if (reason) {
@@ -703,6 +704,9 @@ function CaptureCard({
 const LAST_SHELF_KEY = "skryba.inbox.shelf";
 const FALLBACK_SHELF = "Szkice";
 
+/** Wartość pola „Zakładka”, gdy tekst ma stanąć poza zakładkami: lista wyboru nie przyjmuje pustej. */
+const NO_TAB = "-";
+
 function NewWorkForm({ captures, text, onCancel }: { /** Jeden zapisek albo kilka, od najdawniej złapanego. */ captures: readonly Capture[]; text: string; onCancel(): void }) {
   const { library } = useSync();
   const shelves = useMemo(() => shelfViews(library), [library]);
@@ -723,7 +727,12 @@ function NewWorkForm({ captures, text, onCancel }: { /** Jeden zapisek albo kilk
   const shelf = pickedShelf ?? pick(suggestion?.shelf) ?? pick(last) ?? shelves.find((s) => s.kind === "collection")?.name ?? shelves[0]?.name ?? FALLBACK_SHELF;
   const date = pickedDate ?? entryDay(capture);
   const dateField = useRef<HTMLInputElement>(null);
-  const kind: ShelfKind = shelves.find((s) => s.name === shelf)?.kind ?? "collection";
+  const target = shelves.find((s) => s.name === shelf);
+  const kind: ShelfKind = target?.kind ?? "collection";
+  // Zakładki wybranej teczki. Wybór dotyczy jednej teczki: po zmianie zbioru jego identyfikator nic już nie wskazuje.
+  const tabs = kind === "collection" ? tabsOf(target?.meta) : [];
+  const [pickedTab, setTab] = useState(NO_TAB);
+  const tab = tabs.find((item) => item.id === pickedTab)?.id;
 
   return (
     <form
@@ -736,7 +745,7 @@ function NewWorkForm({ captures, text, onCancel }: { /** Jeden zapisek albo kilk
           picked.reportValidity();
           return;
         }
-        fileAsNew(captures, shelves, { text, title, shelf, date });
+        fileAsNew(captures, shelves, { text, title, shelf, date, ...(tab ? { tab } : {}) });
       }}
     >
       <label className="block text-sm">
@@ -776,6 +785,26 @@ function NewWorkForm({ captures, text, onCancel }: { /** Jeden zapisek albo kilk
             <span className="label">Data wpisu</span>
             <input ref={dateField} type="date" min="1000-01-01" max="9999-12-31" className="field mt-1" value={date} onChange={(e) => setDate(e.target.value)} />
           </label>
+        )}
+        {tabs.length > 0 && (
+          <div className="text-sm">
+            <span className="label" id={`tab-${capture.id}`}>
+              Zakładka
+            </span>
+            <Select value={tab ?? NO_TAB} onValueChange={setTab}>
+              <SelectTrigger className="mt-1 w-full bg-background" aria-labelledby={`tab-${capture.id}`}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_TAB}>Bez zakładki</SelectItem>
+                {tabs.map((item) => (
+                  <SelectItem key={item.id} value={item.id}>
+                    {item.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         )}
       </div>
       <p className="text-xs text-muted-foreground">{kind === "book" ? "Trafi na koniec rękopisu jako nowy rozdział." : kind === "journal" ? "Trafi do dziennika jako wpis z tą datą." : "Trafi do teczki jako osobny tekst."}</p>

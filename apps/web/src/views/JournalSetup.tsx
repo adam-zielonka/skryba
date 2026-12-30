@@ -34,11 +34,11 @@ import { type JournalSetupKind, useShell } from "../shell/context.ts";
 import { sync, useSync } from "../sync.ts";
 
 /**
- * Dziennik, dla którego otwarto okno — także wtedy, gdy na innym urządzeniu zmieniono mu nazwę. Okno
+ * Zbiór (dziennik, a przy zakładkach teczka), dla którego otwarto okno — także wtedy, gdy na innym urządzeniu zmieniono mu nazwę. Okno
  * trzyma to, co autor właśnie pisze; zapisane pod starą nazwą założyłoby zbiór, którego już nie ma.
  * `latest` liczy nazwę z biblioteki w chwili wołania, bo zapis może wyprzedzić odświeżenie widoku.
  */
-function useFollowedShelf(initial: string): { name: string; gone: boolean; meta: Shelf | undefined; latest(): { name: string; gone: boolean } } {
+export function useFollowedShelf(initial: string): { name: string; gone: boolean; meta: Shelf | undefined; latest(): { name: string; gone: boolean } } {
   const { library } = useSync();
   const track = useRef<{ library: Library; name: string; gone: boolean }>({ library, name: initial, gone: false });
   const follow = (now: Library) => {

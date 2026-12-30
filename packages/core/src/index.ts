@@ -4,6 +4,7 @@ export * from "./shelves.ts";
 export * from "./pages.ts";
 export * from "./cards.ts";
 export * from "./timeline.ts";
+export * from "./tabs.ts";
 export * from "./journal.ts";
 export * from "./snapshots.ts";
 export * from "./text.ts";

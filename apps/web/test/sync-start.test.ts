@@ -46,7 +46,7 @@ test("dysk milczy przy starcie: aplikacja otwiera się z biblioteki serwera, a z
   fakeLocks();
   const server = fakeServer();
   // kopia na dysku jest sprzed tekstu, który serwer już zna
-  disk.data.set("skryba.snapshot", { library: server.library(), seq: 0, schema: 14 });
+  disk.data.set("skryba.snapshot", { library: server.library(), seq: 0, schema: 15 });
   disk.data.set("skryba.pending.dawna-karta", [storedEvent("e1", "capture.added", note("k1", "Zdanie z zamkniętej karty."))]);
   server.accept([foreignEvent("e0", "work.created", created("w1", "Brzeg", ""))]);
   const held = silentDisk();
@@ -82,7 +82,7 @@ test("dysk milczy, a serwer nie daje biblioteki: aplikacja otwiera się z kopii 
   fakeLocks();
   const server = fakeServer();
   server.accept([foreignEvent("e0", "work.created", created("w1", "Brzeg", ""))]);
-  disk.data.set("skryba.snapshot", { library: server.library(), seq: 1, schema: 14 });
+  disk.data.set("skryba.snapshot", { library: server.library(), seq: 1, schema: 15 });
   const held = silentDisk();
   const link = server.client(false);
   link.backend.snapshot = async () => {
@@ -103,7 +103,7 @@ test("dysk, który odpowiada na czas, niczego nie zmienia: bez komunikatu i bez 
   fakeLocks();
   const server = fakeServer();
   server.accept([foreignEvent("e0", "work.created", created("w1", "Brzeg", ""))]);
-  disk.data.set("skryba.snapshot", { library: server.library(), seq: 1, schema: 14 });
+  disk.data.set("skryba.snapshot", { library: server.library(), seq: 1, schema: 15 });
   const sync = new Sync(server.client(false).backend, WAIT);
 
   await sync.start();
@@ -114,7 +114,7 @@ test("dysk, który odpowiada na czas, niczego nie zmienia: bez komunikatu i bez 
 
 test("bez blokad kart start czeka na dysk do skutku: wspólna kolejka nie może wyjść przed swoimi końcówkami", async () => {
   const server = fakeServer();
-  disk.data.set("skryba.snapshot", { library: server.library(), seq: 0, schema: 14 });
+  disk.data.set("skryba.snapshot", { library: server.library(), seq: 0, schema: 15 });
   disk.data.set("skryba.pending", [storedEvent("e1", "capture.added", note("k1", "Zdanie ze wspólnej kolejki."))]);
   const held = silentDisk();
   const sync = new Sync(server.client(false).backend, WAIT);
@@ -133,7 +133,7 @@ test("bez blokad kart start czeka na dysk do skutku: wspólna kolejka nie może 
 test("strona schodzi z ekranu, a kolejka się nie zmieniła: żadna transakcja nie rusza", async () => {
   fakeLocks();
   const server = fakeServer();
-  disk.data.set("skryba.snapshot", { library: server.library(), seq: 0, schema: 14 });
+  disk.data.set("skryba.snapshot", { library: server.library(), seq: 0, schema: 15 });
   const sync = new Sync(server.client(false).backend, WAIT);
   await sync.start();
   await sync.saved();

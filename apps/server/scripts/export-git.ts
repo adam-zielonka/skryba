@@ -30,8 +30,8 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { type Library, type StoredEvent, type Work, emptyLibrary, replay } from "@skryba/core";
-import { MANIFEST, historySteps, libraryTree, manifestOf } from "../src/copy-history.ts";
+import { type Library, type StoredEvent, emptyLibrary, replay } from "@skryba/core";
+import { MANIFEST, type Rendered, historySteps, libraryTree, manifestOf } from "../src/copy-history.ts";
 import { Store } from "../src/store.ts";
 
 const USAGE = "Użycie: export-git.ts --data <katalog danych> --repo <katalog w repozytorium Git> [--push] [--rebuild]";
@@ -275,7 +275,7 @@ function copyInto(place: Place): Copied {
     if (fresh) from = lastSeq;
   }
 
-  const rendered = new WeakMap<Work, string>();
+  const rendered: Rendered = new WeakMap();
   /** Wszystko, co eksport kiedykolwiek zapisał: nazwa spoza tego zbioru, pod którą leży plik, należy do kogoś innego. */
   const mine = new Set([...before].map((item) => item.toLowerCase()));
   const foreign = new Map<string, boolean>();

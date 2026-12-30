@@ -74,6 +74,22 @@ Kto pilnuje takiej latarni? Ktoś, kto sam nie umie tęsknić?`;
 
 const POMYSL_2 = `Bibliotekarka, która wypożycza ludziom cudze dni: wtorek rybaka, niedzielę kominiarza. Trzeba je oddać w terminie i bez zagnieceń.`;
 
+/** Teczka z zakładkami: krótkie teksty na różne okazje, każdy w swojej. Jeden stoi poza zakładkami. */
+const WISH_TABS = [
+  { id: "zakladka-urodziny", name: "Urodzinowe" },
+  { id: "zakladka-swieta", name: "Święta" },
+  { id: "zakladka-nowy-rok", name: "Noworoczne" },
+];
+const WISHES: { id: string; title: string; tab?: string; days: number; text: string }[] = [
+  { id: "zyczenia-babcia", title: "Dla babci Heleny", tab: "zakladka-urodziny", days: 82, text: "Babciu, życzę Ci tylu spokojnych poranków, ile słoików stoi w Twojej spiżarni, i żeby żaden zegar w domu nie spieszył się bardziej niż Ty." },
+  { id: "zyczenia-brat", title: "Dla brata na trzydziestkę", tab: "zakladka-urodziny", days: 81, text: "Trzydzieści lat to dopiero rozgrzewka. Niech Ci się rower nie psuje, plany nie kurczą, a przyjaciele dzwonią częściej niż budzik." },
+  { id: "zyczenia-chrzesniak", title: "Dla chrześniaka", tab: "zakladka-urodziny", days: 80, text: "Rośnij powoli. Pytaj o wszystko. Kałuże są po to, żeby w nie wchodzić, a dorośli po to, żeby potem suszyć buty." },
+  { id: "zyczenia-wigilia", title: "Na kartkę wigilijną", tab: "zakladka-swieta", days: 79, text: "Niech przy Waszym stole zabraknie tylko pośpiechu. Ciepła w domu, światła w oknach i jednego wolnego krzesła dla kogoś, kto zapuka." },
+  { id: "zyczenia-wielkanoc", title: "Wielkanocne dla sąsiadów", tab: "zakladka-swieta", days: 78, text: "Zdrowych, pogodnych świąt, mazurka, który się udał, i wiosny, która nie każe na siebie czekać." },
+  { id: "zyczenia-nowy-rok", title: "Na Nowy Rok, krótko", tab: "zakladka-nowy-rok", days: 77, text: "Niech nowy rok będzie łaskawszy od starego i choć trochę dłuższy w tych dniach, które lubisz najbardziej." },
+  { id: "zyczenia-ogolne", title: "Na każdą okazję", days: 76, text: "Wszystkiego, czego sobie życzysz, i jeszcze jednej rzeczy, o której nie pomyślałeś." },
+];
+
 const MALE = `Stary zegarmistrz naprawiał tylko te zegarki, które się spieszyły. O spóźnialskich mówił, że mają rację.`;
 
 /** Dłuższe opowiadanie w dwóch częściach z nagłówkami: jest co podzielić, wyciąć i przeczytać w złożonej postaci. */
@@ -501,6 +517,8 @@ function seed(): AnyDraftEvent[] {
     event(ago(DAY * 60), "Mac", "prefs.set", { dailyGoal: 300, weeklyGoal: 1800, monthlyGoal: 6500, freeDays: [6], aiBudget: 1 }),
     event(ago(DAY * 60), "Mac", "shelf.set", { shelf: "Opowiadania", kind: "collection" }),
     event(ago(DAY * 60), "Mac", "shelf.set", { shelf: "Pomysły", kind: "collection", description: "Zalążki, do których warto wrócić." }),
+    event(ago(DAY * 83), "Mac", "shelf.set", { shelf: "Życzenia", kind: "collection", description: "Gotowe życzenia na kartki, w zakładkach według okazji.", tabs: WISH_TABS }),
+    ...WISHES.map((wish) => event(ago(DAY * wish.days), "Mac", "work.created", { workId: wish.id, revisionId: `${wish.id}-1`, title: wish.title, shelf: "Życzenia", date: null, text: wish.text, origin: "editor", status: "done", ...(wish.tab ? { tab: wish.tab } : {}) })),
 
     event(ago(DAY * 9), "Mac", "work.created", { workId: "latarnik", revisionId: "l1", title: "Latarnik", shelf: "Opowiadania", date: null, text: LATARNIK_1, origin: "editor", status: "revision" }),
     event(ago(DAY * 9 - 6), "Mac", "work.revised", { workId: "latarnik", revisionId: "l2", baseRevisionId: "l1", text: LATARNIK_2, origin: "editor" }),

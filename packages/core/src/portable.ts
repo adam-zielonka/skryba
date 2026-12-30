@@ -9,12 +9,14 @@ import {
   type LimitUnit,
   MAX_QUESTIONS,
   MAX_QUESTION_TEXT,
+  MAX_TAB_NAME,
   MAX_TEMPLATES,
   MAX_TEMPLATE_NAME,
   MAX_TEMPLATE_TEXT,
   type OutlineItem,
   type ShelfGoal,
   type ShelfKind,
+  type ShelfTab,
   type WorkLimit,
   type WorkRole,
   type WorkStatus,
@@ -25,6 +27,7 @@ import { SCENE_BREAK } from "./manuscript.ts";
 import { BOOK_PAGES, BOOK_PAGE_LIMIT, type BookPages, bookPages } from "./pages.ts";
 import { manuscript, outlineOf as bookOutline, resolveKind } from "./shelves.ts";
 import { type Capture, entryOf, type Library, type Work } from "./state.ts";
+import { tabLine, tabOfWork, tabsFrom } from "./tabs.ts";
 import { chapterGoalError, excerpt, isBlankWork, isClockTime, isIsoDate, limitError, questionLine } from "./text.ts";
 import { MAX_TIMELINE, cleanTimeline } from "./timeline.ts";
 
@@ -50,13 +53,18 @@ const quoted = (value: string) => JSON.stringify(value).replace(/\u2028/g, "\\u2
  */
 export const fileBody = (text: string): string => text.replace(/^(?:[ \t]*\n)+/, "").trimEnd();
 
-/** Tekst jako plik Markdown: nagłówek z tym, co biblioteka o nim wie, potem tytuł i treść. */
-export function workFile(work: Work): string {
+/**
+ * Tekst jako plik Markdown: nagłówek z tym, co biblioteka o nim wie, potem tytuł i treść. `tab` to nazwa zakładki
+ * teczki, w której tekst stoi: leży przy zbiorze, nie przy tekście, więc podaje ją ten, kto ma bibliotekę
+ * (`tabOfWork`). Plik niesie nazwę, nie identyfikator: tak czyta się w katalogu i tak wraca przy wgrywaniu.
+ */
+export function workFile(work: Work, tab?: string): string {
   const header = [
     "---",
     `id: ${quoted(work.id)}`,
     `title: ${quoted(work.title)}`,
     `shelf: ${quoted(work.shelf)}`,
+    ...(tab ? [`tab: ${quoted(tab)}`] : []),
     ...(work.date ? [`date: ${work.date}`] : []),
     ...(work.time ? [`time: ${quoted(work.time)}`] : []),
     ...(work.place ? [`place: ${quoted(work.place)}`] : []),
@@ -115,6 +123,8 @@ export interface PortableShelf extends BookPages {
   templates?: EntryTemplate[];
   /** Pytania dziennika: też treść autora spoza plików tekstów. */
   questions?: JournalQuestion[];
+  /** Zakładki teczki, w kolejności autora; plik tekstu mówi, w której stoi, jej nazwą (`tab`). */
+  tabs?: ShelfTab[];
 }
 
 /** Spis archiwum (`skryba.json`). */
@@ -155,7 +165,7 @@ export function libraryFiles(lib: Library, info: { exportedAt: string; version?:
     const folder = safeName(work.shelf || NO_SHELF);
     folders.set(work.shelf, folder);
     byShelf.set(work.shelf, [...(byShelf.get(work.shelf) ?? []), work]);
-    files.push({ path: place(folder, safeName([work.date, work.title].filter(Boolean).join(" ") || work.id)), content: workFile(work) });
+    files.push({ path: place(folder, safeName([work.date, work.title].filter(Boolean).join(" ") || work.id)), content: workFile(work, tabOfWork(lib, work)?.name) });
   }
 
   // Zapiski nie należą do żadnego zbioru; ich katalog nie może się zlać ze zbiorem o tej samej nazwie.
@@ -194,6 +204,7 @@ export function libraryFiles(lib: Library, info: { exportedAt: string; version?:
         ...(meta?.timeline?.length ? { timeline: meta.timeline } : {}),
         ...(meta?.templates?.length ? { templates: meta.templates } : {}),
         ...(meta?.questions?.length ? { questions: meta.questions } : {}),
+        ...(meta?.tabs?.length ? { tabs: meta.tabs } : {}),
       };
     });
   const manifest: PortableManifest = {
@@ -331,6 +342,7 @@ export function parseManifest(content: string): PortableManifest | null {
     const timeline = timelineFrom(shelf.timeline);
     const templates = templatesOf(shelf.templates);
     const questions = questionsOf(shelf.questions);
+    const tabs = tabsFrom(shelf.tabs);
     shelves.push({
       name,
       folder: filled(shelf.folder, MAX_NAME) ?? safeName(name),
@@ -346,6 +358,7 @@ export function parseManifest(content: string): PortableManifest | null {
       ...(timeline.length > 0 ? { timeline } : {}),
       ...(templates.length > 0 ? { templates } : {}),
       ...(questions.length > 0 ? { questions } : {}),
+      ...(tabs.length > 0 ? { tabs } : {}),
     });
   }
   const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0);
@@ -381,6 +394,8 @@ export interface ImportedText {
   limit?: WorkLimit;
   /** Zbiór zapisany w nagłówku pliku (np. w archiwum ze Skryby); pusty napis to tekst bez zbioru. */
   shelf?: string;
+  /** Nazwa zakładki teczki, w której tekst stał. Liczy się, gdy zbiór, do którego plik wchodzi, ma zakładkę o tej nazwie. */
+  tab?: string;
   /** Identyfikator, pod którym tekst był znany w bibliotece, z której pochodzi plik. */
   id?: string;
   /** Plik jest zapiskiem z Zebranych, nie tekstem. */
@@ -513,7 +528,7 @@ const one = (value: string | string[] | undefined): string | undefined => (typeo
 const STATUS_NAMES: Record<string, WorkStatus> = { idea: "idea", pomysł: "idea", pomysl: "idea", draft: "draft", szkic: "draft", revision: "revision", redakcja: "revision", done: "done", gotowe: "done" };
 const ROLE_NAMES: Record<string, WorkRole> = { manuscript: "manuscript", rękopis: "manuscript", rekopis: "manuscript", note: "note", notatka: "note", notatki: "note", cut: "cut", odłożone: "cut", odlozone: "cut" };
 /**
- * Rodzaj karty (`card`). Tego klucza nie ma wśród `KNOWN_KEYS`: plik ze Skryby i tak poznajemy po innych,
+ * Rodzaj karty (`card`). Tego klucza, tak jak zakładki teczki (`tab`), nie ma wśród `KNOWN_KEYS`: plik ze Skryby i tak poznajemy po innych,
  * a sam wiersz „card: …” na początku cudzego tekstu nie robi z niego nagłówka.
  */
 const CARD_NAMES: Record<string, CardKind> = { character: "character", postać: "character", postac: "character", place: "place", miejsce: "place" };
@@ -648,6 +663,9 @@ export function parseTextFile(name: string, content: string): ImportedText {
   const aliases = boundedAliases(Array.isArray(aliasSource) ? aliasSource : (aliasSource ?? "").split(","));
   const synopsis = (one(meta?.synopsis) ?? one(meta?.summary))?.trim().slice(0, MAX_SYNOPSIS);
   const shelf = one(meta?.shelf)?.trim().slice(0, MAX_TITLE);
+  // Nazwa dłuższa, niż mieści zakładka, nie jest ucinana: ucięta wskazałaby inną zakładkę albo żadną.
+  const tabName = tabLine(one(meta?.tab) ?? "");
+  const tab = tabName && tabName.length <= MAX_TAB_NAME ? tabName : undefined;
   // Cel liczy się w słowach, więc sama liczba wystarcza; limit bez jednostki nie mówi, czego jest limitem.
   // Wartość, której biblioteka by nie przyjęła, jest pomijana: odmowa zabrałaby razem z nią etykiety i streszczenie.
   const aim = measureOf(one(meta?.goal));
@@ -674,6 +692,7 @@ export function parseTextFile(name: string, content: string): ImportedText {
     ...(goal ? { goal } : {}),
     ...(limit ? { limit } : {}),
     ...(shelf !== undefined ? { shelf } : {}),
+    ...(tab ? { tab } : {}),
     ...(id ? { id } : {}),
     ...(capture ? { capture: true } : {}),
     ...(created ? { created } : {}),

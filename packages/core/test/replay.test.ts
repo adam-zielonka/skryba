@@ -58,6 +58,10 @@ function journal(): AnyDraftEvent[] {
     event("work.revised", { workId: "r2", revisionId: "r2-2", baseRevisionId: "r2-1", text: "Witold liczył wtorki i środy.", origin: "move", note: "Dołączono tekst" }),
     event("work.created", { workId: "t1", revisionId: "t1-1", title: "Szkic", shelf: "Teczka", date: null, text: "Luźna kartka.", origin: "capture" }),
     event("shelf.set", { shelf: "Teczka", kind: "collection" }),
+    event("shelf.set", { shelf: "Teczka", tabs: [{ id: "zu", name: " Urodzinowe  życzenia " }, { id: "zs", name: "Święta" }] }),
+    event("work.created", { workId: "t2", revisionId: "t2-1", title: "Sto lat", shelf: "Teczka", date: null, text: "Sto lat i jeden dzień.", origin: "editor", tab: "zu" }),
+    event("work.updated", { workId: "t1", tab: "zs" }),
+    event("work.updated", { workId: "t2", tab: null }),
     event("work.updated", { workId: "t1", shelf: "Dziennik", date: "2026-03-02" }),
     event("shelf.removed", { shelf: "Teczka" }),
     // Dawny dziennik, sprzed sprawdzania identyfikatorów, mógł przyjąć nazwę, którą dziedziczy każdy obiekt.
