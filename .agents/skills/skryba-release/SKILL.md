@@ -51,9 +51,13 @@ After the merge is on `main` and pushed:
 4. Tag that commit and push the tag: `git tag -a vx.y.z -m "Skryba x.y.z"`,
    `git push origin vx.y.z`. Tag only what is on `main`; a tag on a branch
    commit that later gets rewritten points at nothing useful.
-5. Publish the same notes as a GitHub release, if the owner asked for the
-   release to be published: `gh release create vx.y.z --title "Skryba x.y.z"
-   --notes-file <file with that changelog section>`.
+5. Publish the same notes as a GitHub release, every time, right after the
+   tag (the owner's standing rule since 0.34.1; no separate ask):
+   `gh release create vx.y.z --verify-tag --title "Skryba x.y.z" --notes-file
+   <file with that changelog section> --latest`. When several versions are
+   published at once, create them oldest first and pass `--latest=false` to
+   all but the newest. `gh release list` against `git tag` shows what is
+   missing.
 
 Deploying is a separate, separately authorized step (`skryba-deploy`). The
 release directory name carries the version, so `readlink /opt/skryba/current`

@@ -1022,7 +1022,7 @@ Procedury z pułapkami, które już raz kosztowały czas, są w `.agents/skills/
   źródła, próba na kopii bazy, import przy zatrzymanym serwerze.
 - `skryba-deploy` — wdrożenie na własnym serwerze, próba na kopii danych, cofanie.
 - `skryba-release` — numer wersji: kiedy rośnie druga, a kiedy trzecia liczba, wpis
-  w `CHANGELOG.md`, znacznik po scaleniu.
+  w `CHANGELOG.md`, znacznik i wydanie na GitHubie po scaleniu.
 - `skryba-new-event` — nowy typ zdarzenia, nowe pole albo wartość liczona z historii.
 - `skryba-visual-check` — zrzuty wersji pokazowej na komputerze i telefonie po zmianie interfejsu.
 - `skryba-live-check` — próba na żywo: zbudowany serwer na pustej, tymczasowej bibliotece i prawdziwa
@@ -1035,7 +1035,8 @@ w pakietach). Każda zmiana zachowania aplikacji dostaje numer i wpis w `CHANGEL
 przed scaleniem: nowa funkcja albo nowe zdarzenie lub pole — druga liczba, poprawka —
 trzecia; dokumentacja, testy i skille numeru nie zmieniają. Numer ustawia
 `node scripts/version.mjs <x.y.z>`, a `pnpm check` pilnuje zgodności pakietów
-z historią zmian. Po scaleniu `main` dostaje znacznik `vX.Y.Z`.
+z historią zmian. Po scaleniu `main` dostaje znacznik `vX.Y.Z`, a znacznik od razu wydanie na GitHubie z tym samym
+wpisem historii zmian (skill `skryba-release`).
 
 ## Sprawdzenie przed oddaniem
 
