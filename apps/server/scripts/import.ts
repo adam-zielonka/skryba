@@ -3,7 +3,7 @@
  *
  *   node apps/server/scripts/import.ts git <repozytorium> --data <katalog> [--subdir src]
  *        [--split Sennik/ --split "Powieść.md"] [--root-shelf Opowiadania] [--book "Tytuł książki"]
- *        [--source-id nazwa] [--dry-run]
+ *        [--source-id nazwa] [--zone Europe/Warsaw] [--dry-run]
  *   node apps/server/scripts/import.ts apple-journal <katalog-eksportu> --data <katalog>
  *        [--shelf Dziennik] [--assign] [--dry-run]
  *   node apps/server/scripts/import.ts onenote <katalog-z-one2html> --data <katalog>
@@ -13,6 +13,12 @@
  * Katalog z plikami staje się zbiorem: dziennikiem (gdy każdy jego tekst ma datę w nagłówku
  * sekcji), teczką albo — z opcją --book — książką z rozdziałami w kolejności nazw plików.
  * Nazwy porównuje się znak po znaku, więc „10.” stoi przed „2.”: numeruj 02, 03 … 10.
+ *
+ * Tekst bez daty w nagłówku dostaje dzień i godzinę swojej pierwszej zmiany w repozytorium, na zegarze jej
+ * autora (z przesunięciem czasu zapisanym w zmianie). Zmiana zapisana w czasie uniwersalnym (edytor na stronie
+ * serwisu z repozytoriami) nie mówi, która była u autora godzina: `--zone` podaje strefę, w której ją czytać.
+ * Wpis z datą w nagłówku bierze godzinę z pierwszego wiersza treści, gdy jest nim sama godzina („05:40”).
+ * Powtórzony import uzupełnia godzinę tekstom, które biblioteka ma z importu sprzed czytania godzin.
  *
  * Tekst z repozytorium import rozpoznaje przy powtórce po nazwie źródła, ścieżce i tytule.
  * Nazwą źródła jest nazwa katalogu repozytorium, chyba że podasz --source-id. Powtórka z kopii
@@ -58,7 +64,7 @@ type OptionKind = "flag" | "one" | "many";
 /** Opcje wspólne i własne każdego polecenia: bez wartości, najwyżej raz albo wielokrotnie. */
 const COMMON: Record<string, OptionKind> = { data: "one", "dry-run": "flag" };
 const COMMANDS: Record<string, Record<string, OptionKind>> = {
-  git: { subdir: "one", split: "many", "root-shelf": "one", book: "many", "source-id": "one" },
+  git: { subdir: "one", split: "many", "root-shelf": "one", book: "many", "source-id": "one", zone: "one" },
   "apple-journal": { shelf: "one", assign: "flag" },
   onenote: { shelf: "many", collection: "many", skip: "many", page: "many", "source-id": "one" },
 };
@@ -181,6 +187,18 @@ if (command === "git") {
   const prefix = subdir ? `${subdir}/` : "";
   const isText = (file: string) => /\.md$/i.test(file) && !/(^|\/)README\.md$/i.test(file);
 
+  const zone = flags.get("zone")?.[0];
+  let inZone: Intl.DateTimeFormat | null = null;
+  if (zone !== undefined) {
+    try {
+      inZone = new Intl.DateTimeFormat("sv-SE", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+    } catch {
+      fail(`Nieznana strefa czasowa: ${zone}. Podaj nazwę taką jak Europe/Warsaw.`);
+    }
+  }
+  /** Chwila zmiany na zegarze autora: jej własny zapis, a dla zapisanej w czasie uniwersalnym zegar strefy z `--zone`. */
+  const localOf = (date: string): string => (inZone && /(?:Z|[+-]00:00)$/.test(date) ? inZone.format(new Date(date)).replace(" ", "T") : date);
+
   const files: HeadFile[] = git(repo, ["ls-tree", "-r", "--name-only", "-z", "HEAD"])
     .split("\0")
     .filter((file) => file.startsWith(prefix) && isText(file))
@@ -204,15 +222,19 @@ if (command === "git") {
       const bytes = gitBytes(repo, ["show", `${sha}:${file}`]);
       const content = decodeText(bytes);
       if (content === null) lossy.push(`${sha.slice(0, 10)}:${file}`);
-      changes.push({ at: new Date(date).toISOString(), subject: subject.join("\t"), path: file, content: content ?? bytes.toString("utf8") });
+      changes.push({ at: new Date(date).toISOString(), local: localOf(date), subject: subject.join("\t"), path: file, content: content ?? bytes.toString("utf8") });
     }
   }
 
+  const headLocal = git(repo, ["log", "-1", "--format=%aI"]).trim();
   const plan = planGitImport(files, changes, {
     sourceId: flags.get("source-id")?.[0] ?? path.basename(repo),
     split: flags.get("split") ?? [],
     rootShelf: flags.get("root-shelf")?.[0] ?? "Opowiadania",
-    headAt: new Date(git(repo, ["log", "-1", "--format=%aI"]).trim()).toISOString(),
+    headAt: new Date(headLocal).toISOString(),
+    headLocal: localOf(headLocal),
+    library: engine.state,
+    now: new Date().toISOString(),
     books: flags.get("book") ?? [],
     knownShelves: new Set(Object.values(engine.state.shelves).filter((s) => s.kind !== undefined).map((s) => s.name)),
   });
@@ -228,6 +250,7 @@ if (command === "git") {
         "Jeśli to powtórka importu tego samego repozytorium, przerwij i podaj --source-id z nazwą, pod którą szło poprzednio (domyślnie: nazwa katalogu repozytorium).",
     );
   }
+  if (plan.timed > 0) console.log(`Teksty już obecne, które dostają godzinę z repozytorium: ${plan.timed}.`);
   console.log(`Dawnych tytułów sekcji bez odpowiednika w dzisiejszych plikach: ${plan.orphanKeys}.`);
   if (lossy.length > 0) {
     console.log(`Uwaga: ${lossy.length} dawnych wersji nie jest zapisanych w UTF-8; nieczytelne znaki zastąpił w nich „�”:`);
@@ -311,6 +334,7 @@ if (command === "git") {
   const kinds = { book: "książka", journal: "dziennik", collection: "teczka" };
   console.log(`Stron w notesie: ${pages.length}${titles.size > 0 ? `, wybranych: ${chosen.length}` : ""}. Nowe teksty: ${plan.created}.`);
   console.log(`Już obecne: ${plan.present}. Puste strony pominięte: ${plan.empty}. Z pominiętych sekcji: ${plan.skipped}.`);
+  if (plan.timed > 0) console.log(`Teksty już obecne, które dostają godzinę ze strony: ${plan.timed}.`);
   for (const [shelf, summary] of plan.shelves) {
     const span = summary.from ? `, ${summary.from} – ${summary.to}` : "";
     console.log(`  ${shelf} (${kinds[summary.kind]}, ${summary.fresh ? "nowy" : "istniejący"}): tekstów ${summary.works}, słów ${summary.words}${span}`);

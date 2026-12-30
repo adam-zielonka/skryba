@@ -10,8 +10,9 @@ import { KEY_VARIABLES, OWN_VARIABLES, quoted } from "./providers.ts";
  * katalogu danych, którą robi program poza Skrybą.
  *
  * Kopię w Gicie robi ten sam skrypt co z terminala (`scripts/export-git.ts`, w wydaniu zbudowany obok serwera),
- * uruchamiany jako osobny proces: jego gwarancje (tylko pliki eksportu, nigdy wymuszona wysyłka, odmowa w połowie
- * scalania) zostają w jednym miejscu, a Git, który się zawiesi, nie zatrzymuje serwera. Serwer dokłada to, co
+ * uruchamiany jako osobny proces: jego gwarancje (tylko pliki eksportu, wymuszona wysyłka wyłącznie po odbudowie
+ * historii, o którą autor sam poprosił, odmowa w połowie scalania) zostają w jednym miejscu, a Git, który się
+ * zawiesi, nie zatrzymuje serwera. Skrypt zapisuje każdą wersję tekstu osobnym wpisem w historii repozytorium. Serwer dokłada to, co
  * przy skrypcie robi człowiek: repozytorium w katalogu danych (`git-copy/repo`), harmonogram, adres wysyłki
  * i klucz. Ustawienia, stan i klucz leżą w `git-copy` w katalogu danych, nigdy w dzienniku zdarzeń: dziennik idzie
  * na każde urządzenie. Klucza prywatnego serwer nie oddaje nikomu; wysyłka idzie wyłącznie przez SSH tym kluczem.
@@ -55,6 +56,8 @@ const HOUR_MS = 3_600_000;
 const TICK_MS = 60_000;
 /** Kopia „raz na dobę” powstaje po tej godzinie czasu serwera. */
 const NIGHT_HOUR = 3;
+/** Wiersz opisu wpisu, którym skrypt kopii zaznacza, do którego zdarzenia dziennika doszła historia. */
+const SEQ_LINE = /^Skryba-Zdarzenie: \d+$/m;
 /** Bez limitu wysyłka, która się zawiesi, wstrzymałaby każdą następną kopię. */
 const RUN_TIMEOUT_MS = 15 * 60_000;
 const GIT_TIMEOUT_MS = 20_000;
@@ -326,6 +329,10 @@ export class Copies {
         status.commit = { id: id.slice(0, 12), at: new Date(at).toISOString(), subject: (subject ?? "").slice(0, 200) };
         const all = await this.git(["rev-list", "--count", "HEAD"]);
         status.commits = all.code === 0 ? Number(all.out.trim()) || 0 : 0;
+        // Historia od początku biblioteki zaczyna się wpisem skryptu, który zna numer zdarzenia. Kopia włączona
+        // przed historią wersji zaczyna się wpisem zbiorczym z dnia włączenia: tę da się odbudować.
+        const root = await this.git(["log", "--max-parents=0", "--format=%B", "HEAD"]);
+        if (root.code === 0) status.history = SEQ_LINE.test(root.out) ? "full" : "partial";
         if (status.remote !== null) {
           // Wpisy, których nie ma na żadnej gałęzi zapamiętanej z serwera repozytorium: przed pierwszą wysyłką wszystkie.
           const waiting = await this.git(["rev-list", "--count", "HEAD", "--not", "--remotes=origin"]);
@@ -392,16 +399,20 @@ export class Copies {
     if (made.code !== 0 || this.publicKey() === null) throw new CopyError(`Nie udało się utworzyć klucza.${made.err ? ` ${made.err}` : ""}`, 500);
   }
 
-  /** Zaczyna kopię i oddaje obietnicę jej końca. Kopia, która się nie udała, zostawia powód w stanie, nie wyjątek. */
-  run(): Promise<void> {
+  /**
+   * Zaczyna kopię i oddaje obietnicę jej końca. Kopia, która się nie udała, zostawia powód w stanie, nie wyjątek.
+   * `rebuild` zastępuje historię repozytorium historią od pierwszego zdarzenia biblioteki; wysyłka jest potem
+   * wymuszona, więc o to prosi tylko autor, nigdy harmonogram.
+   */
+  run(options: { rebuild?: boolean } = {}): Promise<void> {
     if (this.running) throw new CopyError("Kopia właśnie trwa.", 409);
-    this.running = this.execute().finally(() => {
+    this.running = this.execute(options.rebuild === true).finally(() => {
       this.running = null;
     });
     return this.running;
   }
 
-  private async execute(): Promise<void> {
+  private async execute(rebuild: boolean): Promise<void> {
     let ok = false;
     let message: string;
     let sent = false;
@@ -413,7 +424,7 @@ export class Copies {
       // została po kopii przerwanej restartem i zatrzymałaby każdą następną.
       fs.rmSync(path.join(this.repo, ".git", "index.lock"), { force: true });
       const push = this.settings.push && (await this.remote()) !== null;
-      const ran = await exec(process.execPath, [script, "--data", this.options.dataDir, "--repo", this.repo, ...(push ? ["--push"] : [])], { cwd: this.dir, env: this.env(), timeout: RUN_TIMEOUT_MS });
+      const ran = await exec(process.execPath, [script, "--data", this.options.dataDir, "--repo", this.repo, ...(push ? ["--push"] : []), ...(rebuild ? ["--rebuild"] : [])], { cwd: this.dir, env: this.env(), timeout: RUN_TIMEOUT_MS });
       if (ran.timedOut) throw new CopyError("Kopia nie skończyła się w kwadrans i została przerwana.");
       ok = ran.code === 0;
       sent = ok && push;
@@ -423,7 +434,7 @@ export class Copies {
       message = error instanceof CopyError ? error.message : "Kopia się nie powiodła: błąd serwera.";
     }
     // Skrypt mówi językiem terminala: ścieżka katalogu i nazwa opcji nic autorowi nie dają.
-    message = message.replaceAll(` do ${this.repo}`, "").replace(" przy następnym uruchomieniu z --push", " przy następnej kopii").trim();
+    message = message.replaceAll(` do ${this.repo}`, "").replace(" przy następnym uruchomieniu z --push", " przy następnej kopii").replace(" (git push --force)", "").trim();
     const at = this.now().toISOString();
     this.state = { last: { at, ok, message: message.slice(-MAX_MESSAGE) }, ...(sent ? { sentAt: at } : this.state.sentAt ? { sentAt: this.state.sentAt } : {}) };
     try {

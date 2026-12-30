@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { countWords, fold, isIsoDate, type AnyDraftEvent, type Library, type ShelfKind } from "@skryba/core";
+import { countWords, fold, isClockTime, isIsoDate, type AnyDraftEvent, type Library, type ShelfKind } from "@skryba/core";
 import { decode, wrap } from "./apple-journal.ts";
 import { keyOf, normalizeText, similarity } from "./markdown.ts";
 
@@ -233,6 +233,22 @@ export function parseNoteDate(text: string): string | null {
   return null;
 }
 
+/**
+ * Godzina z nagłówka strony („18:28”, „6:28 PM”) w postaci GG:MM. OneNote pisze ją pod datą, w czasie
+ * urządzenia, na którym strona powstała.
+ */
+export function parseNoteTime(text: string): string | null {
+  const match = /(?:^|[^\d:.])(\d{1,2}):(\d{2})(?::\d{2})?(?:\s*([ap])\.?m\b)?/i.exec(text);
+  if (!match) return null;
+  const half = match[3]?.toLowerCase();
+  let hour = Number(match[1]);
+  if (half && (hour < 1 || hour > 12)) return null;
+  if (half === "p" && hour < 12) hour += 12;
+  if (half === "a" && hour === 12) hour = 0;
+  const time = `${String(hour).padStart(2, "0")}:${match[2]}`;
+  return isClockTime(time) ? time : null;
+}
+
 export interface NotePage {
   /** Ścieżka pliku strony względem katalogu notesu, z ukośnikami. */
   path: string;
@@ -240,11 +256,13 @@ export interface NotePage {
   section: string;
   title: string;
   date: string | null;
+  /** Godzina powstania strony z jej nagłówka (GG:MM); nagłówek nie zawsze ją ma. */
+  time?: string | null;
   text: string;
 }
 
 /** Czyta stronę zapisaną przez one2html. Pliki bez nagłówka strony (spisy sekcji) dają null. */
-export function parsePage(html: string): Pick<NotePage, "title" | "date" | "text"> | null {
+export function parsePage(html: string): Pick<NotePage, "title" | "date" | "time" | "text"> | null {
   const root = parseHtml(html);
   const heading = find(root, (element) => element.tag === "div" && hasClass(element, "title"));
   if (!heading) return null;
@@ -254,14 +272,17 @@ export function parsePage(html: string): Pick<NotePage, "title" | "date" | "text
   // Tytuł stoi w pierwszej ramce nagłówka, data i godzina w następnej; strona bez tytułu ma samą datę.
   const titled = parts.length > 1 || parseNoteDate(parts[0] ?? "") === null;
   const title = titled ? (parts[0] ?? "") : "";
-  const date = parseNoteDate(parts.slice(titled ? 1 : 0).join(" "));
+  const stamp = parts.slice(titled ? 1 : 0).join(" ");
+  const date = parseNoteDate(stamp);
+  // Godzina liczy się tylko przy dacie: sama mówiłaby o dniu, którego nagłówek nie podaje.
+  const time = date ? parseNoteTime(stamp) : null;
   const strip = (node: Element): Element => ({ ...node, children: node.children.filter((child) => child !== heading).map((child) => (typeof child === "string" ? child : strip(child))) });
   const text = normalizeText(
     blocksOf(strip(root).children)
       .map((block) => block.lines.join("\n"))
       .join("\n\n"),
   );
-  return { title: title.normalize("NFC"), date, text };
+  return { title: title.normalize("NFC"), date, time, text };
 }
 
 export interface NoteShelfSummary {
@@ -279,6 +300,8 @@ export interface NotePlan {
   created: number;
   /** Strony już obecne w bibliotece: z wcześniejszego importu albo z tą samą datą, tytułem i podobną treścią. */
   present: number;
+  /** Teksty już obecne, które dostają godzinę ze strony: wcześniejszy import jej nie czytał. */
+  timed: number;
   /** Strony bez treści. */
   empty: number;
   /** Strony z pominiętych sekcji. */
@@ -305,8 +328,9 @@ function hash(...parts: string[]): string {
 }
 
 export function planNoteImport(pages: NotePage[], library: Library, options: NoteOptions): NotePlan {
-  const plan: NotePlan = { events: [], created: 0, present: 0, empty: 0, skipped: 0, shelves: new Map() };
+  const plan: NotePlan = { events: [], created: 0, present: 0, timed: 0, empty: 0, skipped: 0, shelves: new Map() };
   const existing = Object.values(library.works).filter((work) => !work.trashed);
+  const timed = new Set<string>();
 
   for (const page of [...pages].sort((a, b) => a.path.localeCompare(b.path))) {
     const shelf = options.shelfOf(page.section);
@@ -320,9 +344,19 @@ export function planNoteImport(pages: NotePage[], library: Library, options: Not
     }
     const workId = `n-${hash("onenote", options.sourceId, page.path)}`;
     const key = keyOf(page.title, null);
-    const twin = existing.some((work) => work.date === page.date && keyOf(work.title, null) === key && similarity(work.text, page.text) >= SAME_PIECE);
-    if (library.works[workId] || twin) {
+    const own = library.works[workId];
+    const twin = existing.find((work) => work.date === page.date && keyOf(work.title, null) === key && similarity(work.text, page.text) >= SAME_PIECE);
+    if (own || twin) {
       plan.present++;
+      // Import sprzed czytania godzin zostawił tekst bez niej. Dostaje ją teraz, o ile dalej ma dzień strony
+      // i nie ma własnej godziny. Identyfikator zdarzenia jest stały, więc godzina zdjęta potem przez autora
+      // nie wraca przy następnej powtórce.
+      const target = own && !own.trashed ? own : twin;
+      if (target && page.time && !target.time && target.date === page.date && !timed.has(target.id)) {
+        timed.add(target.id);
+        plan.timed++;
+        plan.events.push({ id: `n-${hash("time", target.id, page.time)}`, at: options.now, device: DEVICE, type: "work.updated", payload: { workId: target.id, time: page.time } });
+      }
       continue;
     }
 
@@ -358,6 +392,7 @@ export function planNoteImport(pages: NotePage[], library: Library, options: Not
         origin: "import",
         note: "OneNote",
         source: `OneNote: ${options.sourceId}/${page.path}`,
+        ...(page.date && page.time ? { time: page.time } : {}),
       },
     });
     plan.created++;

@@ -1,5 +1,5 @@
 import { type BackupStatus, type CopiesReport, GIT_COPY_SCHEDULES, type GitCopySchedule, type GitCopyStatus } from "@skryba/core";
-import { Download, GitBranch, KeyRound, RefreshCw, TriangleAlert } from "lucide-react";
+import { Download, GitBranch, History, KeyRound, RefreshCw, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -152,6 +152,8 @@ function GitCopyGroup({ status, online, onChange }: { status: GitCopyStatus; onl
   const [remote, setRemote] = useState(status.remote ?? "");
   /** Wymiana klucza odcina wysyłkę do czasu wpisania nowego w repozytorium, więc przycisk pyta drugi raz. */
   const [sure, setSure] = useState(false);
+  /** Odbudowa historii zastępuje wszystkie dotychczasowe wpisy, także poza serwerem: przycisk też pyta drugi raz. */
+  const [sureRebuild, setSureRebuild] = useState(false);
   // Adres zapisany na innym urządzeniu albo zdjęty: pole idzie za serwerem, dopóki autor w nim nie pisze.
   const known = useRef(status.remote);
   useEffect(() => {
@@ -188,7 +190,7 @@ function GitCopyGroup({ status, online, onChange }: { status: GitCopyStatus; onl
     <Group title="Kopia w repozytorium Git">
       <Row
         title="Teksty jako pliki z historią zmian"
-        hint={`Serwer zapisuje wszystkie teksty jako pliki Markdown w repozytorium Git w swoim katalogu danych i dopisuje wpis do jego historii, gdy coś się zmieniło: teksty da się potem czytać bez Skryby i cofać o dowolną kopię. Nie ma w niej zapisków z Zebranych, zdjęć, nagrań, historii wersji ani tekstów z kosza, więc nie zastępuje kopii zapasowej serwera.${demo ? " W wersji pokazowej nic nie jest zapisywane ani wysyłane." : ""}`}
+        hint={`Serwer zapisuje wszystkie teksty jako pliki Markdown w repozytorium Git w swoim katalogu danych, a każdą zapisaną wersję tekstu dopisuje do jego historii osobnym wpisem, z datą zmiany i jej opisem (jedna sesja pisania to jeden wpis). Teksty da się potem czytać bez Skryby, a ich historię każdym narzędziem Gita. Tekst wyrzucony do kosza znika z plików i zostaje w historii. Nie ma tu zapisków z Zebranych, zdjęć ani nagrań, więc ta kopia nie zastępuje kopii zapasowej serwera.${demo ? " W wersji pokazowej nic nie jest zapisywane ani wysyłane." : ""}`}
         status={status.unavailable ? <span className="font-medium text-warn">{status.unavailable}</span> : online ? "" : "Bez połączenia z serwerem widać stan sprzed jego utraty, a zmienić niczego się nie da."}
       >
         <GitBranch className="size-4 text-muted-foreground max-sm:hidden" aria-hidden />
@@ -235,6 +237,32 @@ function GitCopyGroup({ status, online, onChange }: { status: GitCopyStatus; onl
           <RefreshCw className={cn(status.running && "animate-spin")} /> {status.running ? "Kopia trwa" : "Zrób kopię teraz"}
         </Button>
       </Row>
+      {status.history === "partial" && (
+        <Row
+          stack={mobile}
+          title="Historia sprzed włączenia kopii"
+          hint={`Historia tego repozytorium zaczyna się w dniu, w którym kopia została włączona. Serwer może odbudować ją od początku biblioteki: każda wersja każdego tekstu dostanie własny wpis z datą zmiany, także tekstów, które są dziś w koszu.${demo ? " W wersji pokazowej to tylko przykład." : ""}`}
+          status={
+            sureRebuild
+              ? `Dotychczasowe wpisy znikną${status.push ? ", także z repozytorium poza serwerem: wysyłka zastąpi tam całą historię (git push --force)" : ""}. Naciśnij jeszcze raz, żeby odbudować.`
+              : ""
+          }
+        >
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={off}
+            data-testid="copy-rebuild"
+            onClick={() => {
+              if (!sureRebuild) return setSureRebuild(true);
+              setSureRebuild(false);
+              void run(() => sync().backend.runGitCopy({ rebuild: true }));
+            }}
+          >
+            <History /> {sureRebuild ? "Odbuduj mimo to" : "Odbuduj historię"}
+          </Button>
+        </Row>
+      )}
       <Row
         stack
         title="Repozytorium poza serwerem"

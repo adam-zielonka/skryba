@@ -315,7 +315,9 @@ export function createApp(deps: AppDeps): Hono<Env> {
   // Kopia trwa dłużej niż jedno pytanie (wysyłka potrafi czekać na sieć), więc odpowiedź mówi tylko, że ruszyła;
   // aplikacja pyta o stan, dopóki `running`.
   app.post("/api/copies/git/run", async (c) => {
-    void kept().run();
+    // Starsza aplikacja wysyła puste żądanie: znaczy zwykłą kopię.
+    const body = (await c.req.json().catch(() => null)) as { rebuild?: unknown } | null;
+    void kept().run({ rebuild: body?.rebuild === true });
     return c.json((await kept().report()) satisfies CopiesReport);
   });
 

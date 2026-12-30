@@ -64,13 +64,16 @@ export function backupWarning(backup: BackupStatus, now: Date): string {
   return "";
 }
 
-/** Opis wpisu bez stałego początku: z „Kopia biblioteki Skryby z 2026-11-03: 3 zmienione pliki” zostaje liczba plików. */
+/**
+ * Opis wpisu bez stałego początku: z „Kopia biblioteki Skryby z 2026-11-03: 3 zmienione pliki” zostaje liczba plików.
+ * Wpis jednej wersji tekstu („Teczka / Latarnia: pisanie”) nie ma takiego początku i zostaje cały.
+ */
 export const copySubject = (subject: string): string => subject.replace(/^Kopia biblioteki Skryby z \d{4}-\d\d-\d\d: /, "");
 
 /** Co wiadomo o ostatniej kopii w repozytorium. */
 export function gitCopySummary(status: GitCopyStatus, now: Date): string {
   if (!status.commit) return "Jeszcze żadnej. Pierwsza zapisze wszystkie teksty.";
-  const parts = [`Ostatni wpis: ${momentLabel(status.commit.at, now)}, ${copySubject(status.commit.subject)}.`, `W historii repozytorium ${pluralForm(status.commits, "jest", "są", "jest")} ${plural(status.commits, "wpis", "wpisy", "wpisów")}.`];
+  const parts = [`Ostatni wpis: ${momentLabel(status.commit.at, now)}, ${copySubject(status.commit.subject)}.`, `W historii repozytorium ${pluralForm(status.commits, "jest", "są", "jest")} ${plural(status.commits, "wpis", "wpisy", "wpisów")}${status.history === "full" ? ", od początku biblioteki" : ""}.`];
   // Kopia, która nie znalazła zmian, nie zostawia wpisu: bez tego zdania wyglądałaby, jakby jej nie było.
   if (status.last?.ok && Date.parse(status.last.at) - Date.parse(status.commit.at) > 60_000) parts.push(`Sprawdzona ${momentLabel(status.last.at, now)}: bez zmian.`);
   return parts.join(" ");

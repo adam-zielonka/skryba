@@ -122,6 +122,14 @@ prints the service status and exits 1 with the new release still linked.
   unchanged and fall back to `SKRYBA_AUTHOR_NOTE`, and `git-copy` is simply
   left unused, so rolling back across 0.33.0 is safe. A systemd timer set up
   earlier keeps working; do not point it at the repository in `git-copy`.
+- From 0.34.0 the copy carries history (see "Copy of the library in a Git
+  repository" below). A repository that held copies before gets one empty
+  marker commit on the first run and per-version commits from then on; the
+  section shows „Odbuduj historię” for it. Rebuilding replaces every commit of
+  the copy's branch and makes the next push a forced one, so it is the owner's
+  decision each time: an approval given for one repository does not carry to
+  another. Rolling back to 0.33.x is safe: the older script does not read the
+  trailers and goes on adding one commit per run.
 
 ## Rollback
 
@@ -158,15 +166,46 @@ directory.
 pnpm run export:git --data <data dir> --repo <directory in a Git repository> [--push]
 ```
 
-`apps/server/scripts/export-git.ts` runs the export (`export.ts`: one Markdown
-file per text, a directory per zbiór, texts in the trash left out) into the
-given directory and commits when something changed since the last copy. The
-commit is named after the day and the number of files in it
-(`Kopia biblioteki Skryby z 2026-11-03: 3 zmienione pliki`). It may run while
-the server runs. What it guarantees, and what its test
+`apps/server/scripts/export-git.ts` writes the library as files (one Markdown
+file per text, a directory per zbiór, texts in the trash left out) and, from
+0.34.0, replays the event log into the repository's history: every saved
+version of a text, and every change of title, zbiór, description or trash
+state, is one commit whose author date is the time of the change and whose
+subject says what happened (`Opowiadania / 2024-03-01 Latarnia: pisanie`). The
+autosaves of one writing session (same text and device, gaps under 20 minutes)
+make one commit, as in the app's history panel, and so do changes of
+description made to many texts at one instant by one device (an import adding
+times, a bulk move): `Zmiana opisu 128 tekstów`. Each commit ends with two
+trailers, `Skryba-Zdarzenie: <event number>` and `Skryba-Dziennik: <id of the
+log>`; the next run reads them from the branch and continues from there, so a
+run with nothing new adds nothing, and a fresh clone of the copy is enough to
+go on. It may run while the server runs.
+
+- Before the new commits the script compares the files with the library as it
+  was at the recorded event. Only when they differ (files edited by hand, a
+  release that changed the file format) there is a commit named after the day
+  and the number of files (`Kopia biblioteki Skryby z 2026-11-03: 3 zmienione
+  pliki`).
+- A repository that held copies made before 0.34.0, and a library whose log
+  was replaced (`library-replaced`), get an empty marker commit and history
+  from the library's present state; nothing is rewritten.
+- `--rebuild` replaces the branch with history from the first event of the
+  library. It is built in a temporary repository inside the Git directory and
+  swapped in only when complete, so a failure leaves the repository as it was.
+  It refuses when the repository tracks files that are not the copy's (they
+  would vanish from history), when the copy is a subdirectory, and when the
+  library is empty. After a rebuild a marker file in the Git directory
+  (`skryba-wymus-wysylke`) makes every `--push` a `git push --force` until one
+  succeeds. Clones of the copy elsewhere must be fetched anew afterwards.
+  Trashed texts have no file but their versions are in the rebuilt history:
+  say so before the owner rebuilds a repository that leaves the machine.
+  On a library of 468 texts and 1427 events the rebuild made 765 commits in
+  16 seconds.
+
+What it guarantees, and what its test
 (`apps/server/test/export-git.test.ts`) checks:
 
-- It commits only the files the export wrote or removed and the export's own
+- It commits only the files the copy wrote or removed and the copy's own
   list (`.skryba-export.json`). Other files in the repository stay as they
   were, staged or not, and files excluded by the repository's `.gitignore` are
   left out and counted in the output, so a zbiór can be kept out of the copy
@@ -181,7 +220,7 @@ the server runs. What it guarantees, and what its test
   Skryba's own code (any work tree of it).
 
 The copy is not a backup of the data directory: it has no captures, no photos
-or recordings, no history of versions and no texts from the trash. The backup
+or recordings, and no files for texts in the trash. The backup
 under "Before" stays necessary.
 
 ### Setting it up (the owner's steps; do not run them unasked)
@@ -269,9 +308,11 @@ Things that decide whether this works:
   repository itself, as in the steps above.
 - Nobody else should commit to the copy's branch on the remote: the script
   does not pull, and a push that is not a fast-forward fails until someone
-  sorts it out by hand.
+  sorts it out by hand. A commit made by hand on top of the copy has no
+  trailers; the script then looks further back for the last one that has.
 - A release that changes the file format (`workFile` in
-  `packages/core/src/portable.ts`) makes the next copy touch every file once.
+  `packages/core/src/portable.ts`) makes the next copy touch every file once,
+  in the leading "Kopia biblioteki Skryby z …" commit.
 
 ## Pitfalls
 

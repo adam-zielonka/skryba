@@ -79,8 +79,9 @@ after a failure.
 8. Copies: `GET /api/server` reports the version of the build, and with no
    repository yet Ustawienia → Kopie makes the first copy on „Zrób kopię
    teraz”. The script then reads the repository in the trial data directory
-   with its own `git`: one commit with the texts as files, no commit for a
-   copy without changes, a second commit after a text is revised. The schedule
+   with its own `git`: a commit for every version saved so far, dated at the
+   change and ending with the event number, the texts as files, no commit for
+   a copy without changes, one more commit after a text is revised. The schedule
    is saved in the data directory, an address that is not SSH and a push
    without a key are refused, the private key stays a 0600 file the answers
    never contain, a request from a foreign origin changes nothing, a

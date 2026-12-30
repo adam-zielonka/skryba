@@ -164,7 +164,7 @@ export const remoteBackend: Backend = {
   serverStatus: () => request<ServerStatus>("/api/server"),
   copies: () => request<CopiesReport>("/api/copies"),
   changeGitCopy: (change) => request<CopiesReport>("/api/copies/git", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) }),
-  runGitCopy: () => post<CopiesReport>("/api/copies/git/run", {}),
+  runGitCopy: (options) => post<CopiesReport>("/api/copies/git/run", options?.rebuild ? { rebuild: true } : {}),
   newGitCopyKey: () => post<CopiesReport>("/api/copies/git/key", {}),
   aiProviders: (fresh) => request<AiProvidersReport>(`/api/ai/providers${fresh ? "?fresh=1" : ""}`),
   changeAiProvider: (provider, change) => request<AiProvidersReport>(`/api/ai/providers/${provider}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) }),

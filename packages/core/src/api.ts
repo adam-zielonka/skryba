@@ -81,6 +81,12 @@ export interface GitCopyStatus {
   /** Najnowszy wpis historii repozytorium i liczba wszystkich. */
   commit?: { id: string; at: string; subject: string };
   commits: number;
+  /**
+   * Dokąd sięga historia repozytorium: `full` do pierwszego zdarzenia biblioteki (każda wersja tekstu ma swój
+   * wpis), `partial` do dnia, w którym kopię włączono przed tą funkcją. Tę drugą autor może odbudować.
+   * Bez pola repozytorium nie ma jeszcze wpisów albo serwer jest starszy.
+   */
+  history?: "full" | "partial";
   /** Ile wpisów nie wyszło jeszcze poza serwer; `null`, gdy nie ma dokąd. */
   unsent: number | null;
   /** Ostatnia udana wysyłka. */

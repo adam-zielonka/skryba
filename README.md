@@ -169,6 +169,8 @@ z pierwszego razu. Raport mówi, ile tekstów jest nowych, a ile biblioteka już
 # Repozytorium Git z plikami Markdown: każdy plik to tekst, historia zatwierdzeń
 # staje się historią wersji, a katalog — zbiorem. --split dzieli wskazane pliki na
 # teksty według nagłówków ##, --book robi ze zbioru książkę z rozdziałami w kolejności plików.
+# Tekst dostaje dzień i godzinę pierwszej zmiany według zegara jej autora; --zone Europe/Warsaw
+# mówi, jak czytać zmiany zapisane bez strefy (edytor w przeglądarce zapisuje je w czasie uniwersalnym).
 pnpm run import git ~/teksty --data /var/lib/skryba --subdir src --split Dziennik/ --book "Moja powieść" --dry-run
 
 # Eksport z aplikacji Dziennik (Apple Journal): katalog z Entries/ i Resources/.
@@ -177,20 +179,29 @@ pnpm run import apple-journal ~/AppleJournalEntries --data /var/lib/skryba --she
 # Notes OneNote, przerobiony wcześniej na HTML programem one2html. Każda sekcja staje się
 # dziennikiem; --shelf kieruje sekcję do innego zbioru, --collection robi ze zbioru teczkę,
 # --skip pomija sekcję, --page ogranicza import do stron o podanych tytułach.
-# Strony dostają tytuł i datę utworzenia z OneNote.
+# Strony dostają tytuł oraz datę i godzinę utworzenia z OneNote.
 one2html -i ~/Notes/"Otwórz notes.onetoc2" -o ~/notes-html
 pnpm run import onenote ~/notes-html/Notes --data /var/lib/skryba --shelf "Pamiętnik 2015=Pamiętnik" --collection Cele --dry-run
 
 # Eksport do plików Markdown (np. do repozytorium z kopią).
 pnpm run export --data /var/lib/skryba --out ~/kopia-tekstow
 
-# Ten sam eksport wprost do repozytorium Git, które już masz: wpis w jego historii powstaje tylko
-# wtedy, gdy coś się zmieniło, a --push wysyła je dalej. Skrypt nie zna i nie zapisuje haseł.
+# Kopia w repozytorium Git, które już masz, razem z historią: każda zapisana wersja tekstu to osobny
+# wpis z datą zmiany (jedna sesja pisania to jeden wpis), a następne uruchomienie dopisuje tylko to,
+# co przybyło. --push wysyła repozytorium dalej. Skrypt nie zna i nie zapisuje haseł.
 pnpm run export:git --data /var/lib/skryba --repo ~/kopia-tekstow --push
+
+# Repozytorium, w którym kopia była już wcześniej, ma historię od dnia jej włączenia. --rebuild
+# zastępuje ją historią od początku biblioteki; z --push wysyłka zastępuje wtedy także historię
+# na serwerze repozytorium (git push --force), więc jego klony trzeba potem pobrać od nowa.
+pnpm run export:git --data /var/lib/skryba --repo ~/kopia-tekstow --rebuild --push
 ```
 
+Powtórzony import uzupełnia godzinę tekstom, które wgrano, zanim importery zaczęły ją czytać:
+to samo polecenie co za pierwszym razem dopisuje samą godzinę i mówi w raporcie, ilu tekstom.
+
 Kopię w repozytorium Git serwer robi też sam, bez terminala: Ustawienia → Kopie ustawiają, jak często,
-i dokąd ją wysyłać. Tam też widać stan kopii zapasowej całego katalogu danych, jeśli program, który ją
+i dokąd ją wysyłać, a „Odbuduj historię” robi tam to samo co `--rebuild`. Tam też widać stan kopii zapasowej całego katalogu danych, jeśli program, który ją
 robi, zostawia w nim plik `backup-status.json` (opis pól w `CHANGELOG.md` przy wersji 0.33.0).
 
 Eksport całego Dziennika Apple nie zapisuje, do którego dziennika należał wpis,

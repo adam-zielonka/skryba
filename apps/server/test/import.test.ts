@@ -5,7 +5,7 @@ import { Engine } from "../src/engine.ts";
 import { htmlToMarkdown, parseEntry, planJournalImport } from "../src/import/apple-journal.ts";
 import { type Change, planGitImport } from "../src/import/git-history.ts";
 import { plainForm, sectionUnits, similarity } from "../src/import/markdown.ts";
-import { type NotePage, parseNoteDate, parsePage, planNoteImport } from "../src/import/onenote.ts";
+import { type NotePage, parseNoteDate, parseNoteTime, parsePage, planNoteImport } from "../src/import/onenote.ts";
 import { Store } from "../src/store.ts";
 import { tempDir } from "./tmp.ts";
 
@@ -83,6 +83,79 @@ test("plik dzielony na sekcje: każda sekcja ma własną historię, także z cza
   assert.equal(store.revisions(lantern?.id ?? "").length, 2);
   assert.equal(bridge?.text, "Most bez końca.");
   assert.equal(store.revisions(bridge?.id ?? "").length, 2);
+  store.close();
+});
+
+test("dzień i godzina tekstu to zegar autora zmiany, nie czas uniwersalny; wpis z datą bierze godzinę z pierwszego wiersza", () => {
+  const files = [
+    { path: "Nocny.md", content: "# Nocny\n\nPisane po północy.\n" },
+    { path: "Bez zegara.md", content: "# Bez zegara\n\nNikt nie zapisał przesunięcia.\n" },
+    { path: "Sny/2015.md", content: "# Sny\n\n## 17.10.2015: Lot\n\n05:40\n\nLeciałem nad dachami.\n\n## 18.10.2015: Most\n\n*8:01*\nMost się kołysał.\n\n## 19.10.2015: Las\n\nOkoło 7:30 obudził mnie wiatr.\n" },
+  ];
+  const changes: Change[] = [
+    // Kwadrans po północy czasu autora: w czasie uniwersalnym jest jeszcze poprzedni dzień.
+    { at: "2016-01-31T23:21:00.000Z", local: "2016-02-01T00:21:00+01:00", subject: "Nocny", path: "Nocny.md", content: "# Nocny\n\nPisane po północy." },
+    { at: "2016-03-05T18:40:00.000Z", subject: "Bez zegara", path: "Bez zegara.md", content: "# Bez zegara\n\nNikt nie zapisał przesunięcia." },
+    // Wpisy dziennika snów trafiły do repozytorium lata później, jedną zmianą.
+    { at: "2021-04-10T09:15:00.000Z", local: "2021-04-10T11:15:00+02:00", subject: "Sennik", path: "Sny/2015.md", content: files[2]?.content ?? "" },
+  ];
+  const plan = planGitImport(files, changes, { ...options, headLocal: "2024-05-01T12:00:00+02:00" });
+  const made = new Map(plan.events.flatMap((event) => (event.type === "work.created" ? [[event.payload.title, event.payload] as const] : [])));
+  assert.deepEqual([made.get("Nocny")?.date, made.get("Nocny")?.time], ["2016-02-01", "00:21"]);
+  assert.deepEqual([made.get("Bez zegara")?.date, made.get("Bez zegara")?.time], ["2016-03-05", undefined], "bez zapisu z przesunięciem zostaje sam dzień, jak dawniej");
+  assert.deepEqual([made.get("Lot")?.date, made.get("Lot")?.time], ["2015-10-17", "05:40"]);
+  assert.deepEqual([made.get("Most")?.date, made.get("Most")?.time], ["2015-10-18", "08:01"]);
+  assert.deepEqual([made.get("Las")?.date, made.get("Las")?.time], ["2015-10-19", undefined], "godzina w zdaniu nie jest godziną wpisu");
+  assert.equal(made.get("Lot")?.text.startsWith("05:40"), true, "wiersz z godziną zostaje w treści");
+  assert.equal(plan.timed, 0);
+});
+
+test("powtórzony import uzupełnia godzinę tekstom sprzed czytania godzin, ale nie rusza tych, które autor zmienił", () => {
+  const files = [
+    { path: "Nocny.md", content: "# Nocny\n\nPisane po północy.\n" },
+    { path: "Dzienny.md", content: "# Dzienny\n\nPisane w południe.\n" },
+    { path: "Przestawiony.md", content: "# Przestawiony\n\nAutor zmienił mu datę.\n" },
+    { path: "Z godziną.md", content: "# Z godziną\n\nAutor wpisał własną.\n" },
+  ];
+  const change = (name: string, at: string, local: string): Change => ({ at, local, subject: name, path: `${name}.md`, content: files.find((file) => file.path === `${name}.md`)?.content ?? "" });
+  const changes = [
+    change("Nocny", "2016-01-31T23:21:00.000Z", "2016-02-01T00:21:00+01:00"),
+    change("Dzienny", "2016-02-02T11:00:00.000Z", "2016-02-02T12:00:00+01:00"),
+    change("Przestawiony", "2016-02-03T11:00:00.000Z", "2016-02-03T12:00:00+01:00"),
+    change("Z godziną", "2016-02-04T11:00:00.000Z", "2016-02-04T12:00:00+01:00"),
+  ];
+  // Import sprzed tej poprawki: bez zegara autora, więc z dniem w czasie uniwersalnym i bez godziny.
+  const old = planGitImport(files, changes.map(({ local: _local, ...rest }) => rest), options);
+  const { engine, store } = library();
+  assert.deepEqual(engine.dispatch(old.events, false).rejected, []);
+  const idOf = (title: string) => Object.values(engine.state.works).find((work) => work.title === title)?.id ?? "";
+  assert.deepEqual([engine.state.works[idOf("Nocny")]?.date, engine.state.works[idOf("Nocny")]?.time], ["2016-01-31", undefined]);
+  engine.dispatch(
+    [
+      { id: "u1", at: "2026-01-01T10:00:00.000Z", device: "test", type: "work.updated", payload: { workId: idOf("Przestawiony"), date: "2010-05-05" } },
+      { id: "u2", at: "2026-01-01T10:00:00.000Z", device: "test", type: "work.updated", payload: { workId: idOf("Z godziną"), time: "07:07" } },
+    ],
+    false,
+  );
+
+  const again = planGitImport(files, changes, { ...options, library: engine.state, now: "2026-12-30T10:00:00.000Z" });
+  assert.equal(again.timed, 2);
+  const result = engine.dispatch(again.events, false);
+  assert.deepEqual(result.rejected, []);
+  const state = (title: string) => [engine.state.works[idOf(title)]?.date, engine.state.works[idOf(title)]?.time];
+  assert.deepEqual(state("Nocny"), ["2016-02-01", "00:21"], "dzień idzie za zegarem autora");
+  assert.deepEqual(state("Dzienny"), ["2016-02-02", "12:00"]);
+  assert.deepEqual(state("Przestawiony"), ["2010-05-05", undefined], "godzina zmiany nie mówi nic o innym dniu");
+  assert.deepEqual(state("Z godziną"), ["2016-02-04", "07:07"]);
+  assert.equal(Object.keys(engine.state.works).length, 4, "żaden tekst nie powstał drugi raz");
+
+  // Godzina zdjęta potem przez autora nie wraca przy następnej powtórce: to samo zdarzenie biblioteka już ma.
+  engine.dispatch([{ id: "u3", at: "2026-12-31T10:00:00.000Z", device: "test", type: "work.updated", payload: { workId: idOf("Dzienny"), time: null } }], false);
+  const third = planGitImport(files, changes, { ...options, library: engine.state, now: "2027-01-01T10:00:00.000Z" });
+  const before = store.lastSeq();
+  assert.deepEqual(engine.dispatch(third.events, false).rejected, []);
+  assert.equal(store.lastSeq(), before);
+  assert.deepEqual(state("Dzienny"), ["2016-02-02", undefined]);
   store.close();
 });
 
@@ -228,6 +301,7 @@ test("strona OneNote z one2html: tytuł, data, akapity, listy z polami wyboru, t
   assert.ok(page);
   assert.equal(page.title, "Latarnia & mgła");
   assert.equal(page.date, "2015-09-30");
+  assert.equal(page.time, "18:28", "godzina stoi w nagłówku strony pod datą");
   assert.equal(
     page.text,
     [
@@ -254,6 +328,12 @@ test("strona OneNote z one2html: tytuł, data, akapity, listy z polami wyboru, t
     ["30 września 2015", "środa, 7 październik 2015 22:59", "Wednesday, September 30, 2015", "3.1.2016", "2016-09-11", "bez daty"].map(parseNoteDate),
     ["2015-09-30", "2015-10-07", "2015-09-30", "2016-01-03", "2016-09-11", null],
   );
+  assert.deepEqual(
+    ["30 września 2015 18:28", "środa, 7 październik 2015 6:05", "Wednesday, September 30, 2015 6:28 PM", "September 30, 2015 12:05 AM", "3.1.2016 23:59:10", "2016-09-11T07:15:00", "30 września 2015", "3.1.2016 25:10", "13:00 PM"].map(parseNoteTime),
+    ["18:28", "06:05", "18:28", "00:05", "23:59", "07:15", null, null, null],
+  );
+  // Sama godzina bez daty nie mówi, którego dnia: strona zostaje bez obu.
+  assert.equal(parsePage('<html><body><div class="title"><div><span>Bez daty</span></div><div><span>18:28</span></div></div><div><p>Treść.</p></div></body></html>')?.time, null);
 });
 
 test("import OneNote: sekcje stają się zbiorami, powtórka i strony już obecne niczego nie dublują", () => {
@@ -306,4 +386,36 @@ test("import OneNote: sekcje stają się zbiorami, powtórka i strony już obecn
 
   const again = planNoteImport(pages, engine.state, options);
   assert.deepEqual([again.created, again.present, again.events.length], [0, 4, 0]);
+});
+
+test("import OneNote: godzina strony trafia do tekstu, a powtórka uzupełnia ją tam, gdzie wcześniejszy import jej nie czytał", () => {
+  const { engine, store } = library();
+  const page = (path: string, title: string, date: string | null, text: string, time: string | null = null): NotePage => ({ path, section: "Pamiętnik", title, date, time, text });
+  const options = { sourceId: "Notes", shelfOf: () => "Pamiętnik", kindOf: () => "journal" as const, now: "2026-12-21T10:00:00.000Z" };
+  // Pierwszy import, taki jak dawniej: strony bez godziny.
+  const old = [page("Pamiętnik/Mgła.html", "Mgła", "2016-02-10", "Rano mgła stała nad rzeką."), page("Pamiętnik/Most.html", "Most", "2016-02-11", "Most było już widać."), page("Pamiętnik/Lód.html", "Lód", "2016-02-12", "Rzeka stanęła.")];
+  assert.deepEqual(engine.dispatch(planNoteImport(old, engine.state, options).events, false).rejected, []);
+  const idOf = (title: string) => Object.values(engine.state.works).find((work) => work.title === title)?.id ?? "";
+  // Autor przestawił jeden wpis na inny dzień, a inny przepisał od nowa w edytorze.
+  engine.dispatch([{ id: "u1", at: "2026-12-22T10:00:00.000Z", device: "test", type: "work.updated", payload: { workId: idOf("Lód"), date: "2016-02-13" } }], false);
+
+  const timed = [
+    page("Pamiętnik/Mgła.html", "Mgła", "2016-02-10", "Rano mgła stała nad rzeką.", "07:40"),
+    page("Pamiętnik/Most.html", "Most", "2016-02-11", "Most było już widać.", null),
+    page("Pamiętnik/Lód.html", "Lód", "2016-02-12", "Rzeka stanęła.", "22:15"),
+    page("Pamiętnik/Wiatr.html", "Wiatr", "2016-02-14", "Wiało od morza.", "06:05"),
+  ];
+  const plan = planNoteImport(timed, engine.state, { ...options, now: "2026-12-30T10:00:00.000Z" });
+  assert.deepEqual([plan.created, plan.present, plan.timed], [1, 3, 1]);
+  assert.deepEqual(engine.dispatch(plan.events, false).rejected, []);
+  const state = (title: string) => [engine.state.works[idOf(title)]?.date, engine.state.works[idOf(title)]?.time];
+  assert.deepEqual(state("Mgła"), ["2016-02-10", "07:40"]);
+  assert.deepEqual(state("Most"), ["2016-02-11", undefined]);
+  assert.deepEqual(state("Lód"), ["2016-02-13", undefined], "wpis przestawiony na inny dzień nie dostaje godziny tamtego");
+  assert.deepEqual(state("Wiatr"), ["2016-02-14", "06:05"], "nowa strona ma godzinę od razu");
+  assert.equal(store.revisions(idOf("Mgła")).length, 1, "godzina nie jest nową wersją treści");
+
+  const again = planNoteImport(timed, engine.state, { ...options, now: "2026-12-31T10:00:00.000Z" });
+  assert.deepEqual([again.created, again.timed, again.events.length], [0, 0, 0]);
+  store.close();
 });

@@ -1956,7 +1956,7 @@ await scene("ustawienia-dostawcy", "#/ustawienia/claude", async (s) => {
   await s.tap("combobox", "Model: Wszystkie zadania");
   await s.check("lista modeli z najdłuższą nazwą");
 });
-// Kopie: kopia w toku i jej wynik, najdłuższy adres repozytorium, pytanie przed wymianą klucza, odmowa adresu i stan bez sieci.
+// Kopie: kopia w toku i jej wynik, najdłuższy adres repozytorium, pytanie przed wymianą klucza, odbudowa historii, odmowa adresu i stan bez sieci.
 await scene("ustawienia-kopie", "#/ustawienia/kopie", async (s) => {
   const group = s.page.locator("section", { has: s.page.getByRole("heading", { name: "Kopia w repozytorium Git" }) });
   const show = async (locator) => {
@@ -1986,6 +1986,14 @@ await scene("ustawienia-kopie", "#/ustawienia/kopie", async (s) => {
   await s.tap("button", "Wymień mimo to");
   await show(s.page.locator("[data-testid=copy-public-key]"));
   await s.check("nowy klucz", { end: true });
+  // Odbudowa historii: pytanie mówi o wymuszonej wysyłce, dopóki wysyłka jest włączona, a po odbudowie wiersz znika.
+  await s.tap("button", "Odbuduj historię");
+  await show(group.getByRole("button", { name: "Odbuduj mimo to" }));
+  await s.check("pytanie przed odbudową historii");
+  await s.tap("button", "Odbuduj mimo to");
+  await group.getByText("od początku biblioteki").waitFor({ timeout: 8000 });
+  await show(group.getByRole("button", { name: "Zrób kopię teraz" }));
+  await s.check("historia odbudowana od początku biblioteki");
   await s.tap("switch", "Wysyłaj kopię do repozytorium poza serwerem");
   await s.check("wysyłka wyłączona", { end: true });
   await s.page.context().setOffline(true);

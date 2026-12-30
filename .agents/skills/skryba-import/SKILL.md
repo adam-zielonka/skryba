@@ -46,6 +46,16 @@ private temporary directory that you delete afterwards.
    else; fix the cause and run the same command again to complete it.
 5. **Clean up** every copy of the source and of the database.
 
+**Times added by a repeat.** Imports made before 0.34.0 kept the day but not
+the time. Running the same import again (same source, same options, same
+`--source-id`) creates nothing and adds the time to texts that lack one, as
+`work.updated` events; the report counts them ("Teksty już obecne, które
+dostają godzinę …"). It leaves alone a text whose date the author has changed
+since, and a time the author removed afterwards does not come back. The same
+rehearsal applies: a copy of the database, `--dry-run`, then the real run with
+the server stopped. For a Git source the day may move by one where the first
+commit was made around midnight; count those in the rehearsal and say so.
+
 "Already present" means an earlier run of the same import, or a text with the
 same date and title and a similar body. To judge overlap with texts that arrived
 by another route, compare normalized five-word sequences of each page against
@@ -60,6 +70,15 @@ book with chapters in file-name order. Names compare character by character, so
 "10." comes before "2."; the outline can be reordered in the app afterwards.
 A current file that is not UTF-8 stops the import and is named; older versions
 in another encoding are imported with replacement characters and listed.
+A text gets the day and the time of its first commit as the author's clock
+showed them (the author date with its own offset), so a commit made a quarter
+past midnight belongs to the new day. Commits recorded with a zero offset (a
+hosting site's web editor) are read as UTC unless `--zone <IANA zone>` says
+where the author was; survey the offsets first
+(`git log --format=%ad --date=format:%z | sort | uniq -c`) and ask the owner
+when zero is among them. A split section with a date in its heading takes its
+time from the first line of its body when that line is only a time ("05:40"):
+such entries were often committed years after they were written.
 
 **Apple Journal.** The export of the whole app does not record which journal an
 entry belonged to. Export each journal separately and import it with
@@ -74,7 +93,8 @@ notebook with [one2html](https://github.com/msiemens/one2html) (pass the
 notebook's `.onetoc2`), then import the output directory. Each section becomes
 a journal named after it; `--shelf "Section=Collection"` reroutes or merges
 sections, `--collection` marks a target as a loose collection, `--skip` drops a
-section and `--page "Title"` limits the run to chosen pages.
+section and `--page "Title"` limits the run to chosen pages. A page gets the
+date and the time of its creation from the line under its title.
 
 - Password-protected sections are encrypted: the converter fails on them and a
   raw scan finds no text. Report them as unreadable and leave them alone.

@@ -14,6 +14,43 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.34.0 — 2026-12-30
+
+### Nowe
+
+- **Kopia w repozytorium Git niesie historię wersji.** Dotąd każda kopia była jednym wpisem „tyle plików się
+  zmieniło”. Teraz każda zapisana wersja tekstu to osobny wpis w historii repozytorium: z datą i godziną zmiany,
+  nazwą zbioru i tekstu oraz tym, co się stało (nowy tekst, pisanie, nazwa wersji, przyjęte poprawki AI, przywrócona
+  wersja, zmiana tytułu, przeniesienie do innego zbioru, kosz). Autozapisy jednej sesji pisania łączą się w jeden
+  wpis, tak jak w historii zmian w edytorze, a zmiana opisu wielu tekstów naraz to też jeden wpis. Historię tekstu da się więc czytać każdym narzędziem Gita, bez Skryby.
+- **„Odbuduj historię” w Ustawienia → Kopie.** Repozytorium, w którym kopia była już wcześniej, ma dokładną historię
+  dopiero od tej wersji. Przycisk zastępuje ją historią od pierwszego dnia biblioteki. Pyta dwa razy, bo dotychczasowe
+  wpisy znikają, a przy włączonej wysyłce znikają też z repozytorium poza serwerem. W odbudowanej historii są także
+  wersje tekstów, które leżą dziś w koszu.
+- Nowa kopia w pustym repozytorium ma pełną historię od razu.
+
+### Poprawione
+
+- **Import z OneNote zachowuje godzinę utworzenia strony.** Dotąd brał z niej sam dzień.
+- **Import z repozytorium Git zachowuje dzień i godzinę, które zapisał autor zmiany.** Dzień liczył się dotąd
+  w czasie uniwersalnym, więc tekst zapisany tuż po północy trafiał do poprzedniego dnia, a godziny nie było wcale.
+  Wpis z własną datą w nagłówku bierze godzinę z pierwszego wiersza treści, gdy jest nim sama godzina.
+- Teksty wgrane wcześniejszymi wersjami da się poprawić: to samo polecenie importu uruchomione jeszcze raz niczego
+  nie dubluje, a tekstom bez godziny dopisuje ją (raport mówi, ilu). Tekstu, któremu autor zmienił tymczasem datę,
+  nie rusza.
+
+### Dla prowadzących serwer
+
+- Pierwsza kopia po aktualizacji dopisuje do istniejącego repozytorium jeden pusty wpis-znacznik; od niego historia
+  idzie wersja po wersji. Niczego nie przepisuje, dopóki nie naciśniesz „Odbuduj historię” albo nie uruchomisz
+  skryptu z `--rebuild`. Po odbudowie następna wysyłka to `git push --force`: klony repozytorium kopii trzeba potem
+  pobrać od nowa, a gałąź chronioną przed nadpisaniem trzeba na ten jeden raz odblokować.
+- Kopia sama pamięta, dokąd doszła: numer zdarzenia stoi w stopce każdego wpisu (`Skryba-Zdarzenie`), nie w pliku obok.
+- `pnpm run import git … --zone Europe/Warsaw` mówi, w jakiej strefie czytać zmiany zapisane bez przesunięcia czasu
+  (tak zapisuje je edytor w przeglądarce serwisu z repozytorium).
+- Bez nowych typów zdarzeń i pól. Powrót do 0.33.4 jest bezpieczny: starszy skrypt dopisuje do tego samego
+  repozytorium po jednym wpisie na kopię, jak dawniej.
+
 ## 0.33.4 — 2026-12-28
 
 ### Poprawione

@@ -1529,7 +1529,7 @@ function About() {
         {/* Zgadza się z `apps/server/src/copies.ts`: wysyłka idzie tylko pod adres zapisany w sekcji „Kopie” i tylko po włączeniu. */}
         <Row
           title="Kopie"
-          hint="Kopia w repozytorium Git leży na tym serwerze. Dopiero gdy w sekcji „Kopie” podasz adres repozytorium i włączysz wysyłkę, wszystkie teksty poza koszem wychodzą tam otwartym tekstem i zostają w jego historii także po usunięciu tutaj; zapiski, zdjęcia i nagrania nie wychodzą. Klucz do wysyłki leży w katalogu danych serwera: nie trafia do biblioteki ani na urządzenia. Kopię zapasową katalogu danych robi osobny program na serwerze, a dokąd ją wysyła, zależy od tego, kto go ustawił."
+          hint="Kopia w repozytorium Git leży na tym serwerze. Dopiero gdy w sekcji „Kopie” podasz adres repozytorium i włączysz wysyłkę, wszystkie teksty wychodzą tam otwartym tekstem razem z wcześniejszymi wersjami i zostają w jego historii także po usunięciu tutaj; tekst z kosza nie ma tam pliku, ale jego wersje są w historii. Zapiski, zdjęcia i nagrania nie wychodzą. Klucz do wysyłki leży w katalogu danych serwera: nie trafia do biblioteki ani na urządzenia. Kopię zapasową katalogu danych robi osobny program na serwerze, a dokąd ją wysyła, zależy od tego, kto go ustawił."
         />
         {/* Zgadza się z `apps/server/src/ai.ts`: obraz do Claude buduje tylko `transcribePhotos`, z plików zapisku. */}
         <Row

@@ -567,6 +567,9 @@ try {
   await until("odświeżone liczby", async () => new RegExp(`: ${fresh} zdarze`).test(await diskText()));
   note("„Odśwież” pyta serwer jeszcze raz, a zestawienie samo niczego nie zmienia", (one.accepted ?? []).length === 1 && stale && fresh === settled + 1 && (await seq()) === fresh, `zdarzeń ${settled} → ${fresh}`);
   await a1.page.keyboard.press("Escape");
+  // Zamknięcie okna cofa historię przeglądarki, a to trwa chwilę: adres zmieniony przed końcem cofania przepada.
+  await until("zamknięte ustawienia", async () => !(await a1.page.evaluate(() => location.hash)).startsWith("#/ustawienia"));
+  await sleep(300);
 
   // ——— 8. Kopie: zbudowany serwer sam robi kopię w repozytorium Git i mówi o swoim stanie ———
   const json = async (address, init) => {
@@ -593,18 +596,33 @@ try {
   const files = await git("ls-files");
   const copyOfText = (await readdir(path.join(copyDir, "repo", "Próby")).catch(() => [])).find((name) => name.includes("Latarnia"));
   const copied = copyOfText ? await readFile(path.join(copyDir, "repo", "Próby", copyOfText), "utf8") : "";
+  // Od 0.34.0 kopia niesie historię: każda zapisana wersja tekstu to wpis z datą zmiany, a ostatni mówi w stopce,
+  // do którego zdarzenia dziennika kopia doszła.
+  const marks = (await git("log", "--format=%(trailers:key=Skryba-Zdarzenie,valueonly,separator=)")).split("\n").map(Number);
+  const firstCopy = (await json("api/copies")).body.git;
   note(
-    "„Zrób kopię teraz” zapisuje teksty biblioteki plikami i jednym wpisem w historii repozytorium",
-    subjects.length === 1 && /^Kopia biblioteki Skryby z \d{4}-\d\d-\d\d: /.test(subjects[0]) && files.includes(".skryba-export.json") && copied.includes("Latarnik liczył fale"),
-    `${subjects[0]}; plików ${files.split("\n").length}`,
+    "„Zrób kopię teraz” zapisuje teksty biblioteki plikami, a ich wersje osobnymi wpisami w historii repozytorium",
+    subjects.length > 1 &&
+      subjects.some((subject) => /Latarnia.*: nowy tekst$/.test(subject)) &&
+      marks.length === subjects.length &&
+      marks.every((mark, index) => Number.isInteger(mark) && mark > 0 && (index === 0 || mark < marks[index - 1])) &&
+      marks[0] <= (await seq()) &&
+      files.includes(".skryba-export.json") &&
+      copied.includes("Latarnik liczył fale") &&
+      (await git("status", "--porcelain")) === "",
+    `${subjects.length} wpisów, ostatni: ${subjects[0]}; plików ${files.split("\n").length}`,
   );
-  note("okno mówi o tym wpisie i nie pokazuje błędu", /W historii repozytorium jest 1 wpis\./.test(await gitText()) && (await a1.page.locator('[data-testid="copy-failure"]').count()) === 0, (await gitText()).match(/Ostatni wpis:[^.]*\./)?.[0] ?? "");
+  note(
+    "okno mówi, ile wpisów ma historia i że sięga początku biblioteki, i nie pokazuje błędu",
+    firstCopy.commits === subjects.length && firstCopy.history === "full" && new RegExp(`W historii repozytorium (jest|są) ${subjects.length} wpis[^.]*, od początku biblioteki\\.`).test(await gitText()) && (await gitGroup.getByRole("button", { name: "Odbuduj historię" }).count()) === 0 && (await a1.page.locator('[data-testid="copy-failure"]').count()) === 0,
+    (await gitText()).match(/W historii repozytorium[^.]*\./)?.[0] ?? "",
+  );
 
   // Druga kopia bez zmian w tekstach nie dopisuje niczego do historii.
   const again = await json("api/copies/git/run", { method: "POST" });
   await until("koniec drugiej kopii", async () => (await json("api/copies")).body?.git?.running === false, 40000);
   const second = (await json("api/copies")).body.git;
-  note("kopia bez zmian nie zostawia wpisu", again.status === 200 && second.commits === 1 && second.last?.ok === true && second.last.message.includes("Bez zmian od poprzedniej kopii") && (await git("log", "--format=%s")).split("\n").length === 1, second.last?.message.split("\n").pop() ?? "");
+  note("kopia bez zmian nie zostawia wpisu", again.status === 200 && second.commits === subjects.length && second.last?.ok === true && second.last.message.includes("Bez zmian od poprzedniej kopii") && (await git("log", "--format=%s")).split("\n").length === subjects.length, second.last?.message.split("\n").pop() ?? "");
   note("katalog z danymi nie wycieka do komunikatu kopii", !JSON.stringify(second).includes(dataDir), "");
 
   // Zmieniony tekst to nowy wpis; harmonogram zapisuje się na serwerze i przeżywa jego restart (sprawdza to niżej plik ustawień).
@@ -613,7 +631,12 @@ try {
   await json("api/copies/git/run", { method: "POST" });
   await until("koniec trzeciej kopii", async () => (await json("api/copies")).body?.git?.running === false, 40000);
   const third = (await json("api/copies")).body.git;
-  note("zmieniony tekst daje drugi wpis z jednym zmienionym plikiem", (revised.body?.accepted ?? []).length === 1 && third.commits === 2 && /: 1 zmieniony plik$/.test(third.commit?.subject ?? ""), third.commit?.subject ?? JSON.stringify(revised.body?.rejected ?? []));
+  const touched = (await git("show", "--format=", "--name-only", "HEAD")).split("\n");
+  note(
+    "zmieniony tekst daje jeden nowy wpis: z jego nazwą, jednym plikiem i numerem tego zdarzenia",
+    (revised.body?.accepted ?? []).length === 1 && third.commits === subjects.length + 1 && /Latarnia.*: pisanie$/.test(third.commit?.subject ?? "") && touched.length === 1 && Number(await git("log", "-1", "--format=%(trailers:key=Skryba-Zdarzenie,valueonly,separator=)")) === (await seq()),
+    third.commit?.subject ?? JSON.stringify(revised.body?.rejected ?? []),
+  );
 
   const hourly = await put({ schedule: "hourly" });
   const settings = JSON.parse(await readFile(path.join(copyDir, "settings.json"), "utf8"));

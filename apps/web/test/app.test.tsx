@@ -606,7 +606,7 @@ test("ustawienia: sekcje w oknie nad widokiem, wyszukiwarka i informacje o proje
   expect(group("Prywatność")?.textContent).toContain("początki wcześniej odłożonych zapisków");
   expect(group("Prywatność")?.textContent).toContain("kilka zdań o autorze: te, które wpiszesz w „AI i dyktowanie”, a bez nich te z konfiguracji serwera");
   // wysyłka kopii poza serwer to też miejsce, do którego trafiają teksty
-  expect(group("Prywatność")?.textContent).toContain("wszystkie teksty poza koszem wychodzą tam otwartym tekstem");
+  expect(group("Prywatność")?.textContent).toContain("wszystkie teksty wychodzą tam otwartym tekstem razem z wcześniejszymi wersjami");
   // dopytanie i propozycja opisu niosą więcej niż samo pytanie albo sam tekst, i notka mówi co
   expect(group("Prywatność")?.textContent).toContain("Dopytanie niesie też wcześniejsze pytania i odpowiedzi z tej samej rozmowy.");
   expect(group("Prywatność")?.textContent).toContain("fragmenty, na które wskazała poprzednia odpowiedź");

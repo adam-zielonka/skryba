@@ -49,11 +49,12 @@ export interface Backend {
   /**
    * Kopie biblioteki, o których wie serwer: kopia w repozytorium Git, którą sam prowadzi, i kopia zapasowa katalogu
    * danych. Każda zmiana oddaje stan po niej; klucza prywatnego nie oddaje nic. `runGitCopy` tylko zaczyna kopię:
-   * o jej koniec pyta się przez `copies`, dopóki `git.running`.
+   * o jej koniec pyta się przez `copies`, dopóki `git.running`. Z `rebuild` kopia zastępuje historię repozytorium
+   * historią od początku biblioteki, a następna wysyłka jest wymuszona.
    */
   copies(): Promise<CopiesReport>;
   changeGitCopy(change: GitCopyChange): Promise<CopiesReport>;
-  runGitCopy(): Promise<CopiesReport>;
+  runGitCopy(options?: { rebuild?: boolean }): Promise<CopiesReport>;
   newGitCopyKey(): Promise<CopiesReport>;
   /**
    * Połączenia serwera z dostawcami modeli: skąd jest klucz, czy działa subskrypcja i którędy idą zadania.

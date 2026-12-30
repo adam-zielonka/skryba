@@ -103,11 +103,12 @@ test("kopia z serwera: repozytorium powstaje w katalogu danych, a stan mówi, co
   const done = await copies.status();
   assert.equal(done.running, false);
   assert.equal(done.last?.ok, true, done.last?.message);
-  assert.match(done.last?.message ?? "", /Zapisano 2 tekstów;/, "bez ścieżki katalogu na serwerze");
-  assert.match(done.last?.message ?? "", /Zapisano w historii repozytorium \([0-9a-f]{7,}\): Kopia biblioteki Skryby z /);
+  assert.match(done.last?.message ?? "", /W kopii są 2 teksty\./);
+  assert.match(done.last?.message ?? "", /Zapisano w historii repozytorium 2 wpisy \([0-9a-f]{7,}\); ostatni: Teczka \/ Molo: nowy tekst\./);
   assert.ok(!done.last?.message.includes(data), "komunikat nie niesie ścieżek serwera");
-  assert.equal(done.commits, 1);
-  assert.match(done.commit?.subject ?? "", /^Kopia biblioteki Skryby z \d{4}-\d\d-\d\d: 3 zmienione pliki$/);
+  assert.equal(done.commits, 2, "każdy tekst ma własny wpis");
+  assert.equal(done.commit?.subject, "Teczka / Molo: nowy tekst");
+  assert.equal(done.history, "full", "nowa kopia ma historię od pierwszego zdarzenia biblioteki");
   assert.equal(git(repo, ["rev-parse", "HEAD"]).trim().slice(0, 12), done.commit?.id);
   assert.equal(git(repo, ["show", "HEAD:Teczka/Latarnia.md"]).includes("Latarnia świeciła nad wodą."), true);
   assert.equal(git(repo, ["log", "-1", "--format=%an <%ae>"]).trim(), "Skryba <skryba@localhost>", "wpis ma neutralny podpis, a nie podpis z konta serwera");
@@ -116,12 +117,56 @@ test("kopia z serwera: repozytorium powstaje w katalogu danych, a stan mówi, co
   // Bez zmian: żadnego pustego wpisu, a stan mówi to słowami skryptu.
   await copies.run();
   const again = await copies.status();
-  assert.equal(again.commits, 1);
+  assert.equal(again.commits, 2);
   assert.match(again.last?.message ?? "", /Bez zmian od poprzedniej kopii/);
 
   send([ev("work.revised", { workId: "a", revisionId: "a-2", baseRevisionId: "a-1", text: "Latarnia zgasła.", origin: "editor" })]);
   await copies.run();
-  assert.equal((await copies.status()).commits, 2);
+  const third = await copies.status();
+  assert.equal(third.commits, 3);
+  assert.equal(third.commit?.subject, "Teczka / Latarnia: pisanie");
+  store.close();
+});
+
+test("odbudowa historii z serwera: kopia sprzed historii wersji dostaje ją od początku, a wysyłka zastępuje tę poza serwerem", async () => {
+  const { copies, send, repo, ssh, store } = setup();
+  const remote = bareRemote();
+  send([created("a", "Latarnia", "Latarnia świeciła nad wodą."), created("b", "Molo", "Molo skrzypiało."), ev("work.revised", { workId: "a", revisionId: "a-2", baseRevisionId: "a-1", text: "Latarnia zgasła.", origin: "editor" })]);
+  await copies.change({ remote: remote.address });
+  await copies.newKey();
+  await copies.change({ push: true });
+  // Kopia taka, jaką zostawiała Skryba sprzed historii wersji: pliki i jeden wpis zbiorczy, wysłany poza serwer.
+  const exported = spawnSync(process.execPath, [path.resolve(import.meta.dirname, "../scripts/export.ts"), "--data", path.dirname(path.dirname(repo)), "--out", repo], { encoding: "utf8", env: cleanEnv() });
+  assert.equal(exported.status, 0, exported.stderr);
+  git(repo, ["add", "--all"]);
+  git(repo, ["-c", "user.name=Skryba", "-c", "user.email=skryba@localhost", "commit", "--quiet", "-m", "Kopia biblioteki Skryby z 2026-11-03: 3 zmienione pliki"]);
+  await copies.run();
+  const old = await copies.status();
+  assert.equal(old.last?.ok, true, old.last?.message);
+  assert.equal(old.history, "partial", "historia zaczyna się wpisem zbiorczym");
+  assert.equal(old.commits, 2);
+  assert.equal(old.unsent, 0);
+  const sentBefore = remote.head();
+
+  await copies.run({ rebuild: true });
+  const done = await copies.status();
+  assert.equal(done.last?.ok, true, done.last?.message);
+  assert.match(done.last?.message ?? "", /Historia repozytorium odbudowana od początku biblioteki: 3 wpisy\./);
+  assert.match(done.last?.message ?? "", /Wysłano repozytorium na serwer z odbudowaną historią\.$/, "bez poleceń terminala");
+  assert.equal(done.history, "full");
+  assert.equal(done.commits, 3);
+  assert.equal(done.unsent, 0);
+  assert.notEqual(remote.head(), sentBefore);
+  assert.equal(remote.head(), git(repo, ["rev-parse", "HEAD"]).trim(), "repozytorium poza serwerem ma nową historię");
+  assert.deepEqual(git(repo, ["log", "--format=%s"]).trim().split("\n"), ["Teczka / Latarnia: pisanie", "Teczka / Molo: nowy tekst", "Teczka / Latarnia: nowy tekst"]);
+  assert.equal(git(repo, ["status", "--porcelain"]).trim(), "");
+  assert.match(ssh.calls(), /git-receive-pack/);
+
+  // Harmonogram nigdy nie prosi o odbudowę: następna kopia jest zwykła.
+  send([created("c", "Mewy", "Mewy krążyły nad molem.")]);
+  await copies.run();
+  assert.match((await copies.status()).last?.message ?? "", /Wysłano repozytorium na serwer \(git push\)\.$/);
+  assert.equal(remote.head(), git(repo, ["rev-parse", "HEAD"]).trim());
   store.close();
 });
 

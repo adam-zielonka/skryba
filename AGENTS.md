@@ -918,6 +918,9 @@ Interfejs i komunikaty są po polsku.
   naraz (`run` odmawia 409, zmiana ustawień w trakcie też), harmonogram `off | hourly | daily` liczy zegar
   w procesie serwera co minutę (`tick`: dobowa po 3:00 czasu serwera, nieudana ponawiana po godzinie), a stan
   ostatniej kopii przeżywa restart. Nowe wejścia sprawdza `sameOrigin` jak każde, które coś zmienia.
+  `GitCopyStatus.history` mówi, czy historia repozytorium sięga początku biblioteki (`full`: pierwszy wpis niesie
+  numer zdarzenia) czy dnia włączenia kopii (`partial`); tylko przy `partial` sekcja pokazuje „Odbuduj historię”,
+  z drugim naciśnięciem jako zgodą, bo odbudowa zastępuje wpisy także poza serwerem (`run({ rebuild: true })`).
 - Stanu kopii zapasowej serwer nie wytwarza: `readBackups` czyta `backup-status.json` z katalogu danych, plik
   programu, który kopię robi (obiekt albo lista, najwyżej osiem pozycji, każde pole poza `name` opcjonalne), i dokłada
   `behind`, czyli ile zdarzeń przybyło od numeru w kopii. Zły albo brakujący plik znaczy „serwer o kopii nie wie”,
@@ -947,12 +950,34 @@ Interfejs i komunikaty są po polsku.
 - Serwer ma jednego pisarza. Skrypty piszące do bazy (`apps/server/scripts/import.ts`)
   działają tylko przy zatrzymanym serwerze; pilnuje tego plik `server.pid` w katalogu danych
   (`apps/server/src/lock.ts`).
-- Kopia biblioteki w repozytorium Git (`apps/server/scripts/export-git.ts`, `pnpm run export:git`) uruchamia
-  `export.ts` i dopisuje wpis do historii repozytorium tylko wtedy, gdy coś się zmieniło. Zapisuje wyłącznie pliki
-  ze spisu eksportu (`.skryba-export.json`, z tego i z poprzedniego razu), podane Gitowi dosłownie i przez wejście
-  (`--literal-pathspecs`, `--pathspec-from-file`), bo tytuł tekstu bywa wzorcem („[szkic]”); cudzych plików, także
-  przygotowanych do zapisania, nie rusza. Nie zakłada repozytorium, nie zmienia jego ustawień i nie zna haseł;
-  `git push` tylko z `--push`. Zmienne, które wskazują Gitowi inne repozytorium (`GIT_DIR` i pokrewne), zdejmuje
+- Import zachowuje dzień i godzinę, które zapisał autor. Z repozytorium Git to zegar autora zmiany razem z jego
+  przesunięciem (`Change.local`, `clockOf` w `import/git-history.ts`), nie czas uniwersalny: zmiana kwadrans po
+  północy należy do nowego dnia. `--zone` mówi, w jakiej strefie czytać zmiany zapisane bez przesunięcia (edytor
+  w przeglądarce serwisu z repozytorium zapisuje je w czasie uniwersalnym). Wpis z własną datą w nagłówku bierze
+  godzinę z pierwszego wiersza treści, jeśli jest nim sama godzina (`leadingTime`), bo zmiana, którą trafił do
+  repozytorium, bywa o lata późniejsza. Z OneNote godzina stoi w nagłówku strony pod datą (`parseNoteTime`).
+  Powtórzony import dopisuje godzinę tekstom, które już są w bibliotece bez niej (`work.updated` o stałym
+  identyfikatorze, licznik `timed`): tylko gdy dzień tekstu jest dalej tym z importu, i tylko raz, więc godzina
+  zdjęta potem przez autora nie wraca.
+- Kopia biblioteki w repozytorium Git (`apps/server/scripts/export-git.ts`, `pnpm run export:git`) przenosi do
+  historii repozytorium historię wersji: czyta dziennik zdarzeń od miejsca, w którym skończyła poprzednia kopia,
+  i każdą zapisaną wersję tekstu (a także zmianę tytułu, zbioru, opisu, kosz) dopisuje osobnym wpisem z datą zmiany
+  jako datą autora. Co jest jednym wpisem i jak się nazywa, liczy `historySteps` w `apps/server/src/copy-history.ts`
+  (autozapisy jednej sesji pisania łączą się jak w panelu historii, przerwa 20 minut, a zmiany opisu wielu tekstów
+  z jednej chwili i jednego urządzenia, na przykład godziny dopisane importem, to jeden wpis); drzewo plików i spis to
+  `libraryTree` i `manifestOf`, te same dla `export.ts`. Miejsce w dzienniku niosą same wpisy, w stopce
+  (`Skryba-Zdarzenie`, `Skryba-Dziennik`), więc nic nie leży obok repozytorium i klon kopii wystarcza, żeby iść
+  dalej. Każda kopia zaczyna od uzgodnienia plików ze stanem z tamtego miejsca (wpis „Kopia biblioteki Skryby z …”
+  tylko wtedy, gdy coś się nie zgadzało: pliki zmienione ręcznie, inny format pliku po nowym wydaniu), a repozytorium
+  sprzed tej funkcji albo biblioteka z innym dziennikiem (`replaced_at`) dostają pusty wpis-znacznik i historię od
+  obecnego stanu. `--rebuild` buduje całą historię od pierwszego zdarzenia w osobnym repozytorium tymczasowym
+  i dopiero gotową podstawia pod gałąź; odmawia, gdy w repozytorium są cudze pliki, bo zniknęłyby z historii.
+  Po odbudowie plik `skryba-wymus-wysylke` w katalogu Gita każe następnej wysyłce użyć `git push --force`, aż się
+  uda: to jedyne miejsce, w którym skrypt nadpisuje historię poza serwerem, i tylko po jawnym `--rebuild`.
+  Zapisuje wyłącznie pliki ze spisu eksportu (`.skryba-export.json`, z tego i z poprzedniego razu), podane Gitowi
+  dosłownie i przez wejście (`--literal-pathspecs`, `--pathspec-from-file`), bo tytuł tekstu bywa wzorcem
+  („[szkic]”); cudzych plików, także przygotowanych do zapisania, nie rusza. Nie zakłada repozytorium, nie zmienia
+  jego ustawień i nie zna haseł; `git push` tylko z `--push`. Zmienne, które wskazują Gitowi inne repozytorium (`GIT_DIR` i pokrewne), zdejmuje
   z otoczenia, a repozytorium z kodem Skryby odmawia. Test (`apps/server/test/export-git.test.ts`) trzyma Gita
   w katalogu tymczasowym (`cleanEnv`: bez ustawień użytkownika, z `GIT_CEILING_DIRECTORIES`) i nigdy nie wskazuje
   prawdziwego repozytorium, także po to, żeby sprawdzić odmowę. Ten sam skrypt uruchamia serwer, gdy autor włączy

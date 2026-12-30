@@ -11,7 +11,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { safeName, workFile } from "@skryba/core";
+import { MANIFEST, libraryTree, manifestOf } from "../src/copy-history.ts";
 import { Engine } from "../src/engine.ts";
 import { Store } from "../src/store.ts";
 
@@ -31,8 +31,6 @@ if (!fs.existsSync(path.join(dataDir, "skryba.sqlite"))) {
   process.exit(1);
 }
 
-const MANIFEST = ".skryba-export.json";
-
 // Spis plików z poprzedniego eksportu: tylko je wolno nadpisać albo usunąć.
 const manifestPath = path.join(outDir, MANIFEST);
 let previous: string[] = [];
@@ -42,36 +40,25 @@ try {
 } catch {
   /* pierwszy eksport */
 }
-const own = new Set(previous.map((item) => item.toLowerCase()));
+const own = new Set(previous.map((item) => item.split(path.sep).join("/").toLowerCase()));
 
 const store = new Store(dataDir);
 const engine = new Engine(store);
-const works = Object.values(engine.state.works)
-  .filter((work) => !work.trashed)
-  .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
-
-const written = new Set<string>();
-const paths: string[] = [];
-for (const work of works) {
-  const shelf = safeName(work.shelf || "Bez półki");
-  const base = safeName([work.date, work.title].filter(Boolean).join(" ") || work.id);
-  const taken = (name: string) => written.has(name.toLowerCase()) || (!own.has(name.toLowerCase()) && fs.existsSync(path.join(outDir, name)));
-  let relative = path.join(shelf, `${base}.md`);
-  for (let n = 2; taken(relative); n++) relative = path.join(shelf, `${base} (${n}).md`);
-  written.add(relative.toLowerCase());
-  paths.push(relative);
-
+// Nazwa, pod którą leży plik spoza poprzedniego eksportu, jest zajęta: tekst dostaje wtedy numer.
+const tree = libraryTree(engine.state, (relative) => !own.has(relative.toLowerCase()) && fs.existsSync(path.join(outDir, relative)));
+for (const [relative, content] of tree) {
   const target = path.join(outDir, relative);
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, workFile(work));
+  fs.writeFileSync(target, content);
 }
 
 // Sprzątanie: tylko pliki z poprzedniego eksportu, których teraz już nie ma.
+const written = new Set([...tree.keys()].map((relative) => relative.toLowerCase()));
 const root = path.resolve(outDir);
 let removed = 0;
 for (const relative of previous) {
   const target = path.resolve(root, relative);
-  if (written.has(relative.toLowerCase()) || !target.startsWith(root + path.sep) || !target.endsWith(".md")) continue;
+  if (written.has(relative.split(path.sep).join("/").toLowerCase()) || !target.startsWith(root + path.sep) || !target.endsWith(".md")) continue;
   try {
     fs.unlinkSync(target);
     removed++;
@@ -80,7 +67,7 @@ for (const relative of previous) {
   }
 }
 fs.mkdirSync(root, { recursive: true });
-fs.writeFileSync(manifestPath, `${JSON.stringify(paths.sort(), null, 2)}\n`);
+fs.writeFileSync(manifestPath, manifestOf(tree.keys()));
 
-console.log(`Zapisano ${works.length} tekstów do ${outDir}; usunięto ${removed} nieaktualnych plików.`);
+console.log(`Zapisano ${tree.size} tekstów do ${outDir}; usunięto ${removed} nieaktualnych plików.`);
 store.close();

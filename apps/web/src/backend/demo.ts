@@ -903,26 +903,24 @@ export function createDemoBackend(): Backend {
     const date = new Date(iso);
     return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
   };
-  const filesChanged = (n: number): string => {
-    const units = n % 10;
-    const tens = n % 100;
-    return `${n} ${n === 1 ? "zmieniony plik" : units >= 2 && units <= 4 && !(tens >= 12 && tens <= 14) ? "zmienione pliki" : "zmienionych plików"}`;
-  };
   const DEMO_KEYS = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPokazowyKluczSkrybyKtoryNigdzieNieDziala0001 skryba-kopia", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDrugiPokazowyKluczSkrybyTezNigdzieNieDziala2 skryba-kopia"];
   const copyAt = lastNight(4);
-  const copied: { schedule: GitCopySchedule; remote: string | null; push: boolean; key: number | null; running: boolean; last: { at: string; ok: boolean; message: string }; commit: { id: string; at: string; subject: string }; commits: number; unsent: number; sentAt: string; mark: number | null } = {
+  const copied: { schedule: GitCopySchedule; remote: string | null; push: boolean; key: number | null; running: boolean; last: { at: string; ok: boolean; message: string }; commit: { id: string; at: string; subject: string }; commits: number; unsent: number; sentAt: string; mark: number | null; history: "full" | "partial"; rebuild: boolean } = {
     schedule: "daily",
     remote: "git@git.example.org:autorka/kopia-skryby.git",
     push: true,
     key: 0,
     running: false,
-    last: { at: copyAt, ok: true, message: `Zapisano 46 tekstów; usunięto 0 nieaktualnych plików.\nZapisano w historii repozytorium (4f1c2ab): Kopia biblioteki Skryby z ${dayOf(copyAt)}: 3 zmienione pliki.\nWysłano repozytorium na serwer (git push).` },
+    last: { at: copyAt, ok: true, message: `W kopii jest 46 tekstów.\nZapisano w historii repozytorium 1 wpis (4f1c2ab); ostatni: Kopia biblioteki Skryby z ${dayOf(copyAt)}: 3 zmienione pliki.\nWysłano repozytorium na serwer (git push).` },
     commit: { id: "4f1c2ab09d3e", at: copyAt, subject: `Kopia biblioteki Skryby z ${dayOf(copyAt)}: 3 zmienione pliki` },
     commits: 212,
     unsent: 0,
     sentAt: copyAt,
     // Od którego zdarzenia liczą się zmiany do następnej kopii: od pierwszego spojrzenia na kopie, nie od początku biblioteki.
     mark: null,
+    // Kopia pokazowa jest „sprzed historii wersji”, żeby odbudowę historii dało się obejrzeć.
+    history: "partial",
+    rebuild: false,
   };
   const backupAt = lastNight(13);
   let backupMark: number | null = null;
@@ -950,6 +948,7 @@ export function createDemoBackend(): Backend {
         last: copied.last,
         commit: copied.commit,
         commits: copied.commits,
+        history: copied.history,
         unsent: copied.remote === null ? null : copied.unsent,
         sentAt: copied.sentAt,
         ...(next ? { next } : {}),
@@ -959,21 +958,39 @@ export function createDemoBackend(): Backend {
   };
   const finishCopy = () => {
     const at = new Date().toISOString();
-    const changed = new Set(log.slice(copied.mark ?? log.length).flatMap((event) => (event.type.startsWith("work.") && "workId" in event.payload ? [event.payload.workId] : []))).size;
+    // Każdy tekst zmieniony od poprzedniej kopii to (co najmniej) jeden wpis: tu po jednym.
+    const touched = [...new Set(log.slice(copied.mark ?? log.length).flatMap((event) => (event.type.startsWith("work.") && "workId" in event.payload ? [event.payload.workId] : [])))];
+    const changed = touched.length;
     const texts = Object.values(library.works).filter((work) => !work.trashed).length;
-    const lines = [`Zapisano ${texts} tekstów; usunięto 0 nieaktualnych plików.`];
-    if (changed > 0) {
-      const subject = `Kopia biblioteki Skryby z ${dayOf(at)}: ${filesChanged(changed)}`;
-      const id = newId().replace(/[^0-9a-f]/gi, "").padEnd(12, "0").slice(0, 12).toLowerCase();
+    const lines: string[] = [];
+    const id = newId().replace(/[^0-9a-f]/gi, "").padEnd(12, "0").slice(0, 12).toLowerCase();
+    const entries = (n: number) => `${n} ${n === 1 ? "wpis" : n % 10 >= 2 && n % 10 <= 4 && !(n % 100 >= 12 && n % 100 <= 14) ? "wpisy" : "wpisów"}`;
+    // Po odbudowie ostatnim wpisem jest ostatnia zmiana w bibliotece, także gdy od poprzedniej kopii nic nie przybyło.
+    const latest = copied.rebuild ? Object.values(library.works).reduce<(typeof library.works)[string] | undefined>((best, work) => (!best || work.updatedAt > best.updatedAt ? work : best), undefined) : undefined;
+    const newest = library.works[touched[touched.length - 1] ?? ""] ?? latest;
+    const subject = newest ? `${newest.shelf} / ${[newest.date, newest.title].filter(Boolean).join(" ") || "bez tytułu"}: pisanie` : copied.commit.subject;
+    const rebuilt = copied.rebuild;
+    if (rebuilt) {
+      // Historia od początku biblioteki: wpis na każdą wersję każdego tekstu.
+      const versions = Object.values(library.works).reduce((sum, work) => sum + work.revisionCount, 0);
+      copied.commits = versions;
+      copied.unsent = versions;
+      copied.history = "full";
+      copied.rebuild = false;
       copied.commit = { id, at, subject };
-      copied.commits += 1;
-      copied.unsent += 1;
-      lines.push(`Zapisano w historii repozytorium (${id.slice(0, 7)}): ${subject}.`);
+      lines.push(`Historia repozytorium odbudowana od początku biblioteki: ${entries(versions)}.`);
+    }
+    lines.push(`W kopii jest ${texts} tekstów.`);
+    if (changed > 0 && !rebuilt) {
+      copied.commit = { id, at, subject };
+      copied.commits += changed;
+      copied.unsent += changed;
+      lines.push(`Zapisano w historii repozytorium ${entries(changed)} (${id.slice(0, 7)}); ostatni: ${subject}.`);
     } else lines.push("Bez zmian od poprzedniej kopii: historia repozytorium nie dostała nowego wpisu.");
     if (copied.push && copied.remote !== null) {
       copied.unsent = 0;
       copied.sentAt = at;
-      lines.push("Wysłano repozytorium na serwer (git push).");
+      lines.push(rebuilt ? "Wysłano repozytorium na serwer z odbudowaną historią." : "Wysłano repozytorium na serwer (git push).");
     }
     copied.last = { at, ok: true, message: lines.join("\n") };
     copied.mark = log.length;
@@ -1196,10 +1213,11 @@ export function createDemoBackend(): Backend {
       }
       return copiesReport();
     },
-    async runGitCopy() {
+    async runGitCopy(options) {
       needServer();
       if (copied.running) throw new BackendError("Kopia właśnie trwa.", 409);
       copied.running = true;
+      copied.rebuild = options?.rebuild === true;
       setTimeout(finishCopy, 1800);
       await delay(150);
       return copiesReport();

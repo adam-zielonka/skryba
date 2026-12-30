@@ -72,6 +72,13 @@ test("stan kopii w Gicie słowami: ostatni wpis, kopia bez zmian i wysyłka", ()
     "Ostatni wpis: wczoraj o 3:04, 3 zmienione pliki. W historii repozytorium jest 212 wpisów. Sprawdzona dziś o 3:01: bez zmian.",
   );
   expect(gitCopySummary(git({ commit, commits: 3, last: { at: at(3, 3, 1), ok: false, message: "błąd" } }), NOW)).toBe("Ostatni wpis: wczoraj o 3:04, 3 zmienione pliki. W historii repozytorium są 3 wpisy.");
+  // Wpis jednej wersji tekstu zostaje cały, a historia od początku biblioteki mówi to o sobie.
+  const version = { id: "9c1d2ab09d3e", at: at(2, 3, 4), subject: "Teczka / Latarnia: pisanie" };
+  expect(copySubject(version.subject)).toBe("Teczka / Latarnia: pisanie");
+  expect(gitCopySummary(git({ commit: version, commits: 824, history: "full", last: { at: at(2, 3, 4), ok: true, message: "" } }), NOW)).toBe(
+    "Ostatni wpis: wczoraj o 3:04, Teczka / Latarnia: pisanie. W historii repozytorium są 824 wpisy, od początku biblioteki.",
+  );
+  expect(gitCopySummary(git({ commit: version, commits: 5, history: "partial" }), NOW)).toBe("Ostatni wpis: wczoraj o 3:04, Teczka / Latarnia: pisanie. W historii repozytorium jest 5 wpisów.");
 
   expect(gitPushSummary(git(), NOW)).toMatch(/^Bez adresu repozytorium kopia zostaje na tym serwerze/);
   const remote = "git@git.example.org:autorka/kopia.git";
@@ -93,6 +100,7 @@ interface Served {
   key: string | null;
   running: boolean;
   commits: number;
+  history?: GitCopyStatus["history"];
   last?: GitCopyStatus["last"];
   backups: BackupStatus[];
 }
@@ -113,6 +121,7 @@ function serving(start: Partial<Served> = {}) {
       ...(state.last ? { last: state.last } : {}),
       ...(state.commits > 0 ? { commit: { id: "abc1234def56", at: new Date().toISOString(), subject: "Kopia biblioteki Skryby z 2026-11-03: 2 zmienione pliki" } } : {}),
       commits: state.commits,
+      ...(state.history ? { history: state.history } : {}),
       unsent: state.remote === null ? null : 0,
     },
     backups: state.backups,
@@ -133,8 +142,8 @@ function serving(start: Partial<Served> = {}) {
       if (change.push !== undefined) state.push = change.push;
       return report();
     },
-    runGitCopy: async () => {
-      asked.push({ what: "run" });
+    runGitCopy: async (options?: { rebuild?: boolean }) => {
+      asked.push({ what: "run", ...(options ? { body: options } : {}) });
       state.running = true;
       return report();
     },
@@ -226,6 +235,38 @@ test("kopia w Gicie: harmonogram, kopia na żądanie i jej wynik, także nieudan
   const failure = document.querySelector('[data-testid="copy-failure"]')?.textContent ?? "";
   expect(failure).toMatch(/Ostatnia próba, dziś o \d?\d:\d\d, się nie udała\. Nie udało się wysłać kopii \(git push\)\./);
   expect(failure).toContain("Connection timed out");
+});
+
+test("odbudowa historii: wiersz jest tylko przy kopii sprzed historii wersji, a przycisk pyta drugi raz", async () => {
+  const { server, state, asked, finish } = serving({ commits: 2, history: "partial", remote: "git@git.example.org:autorka/kopia.git", key: "ssh-ed25519 AAAAkluczProbny skryba-kopia", push: true });
+  await open(server);
+  expect(text("Kopia w repozytorium Git")).toContain("Historia tego repozytorium zaczyna się w dniu, w którym kopia została włączona.");
+  await click(button("Odbuduj historię"));
+  // Pierwsze naciśnięcie niczego nie wysyła: mówi, co zniknie, także poza serwerem.
+  expect(asked.filter((entry) => entry.what === "run")).toEqual([]);
+  expect(text("Kopia w repozytorium Git")).toContain("Dotychczasowe wpisy znikną, także z repozytorium poza serwerem: wysyłka zastąpi tam całą historię (git push --force). Naciśnij jeszcze raz, żeby odbudować.");
+  await click(button("Odbuduj mimo to"));
+  await until(() => hasButton("Kopia trwa"), "odbudowa w toku");
+  expect(asked.filter((entry) => entry.what === "run")).toEqual([{ what: "run", body: { rebuild: true } }]);
+  expect(button("Odbuduj historię").disabled).toBe(true);
+
+  // Serwer skończył: historia jest pełna, więc nie ma już czego odbudowywać.
+  state.history = "full";
+  finish(true, "Historia repozytorium odbudowana od początku biblioteki: 824 wpisy.");
+  await until(() => hasButton("Zrób kopię teraz"), "koniec odbudowy", 6000);
+  expect(hasButton("Odbuduj historię")).toBe(false);
+  expect(text("Kopia w repozytorium Git")).toContain("od początku biblioteki.");
+  // Zwykła kopia nie prosi o odbudowę.
+  await click(button("Zrób kopię teraz"));
+  await until(() => asked.filter((entry) => entry.what === "run").length === 2, "zwykła kopia");
+  expect(asked.filter((entry) => entry.what === "run")[1]).toEqual({ what: "run" });
+  await shutdown();
+
+  // Bez wysyłki ostrzeżenie nie mówi o repozytorium poza serwerem.
+  const local = serving({ commits: 2, history: "partial" });
+  await open(local.server);
+  await click(button("Odbuduj historię"));
+  expect(text("Kopia w repozytorium Git")).toContain("Dotychczasowe wpisy znikną. Naciśnij jeszcze raz, żeby odbudować.");
 });
 
 test("wysyłka: zły adres zostaje w polu z powodem, klucz pokazuje tylko publiczną połowę, a przełącznik czeka na oba", async () => {
@@ -398,4 +439,13 @@ test("wersja pokazowa: kopie i serwer mają co pokazać, a kopia na żądanie ko
   expect(done.git.last?.message).toContain("Bez zmian od poprzedniej kopii");
   expect(done.git.commits).toBe(first.git.commits);
   expect((await backend.newGitCopyKey()).git.publicKey).not.toBe(first.git.publicKey);
+
+  // Kopia pokazowa jest sprzed historii wersji, więc odbudowę da się obejrzeć: po niej historia jest pełna.
+  expect(first.git.history).toBe("partial");
+  await backend.runGitCopy({ rebuild: true });
+  await wait(2000);
+  const rebuilt = await backend.copies();
+  expect(rebuilt.git.history).toBe("full");
+  expect(rebuilt.git.last?.message).toMatch(/^Historia repozytorium odbudowana od początku biblioteki: \d+ wpis/);
+  expect(rebuilt.git.commits).toBeGreaterThan(40);
 });
