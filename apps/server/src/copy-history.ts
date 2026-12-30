@@ -44,9 +44,11 @@ export function libraryTree(library: Library, taken: (relative: string) => boole
 export interface HistoryStep {
   library: Library;
   seq: number;
-  /** Chwila ostatniego zdarzenia kroku: data wpisu. */
+  /** Data wpisu: chwila ostatniego zdarzenia kroku, a dla tekstu odłożonego z zapisku jego własna, dawna data. */
   at: string;
   subject: string;
+  /** Dopisek do opisu wpisu: kiedy tekst trafił do biblioteki, gdy wpis stoi pod dawną datą. */
+  note?: string;
 }
 
 /** Autozapisy jednego tekstu bez dłuższej przerwy to jeden krok, jak jedna sesja w panelu historii. */
@@ -58,6 +60,22 @@ const MAX_NAME = 80;
  * zaznaczonych tekstów), więc jeden krok, choć zdarzeń jest tyle, ile tekstów.
  */
 const sameBatch = (event: StoredEvent, last: StoredEvent) => event.type === "work.updated" && last.type === "work.updated" && event.at === last.at && event.device === last.device;
+
+/**
+ * Tekst odłożony z zapisku ma własną datę, gdy powstał wcześniej, niż trafił do biblioteki: kartka sfotografowana
+ * po latach, nagranie sprzed tygodnia. W historii staje pod tą datą, nie pod dniem przepisania. Godzina to zegar
+ * autora zapisany jak czas uniwersalny, więc `git log` pokazuje ją tak, jak stoi przy tekście; bez godziny południe.
+ * Git nie zapisuje dat sprzed 1970 roku: taki tekst zostaje przy dniu zdarzenia. Dotyczy tylko powstania tekstu:
+ * późniejsze poprawki i dopiski to praca z dnia, w którym je zrobiono.
+ */
+function ownMoment(event: StoredEvent): string | null {
+  if (event.type !== "work.created" || event.payload.origin !== "capture") return null;
+  const { date, time } = event.payload;
+  if (typeof date !== "string" || !/^\d{4}-\d\d-\d\d$/.test(date) || date >= event.at.slice(0, 10)) return null;
+  const moment = `${date}T${typeof time === "string" && /^\d\d:\d\d$/.test(time) ? time : "12:00"}:00.000Z`;
+  const ms = Date.parse(moment);
+  return Number.isFinite(ms) && ms > 0 ? moment : null;
+}
 
 /** Zdarzenia, po których pliki mogą wyglądać inaczej. Inne (zapiski, zużycie AI, ustawienia) nie kończą sesji pisania. */
 const touchesFiles = (type: string) => type.startsWith("work.") || type.startsWith("shelf.") || type.startsWith("revision.");
@@ -145,7 +163,13 @@ export function* historySteps(base: Library, events: Iterable<StoredEvent>): Gen
       /* zdarzenie nie do złożenia: stan zostaje, jaki był */
     }
   };
-  const step = (group: NonNullable<typeof pending>): HistoryStep => ({ library: state, seq: group.last.seq, at: group.last.at, subject: subjectOf(group.first, group.last, group.before, state, group.works.size) });
+  const step = (group: NonNullable<typeof pending>): HistoryStep => {
+    const subject = subjectOf(group.first, group.last, group.before, state, group.works.size);
+    const own = group.first === group.last ? ownMoment(group.last) : null;
+    if (!own) return { library: state, seq: group.last.seq, at: group.last.at, subject };
+    // Wpis stoi pod datą tekstu; kiedy tekst naprawdę trafił do biblioteki, mówi jego opis.
+    return { library: state, seq: group.last.seq, at: own, subject, note: `Tekst ma własną datę; do biblioteki trafił ${group.last.at.slice(0, 10)}.` };
+  };
   for (const event of events) {
     if (!touchesFiles(event.type)) {
       take(event);

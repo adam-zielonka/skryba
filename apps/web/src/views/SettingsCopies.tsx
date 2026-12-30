@@ -190,7 +190,7 @@ function GitCopyGroup({ status, online, onChange }: { status: GitCopyStatus; onl
     <Group title="Kopia w repozytorium Git">
       <Row
         title="Teksty jako pliki z historią zmian"
-        hint={`Serwer zapisuje wszystkie teksty jako pliki Markdown w repozytorium Git w swoim katalogu danych, a każdą zapisaną wersję tekstu dopisuje do jego historii osobnym wpisem, z datą zmiany i jej opisem (jedna sesja pisania to jeden wpis). Teksty da się potem czytać bez Skryby, a ich historię każdym narzędziem Gita. Tekst wyrzucony do kosza znika z plików i zostaje w historii. Nie ma tu zapisków z Zebranych, zdjęć ani nagrań, więc ta kopia nie zastępuje kopii zapasowej serwera.${demo ? " W wersji pokazowej nic nie jest zapisywane ani wysyłane." : ""}`}
+        hint={`Serwer zapisuje wszystkie teksty jako pliki Markdown w repozytorium Git w swoim katalogu danych, a każdą zapisaną wersję tekstu dopisuje do jego historii osobnym wpisem, z datą zmiany i jej opisem (jedna sesja pisania to jeden wpis). Tekst z zapisku o dawnej dacie, na przykład kartka sfotografowana po latach, stoi pod tą datą. Teksty da się potem czytać bez Skryby, a ich historię każdym narzędziem Gita. Tekst wyrzucony do kosza znika z plików i zostaje w historii. Nie ma tu zapisków z Zebranych, zdjęć ani nagrań, więc ta kopia nie zastępuje kopii zapasowej serwera.${demo ? " W wersji pokazowej nic nie jest zapisywane ani wysyłane." : ""}`}
         status={status.unavailable ? <span className="font-medium text-warn">{status.unavailable}</span> : online ? "" : "Bez połączenia z serwerem widać stan sprzed jego utraty, a zmienić niczego się nie da."}
       >
         <GitBranch className="size-4 text-muted-foreground max-sm:hidden" aria-hidden />

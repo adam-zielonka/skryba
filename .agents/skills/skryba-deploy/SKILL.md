@@ -175,7 +175,15 @@ subject says what happened (`Opowiadania / 2024-03-01 Latarnia: pisanie`). The
 autosaves of one writing session (same text and device, gaps under 20 minutes)
 make one commit, as in the app's history panel, and so do changes of
 description made to many texts at one instant by one device (an import adding
-times, a bulk move): `Zmiana opisu 128 tekstów`. Each commit ends with two
+times, a bulk move): `Zmiana opisu 128 tekstów`. One exception to "the time
+of the change" (from 0.34.1): a text made from a zapisek with a date of its
+own earlier than the day it was filed (a page photographed years later) gets
+that date as the author date, with its time read as the author's wall clock
+(noon without one), and the commit body says when it reached the library.
+Later edits and appends keep their own time, dates before 1970 keep the time
+of the event, and author dates therefore do not grow along the branch.
+Commits already in a repository keep the date they were made with; only
+`--rebuild` gives them the new one. Each commit ends with two
 trailers, `Skryba-Zdarzenie: <event number>` and `Skryba-Dziennik: <id of the
 log>`; the next run reads them from the branch and continues from there, so a
 run with nothing new adds nothing, and a fresh clone of the copy is enough to

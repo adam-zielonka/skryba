@@ -14,6 +14,25 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.34.1 — 2026-12-30
+
+### Poprawione
+
+- **Tekst odłożony z zapisku stoi w historii kopii Git pod własną datą.** Kartka sfotografowana po latach albo
+  nagranie sprzed tygodnia trafiały do historii repozytorium pod dniem, w którym zostały przepisane. Teraz tekst
+  założony z zapisku z datą wcześniejszą niż dzień odłożenia dostaje w historii tę datę i godzinę (bez godziny
+  południe), a opis wpisu mówi, którego dnia tekst trafił do biblioteki. Późniejsze poprawki, dopiski i zmiana daty
+  w „Szczegółach tekstu” zostają pod dniem, w którym je zrobiono.
+
+### Dla prowadzących serwer
+
+- Wpisy, które repozytorium kopii już ma, zostają przy dawnej dacie. Nową dostają dopiero po odbudowie historii:
+  `pnpm run export:git --data … --repo … --rebuild` (z `--push` wysyłka zastępuje historię także poza serwerem).
+  Przycisku „Odbuduj historię” przy pełnej historii nie ma, więc robi się to z terminala.
+- Daty w historii kopii nie rosną już zawsze razem z kolejnością wpisów. Daty sprzed 1970 roku Git nie zapisuje:
+  taki tekst zostaje pod dniem odłożenia.
+- Bez nowych typów zdarzeń i pól. Powrót do 0.34.0 jest bezpieczny.
+
 ## 0.34.0 — 2026-12-30
 
 ### Nowe

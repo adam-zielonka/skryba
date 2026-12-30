@@ -965,7 +965,13 @@ Interfejs i komunikaty są po polsku.
   jako datą autora. Co jest jednym wpisem i jak się nazywa, liczy `historySteps` w `apps/server/src/copy-history.ts`
   (autozapisy jednej sesji pisania łączą się jak w panelu historii, przerwa 20 minut, a zmiany opisu wielu tekstów
   z jednej chwili i jednego urządzenia, na przykład godziny dopisane importem, to jeden wpis); drzewo plików i spis to
-  `libraryTree` i `manifestOf`, te same dla `export.ts`. Miejsce w dzienniku niosą same wpisy, w stopce
+  `libraryTree` i `manifestOf`, te same dla `export.ts`. Jeden wyjątek od daty zmiany: tekst założony z zapisku
+  (`work.created` o pochodzeniu `capture`) z własną datą wcześniejszą niż dzień odłożenia staje w historii pod tą
+  datą (`ownMoment`: zegar autora zapisany jak czas uniwersalny, bez godziny południe), a opis wpisu mówi, kiedy
+  trafił do biblioteki (`HistoryStep.note`). Kartka sfotografowana po latach stoi więc w `git log` w swoim roku.
+  Dotyczy tylko powstania tekstu: dopisek z zapisku, poprawka i zmiana daty w „Szczegółach tekstu” to praca z dnia,
+  w którym je zrobiono. Daty sprzed 1970 roku Git nie zapisze, więc taki tekst zostaje przy dniu zdarzenia. Wpisy
+  idą w kolejności dziennika, nie dat: kto czyta historię, nie może zakładać, że daty autora rosną. Miejsce w dzienniku niosą same wpisy, w stopce
   (`Skryba-Zdarzenie`, `Skryba-Dziennik`), więc nic nie leży obok repozytorium i klon kopii wystarcza, żeby iść
   dalej. Każda kopia zaczyna od uzgodnienia plików ze stanem z tamtego miejsca (wpis „Kopia biblioteki Skryby z …”
   tylko wtedy, gdy coś się nie zgadzało: pliki zmienione ręcznie, inny format pliku po nowym wydaniu), a repozytorium

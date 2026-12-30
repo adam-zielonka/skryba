@@ -187,7 +187,8 @@ pnpm run import onenote ~/notes-html/Notes --data /var/lib/skryba --shelf "Pami�
 pnpm run export --data /var/lib/skryba --out ~/kopia-tekstow
 
 # Kopia w repozytorium Git, które już masz, razem z historią: każda zapisana wersja tekstu to osobny
-# wpis z datą zmiany (jedna sesja pisania to jeden wpis), a następne uruchomienie dopisuje tylko to,
+# wpis z datą zmiany (jedna sesja pisania to jeden wpis; tekst odłożony z zapisku z dawną datą, na
+# przykład kartka sfotografowana po latach, stoi pod tą datą), a następne uruchomienie dopisuje tylko to,
 # co przybyło. --push wysyła repozytorium dalej. Skrypt nie zna i nie zapisuje haseł.
 pnpm run export:git --data /var/lib/skryba --repo ~/kopia-tekstow --push
 

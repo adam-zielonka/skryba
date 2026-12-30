@@ -188,6 +188,54 @@ test("zmiany opisu wielu tekstów z jednej chwili to jeden wpis, a zmiana daty a
   assert.deepEqual(status(repo), []);
 });
 
+test("tekst odłożony z zapisku stoi w historii pod własną, dawną datą, a późniejsza praca pod swoją", () => {
+  const { data, change } = library();
+  const now = "2026-12-30T10:00:00.000Z";
+  const filed = (id: string, title: string, date: string | null, more: { time?: string; when?: string; origin?: "capture" | "editor" } = {}) =>
+    at(more.when ?? now, "work.created", { workId: id, revisionId: `${id}-1`, title, shelf: "Pamiętnik", date, text: `Kartka: ${title}.`, origin: more.origin ?? "capture", ...(more.time ? { time: more.time } : {}), note: "Z zapisku (zdjęcie)" });
+  change(
+    [
+      // Kartki z dawnych lat sfotografowane dziś: z godziną zapisaną na kartce i bez niej.
+      filed("k1", "Mgła", "1998-03-04", { time: "18:28" }),
+      filed("k2", "Most", "1998-03-05"),
+      // Wpis z dzisiejszą datą, wpis bez daty i tekst założony w edytorze z dawną datą: chwila zdarzenia.
+      filed("k3", "Dziś", "2026-12-30", { time: "07:00" }),
+      filed("k4", "Bez daty", null),
+      filed("k5", "Z edytora", "1998-03-06", { origin: "editor" }),
+      // Git nie zna dat sprzed 1970 roku, a data z przyszłości nie jest dawna.
+      filed("k6", "List dziadka", "1938-05-01"),
+      filed("k7", "Jutro", "2026-12-31"),
+      // Poprawka przepisanej kartki to dzisiejsza praca.
+      at("2026-12-30T10:20:00.000Z", "work.revised", { workId: "k1", revisionId: "k1-2", baseRevisionId: "k1-1", text: "Kartka: Mgła, poprawiona.", origin: "editor" }),
+    ],
+    false,
+  );
+  const repo = repository();
+  const run = copy(["--data", data, "--repo", repo]);
+  assert.equal(run.status, 0, run.err);
+  assert.deepEqual(log(repo).reverse().slice(0, 2), ["Pamiętnik / 1998-03-04 Mgła: nowy tekst z zapisku", "Pamiętnik / 1998-03-05 Most: nowy tekst z zapisku"]);
+  assert.deepEqual(dates(repo).reverse(), [
+    "1998-03-04T18:28:00",
+    "1998-03-05T12:00:00",
+    "2026-12-30T10:00:00",
+    "2026-12-30T10:00:00",
+    "2026-12-30T10:00:00",
+    "2026-12-30T10:00:00",
+    "2026-12-30T10:00:00",
+    "2026-12-30T10:20:00",
+  ]);
+  // Opis wpisu z dawną datą mówi, kiedy tekst trafił do biblioteki, i dalej niesie miejsce w dzienniku.
+  const first = git(repo, ["log", "-1", "--format=%b", "HEAD~7"]).trim();
+  assert.equal(first, `Tekst ma własną datę; do biblioteki trafił 2026-12-30.\n\n${SEQ(1)}`);
+  assert.equal(git(repo, ["log", "-1", "--format=%b", "HEAD~5"]).trim(), SEQ(3), "wpis pod chwilą zdarzenia nie ma dopisku");
+  assert.equal(git(repo, ["log", "-1", "--format=%(trailers:key=Skryba-Zdarzenie,valueonly,separator=)", "HEAD~7"]).trim(), "1", "stopka zostaje stopką także pod dopiskiem");
+  // Następna kopia czyta miejsce z ostatniego wpisu i niczego nie dopisuje.
+  const again = copy(["--data", data, "--repo", repo]);
+  assert.match(again.out, /Bez zmian od poprzedniej kopii/);
+  assert.equal(log(repo).length, 8);
+  assert.deepEqual(status(repo), []);
+});
+
 test("historia wersji: sesja pisania to jeden wpis, a wersja z opisem, przywrócona, zmiana tytułu i zbioru stoją osobno", () => {
   const day = (time: string) => `2026-11-03T${time}.000Z`;
   const revised = (when: string, id: number, text: string, more: { origin?: "editor" | "restore" | "ai"; note?: string; device?: string } = {}) =>

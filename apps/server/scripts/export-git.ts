@@ -408,7 +408,7 @@ function copyInto(place: Place): Copied {
     const paths = touched.filter((relative) => ignoredPaths.get(relative) !== true);
     if (paths.length === 0) continue;
     add(paths);
-    const made = commit(paths, step.subject, trailers(step.seq), step.at);
+    const made = commit(paths, step.subject, step.note ? `${step.note}\n\n${trailers(step.seq)}` : trailers(step.seq), step.at);
     if (!made.ok) {
       // Wpis bez zmian (plik miał już tę treść) nie jest błędem; każda inna odmowa Gita jest.
       if (git(place, ["--literal-pathspecs", "diff", "--cached", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul"], { input: withNul(paths) }).ok) continue;
