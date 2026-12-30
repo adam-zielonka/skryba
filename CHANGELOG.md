@@ -14,6 +14,20 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.36.0 — 2026-12-30
+
+### Nowe
+
+- **Pełny ekran na komputerze.** Skryba umie zająć cały ekran, bez pasków przeglądarki: „Pełny ekran” jest na dole
+  paska bocznego (także zwiniętego) i wśród poleceń szybkiego przejścia (Ctrl/⌘K). Ta sama pozycja potem z niego
+  wychodzi.
+- **Pełny ekran z trybem skupienia.** W trybie skupienia przełącznik stoi obok „Wyjdź ze skupienia”, więc na ekranie
+  zostaje sam tekst. To dwa osobne tryby: wyjście ze skupienia zostawia pełny ekran i odwrotnie.
+- **Esc dalej zamyka okna.** W Chrome i Edge Esc na pełnym ekranie działa jak zawsze (zamyka okno, pasek „znajdź
+  i zamień”, tryb skupienia), a z pełnego ekranu wychodzi dłuższe przytrzymanie Esc albo przełącznik. Firefox i Safari
+  nie oddają stronie tego klawisza: tam Esc od razu kończy pełny ekran.
+- Przełącznika nie ma na telefonie ani wtedy, gdy przeglądarka już stoi na pełnym ekranie z własnego skrótu (F11).
+
 ## 0.35.0 — 2026-12-30
 
 ### Nowe

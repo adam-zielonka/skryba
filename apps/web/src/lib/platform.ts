@@ -7,3 +7,9 @@ export function applePlatform(): boolean {
 export function shortcut(key: string): string {
   return applePlatform() ? `⌘${key}` : `Ctrl+${key}`;
 }
+
+/**
+ * Urządzenie obsługiwane tylko palcem: żaden wskaźnik nie umie najechać. Telefon z podłączoną myszą albo
+ * tablet z gładzikiem już tu nie pasuje, a taki zwykle ma też klawiaturę.
+ */
+export const TOUCH_ONLY = "(any-hover: none) and (any-pointer: coarse)";

@@ -18,7 +18,9 @@ import {
   Info,
   Link2,
   MapPin,
+  Maximize,
   Maximize2,
+  Minimize,
   MessageCircleQuestion,
   Mic,
   Minimize2,
@@ -82,6 +84,7 @@ import { cn } from "@/lib/utils";
 import { act, dropIfUntouched, moveWorks, onSaveRequest, takeStart } from "../lib/actions.ts";
 import { takeResultRequest } from "../lib/bulk.ts";
 import { useHold } from "../lib/busy.ts";
+import { useFullscreen } from "../lib/fullscreen.ts";
 import { formatDay, formatRelative, plural, pluralForm } from "../lib/history.ts";
 import type { KeepTarget } from "../lib/keep.ts";
 import { ROLE_LABEL, formatNumber, titleOf } from "../lib/meta.ts";
@@ -878,7 +881,8 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
     <div className={cn("flex h-full min-h-0", focus && "focus-mode")}>
       <section className="relative flex min-w-0 flex-1 flex-col">
         {focus ? (
-          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-end p-2 safe-top">
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-end gap-1 p-2 safe-top">
+            <FullscreenButton />
             {/* Na szerokim ekranie przycisk stoi na marginesie obok kolumny tekstu. Na wąskim tekst przewija się
                 pod nim, więc dostaje tło, inaczej litery nachodzą na litery. */}
             <Button variant="ghost" size="sm" className="pointer-events-auto text-muted-foreground opacity-60 hover:opacity-100 focus-visible:opacity-100 max-md:bg-background/90 max-md:opacity-100" onClick={() => setFocus(false)}>
@@ -1761,6 +1765,32 @@ function NameVersionDialog({ onSave, onClose }: { onSave(label: string): void; o
         </div>
       </form>
     </Modal>
+  );
+}
+
+/**
+ * Pełny ekran w trybie skupienia, w którym nie ma paska bocznego z tym przełącznikiem. Naciśnięcie myszą nie
+ * zabiera fokusu edytorowi: autor przechodzi na pełny ekran i pisze dalej.
+ */
+function FullscreenButton() {
+  const screen = useFullscreen();
+  if (!screen.offered) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="pointer-events-auto text-muted-foreground opacity-60 hover:opacity-100 focus-visible:opacity-100 max-md:bg-background/90 max-md:opacity-100"
+          aria-label={screen.label}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={screen.toggle}
+        >
+          {screen.on ? <Minimize /> : <Maximize />}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>{screen.label}</TooltipContent>
+    </Tooltip>
   );
 }
 

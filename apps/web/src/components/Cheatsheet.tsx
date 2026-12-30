@@ -7,17 +7,12 @@ import { Kbd } from "@/components/ui/kbd";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useMedia } from "@/hooks/use-media";
 import { type Keys, MARKDOWN, MARKDOWN_IMAGE, MARKDOWN_REST, type MarkdownRow, SHORTCUTS, type ShortcutRow, keysLabel } from "../lib/cheatsheet.ts";
+import { TOUCH_ONLY } from "../lib/platform.ts";
 import { Blocks } from "./Blocks.tsx";
 import { Modal } from "./ui.tsx";
 
 /** Nazwa okna i pozycji, która je otwiera: jedna, żeby menu tekstu i Ustawienia mówiły tak samo. */
 export const CHEATSHEET_LABEL = "Ściąga Markdownu i skróty";
-
-/**
- * Urządzenie obsługiwane tylko palcem: żaden wskaźnik nie umie najechać. Telefon z podłączoną myszą albo
- * tablet z gładzikiem już tu nie pasuje, a taki zwykle ma też klawiaturę.
- */
-const TOUCH_ONLY = "(any-hover: none) and (any-pointer: coarse)";
 
 /** Pozycja menu tekstu, która otwiera ściągę. */
 export function CheatsheetMenuItem({ onSelect }: { onSelect(): void }) {

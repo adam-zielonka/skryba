@@ -1,8 +1,9 @@
-import { BookOpenText, CalendarDays, ChartColumn, FileText, FolderOpen, Inbox, Moon, PenLine, Plus, Search, Settings, Sun } from "lucide-react";
+import { BookOpenText, CalendarDays, ChartColumn, FileText, FolderOpen, Inbox, Maximize, Minimize, Moon, PenLine, Plus, Search, Settings, Sun } from "lucide-react";
 import { useMemo, useState } from "react";
 import { type Library, type ShelfKind, type ShelfView, type Snippet, excerptOf, fold } from "@skryba/core";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
 import { returnFocus } from "../lib/focus.ts";
+import { useFullscreen } from "../lib/fullscreen.ts";
 import { KIND_META, titleOf } from "../lib/meta.ts";
 import { plural } from "../lib/history.ts";
 import { go } from "../lib/router.ts";
@@ -43,6 +44,7 @@ function Fragment({ snippet }: { snippet: Snippet }) {
 /** Szybkie przejście do tekstu, zbioru albo polecenia pod jednym skrótem; pełne wyniki ma widok wyszukiwania. */
 export function CommandPalette({ open, onOpenChange, library, shelves }: { open: boolean; onOpenChange(open: boolean): void; library: Library; shelves: ShelfView[] }) {
   const shell = useShell();
+  const screen = useFullscreen();
   const [query, setQuery] = useState("");
   const q = fold(query.trim());
 
@@ -71,7 +73,8 @@ export function CommandPalette({ open, onOpenChange, library, shelves }: { open:
     action();
   };
   const matches = (label: string) => !q || fold(label).includes(q);
-  const actions: { label: string; icon: typeof Plus; run(): void }[] = [
+  // `also` to słowa, po których polecenie też ma się znaleźć: „pełny ekran” szuka także wyjścia z niego.
+  const actions: { label: string; icon: typeof Plus; run(): void; also?: string }[] = [
     { label: "Szukaj w bibliotece", icon: Search, run: () => go({ name: "search" }) },
     { label: "Nowy zapisek", icon: PenLine, run: shell.capture },
     { label: "Nowa książka", icon: Plus, run: () => shell.newShelf("book") },
@@ -83,7 +86,8 @@ export function CommandPalette({ open, onOpenChange, library, shelves }: { open:
     document.documentElement.classList.contains("dark")
       ? { label: "Motyw: papier (jasny)", icon: Sun, run: () => setTheme("light") }
       : { label: "Motyw: przy świecy (ciemny)", icon: Moon, run: () => setTheme(getTheme() === "dark" ? "light" : "dark") },
-  ].filter((a) => matches(a.label));
+    ...(screen.offered ? [{ label: screen.label, icon: screen.on ? Minimize : Maximize, run: screen.toggle, also: "Pełny ekran" }] : []),
+  ].filter((a) => matches(a.label) || (a.also !== undefined && matches(a.also)));
   const places = shelves.filter((s) => matches(s.name));
 
   return (

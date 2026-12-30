@@ -616,6 +616,17 @@ Interfejs i komunikaty są po polsku.
   według własnej szerokości (`@container`), nie okna: wąski daje strzałce i przyciskom osobny wiersz, a liczby
   o zbiorze idą polem `meta`, nie na końcu opisu. Reguł pilnuje
   `apps/web/test/phone.test.tsx`, a to, czy widok się mieści, mierzy przeglądarka (skill `skryba-visual-check`).
+- Pełny ekran na komputerze (`apps/web/src/lib/fullscreen.ts`, `useFullscreen`) to Fullscreen API na całej stronie,
+  osobny od trybu skupienia: przełącznik stoi w stopce paska bocznego, w szybkim przejściu i obok „Wyjdź ze skupienia”
+  (tam paska bocznego nie ma). Stan trzyma przeglądarka (`document.fullscreenElement`), nie aplikacja, a wejście musi
+  paść wprost z naciśnięcia autora. Przełącznika nie ma na urządzeniu obsługiwanym tylko palcem (`TOUCH_ONLY`
+  w `lib/platform.ts`) ani wtedy, gdy przeglądarka sama stoi na pełnym ekranie (F11: `display-mode: fullscreen` bez
+  `fullscreenElement`), bo strona nie umie z niego wyjść. Esc na pełnym ekranie zabiera przeglądarka, zanim klawisz
+  dotrze do strony, więc po wejściu aplikacja prosi o niego (`navigator.keyboard.lock`, tylko Chromium): Esc zamyka
+  wtedy okna jak zawsze, a pełny ekran kończy przytrzymanie. W Firefoksie i Safari Esc wychodzi z pełnego ekranu
+  i aplikacja tego nie zmieni. jsdom pełnego ekranu nie ma, więc test stawia go sam (`fakeScreen`
+  w `test/fullscreen.test.tsx`); przeglądarka bez ekranu przechodzi na pełny ekran, ale klawiszy, które wysyła skrypt,
+  blokada nie dotyczy, więc Esc sprawdza się tylko prawdziwą klawiaturą.
 - Element ukryty klasą `sr-only` jest pozycjonowany względem najbliższego przodka z pozycją. W oknie nad widokiem
   (`Overlay`, np. ustawienia) jest nim całe okno, więc taki element w treści robi z okna warstwę, którą przeglądarka
   umie przewinąć, a pomiar widoków na telefonie zgłasza ucięte elementy. Nazwę dla czytnika ekranu dawaj tam

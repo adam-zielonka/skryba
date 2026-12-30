@@ -1,4 +1,4 @@
-import { BookOpenText, CalendarDays, ChartColumn, CloudOff, Feather, FolderOpen, Inbox, LoaderCircle, PenLine, Plus, Search, Settings, Sun } from "lucide-react";
+import { BookOpenText, CalendarDays, ChartColumn, CloudOff, Feather, FolderOpen, Inbox, LoaderCircle, Maximize, Minimize, PenLine, Plus, Search, Settings, Sun } from "lucide-react";
 import type { ShelfKind, ShelfView } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -17,12 +17,26 @@ import {
   SidebarMenuItem,
   SidebarRail,
 } from "@/components/ui/sidebar";
+import { useFullscreen } from "../lib/fullscreen.ts";
 import { KIND_META, tintOf } from "../lib/meta.ts";
 import { type Route, href } from "../lib/router.ts";
 import type { SyncState } from "../sync.ts";
 import { useShell } from "./context.ts";
 
 const GROUP_ICON: Record<ShelfKind, typeof BookOpenText> = { book: BookOpenText, collection: FolderOpen, journal: CalendarDays };
+
+/** Pełny ekran: tylko tam, gdzie przeglądarka to umie i gdzie jest po co (`useFullscreen`). */
+function FullscreenItem() {
+  const screen = useFullscreen();
+  if (!screen.offered) return null;
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton onClick={screen.toggle} tooltip={screen.label}>
+        {screen.on ? <Minimize /> : <Maximize />} <span>{screen.label}</span>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
+}
 
 export function AppSidebar({
   route,
@@ -159,6 +173,7 @@ export function AppSidebar({
           </p>
         )}
         <SidebarMenu>
+          <FullscreenItem />
           <SidebarMenuItem>
             <SidebarMenuButton asChild isActive={route.name === "stats"} tooltip="Statystyki">
               <a href={href({ name: "stats" })}>
