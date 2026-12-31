@@ -18,6 +18,7 @@ import {
   SidebarRail,
 } from "@/components/ui/sidebar";
 import { useFullscreen } from "../lib/fullscreen.ts";
+import { type CommandId, keyHint, useKeys, withHint } from "../lib/keys.ts";
 import { KIND_META, tintOf } from "../lib/meta.ts";
 import { type Route, href } from "../lib/router.ts";
 import type { SyncState } from "../sync.ts";
@@ -28,10 +29,11 @@ const GROUP_ICON: Record<ShelfKind, typeof BookOpenText> = { book: BookOpenText,
 /** Pełny ekran: tylko tam, gdzie przeglądarka to umie i gdzie jest po co (`useFullscreen`). */
 function FullscreenItem() {
   const screen = useFullscreen();
+  const keys = useKeys();
   if (!screen.offered) return null;
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton onClick={screen.toggle} tooltip={screen.label}>
+      <SidebarMenuButton onClick={screen.toggle} tooltip={withHint(screen.label, keyHint("fullscreen", keys))}>
         {screen.on ? <Minimize /> : <Maximize />} <span>{screen.label}</span>
       </SidebarMenuButton>
     </SidebarMenuItem>
@@ -103,6 +105,11 @@ export function AppSidebar({
     );
   };
 
+  // Dymki zwiniętego paska i przycisk szukania pokazują skróty, które autor ma teraz ustawione.
+  const keys = useKeys();
+  const tip = (label: string, command: CommandId) => withHint(label, keyHint(command, keys));
+  const searchKey = keyHint("search", keys);
+
   const status =
     state.link === "auth"
       ? { icon: CloudOff, text: "Logowanie wygasło" }
@@ -126,7 +133,7 @@ export function AppSidebar({
           </Button>
           <Button variant="outline" onClick={shell.search} className="justify-start bg-background text-muted-foreground">
             <Search data-icon="inline-start" /> <span className="flex-1 text-left">Szukaj…</span>
-            <Kbd>/</Kbd>
+            {searchKey && <Kbd>{searchKey}</Kbd>}
           </Button>
         </div>
       </SidebarHeader>
@@ -135,24 +142,24 @@ export function AppSidebar({
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem className="hidden group-data-[collapsible=icon]:block">
-                <SidebarMenuButton onClick={shell.capture} tooltip="Nowy zapisek">
+                <SidebarMenuButton onClick={shell.capture} tooltip={tip("Nowy zapisek", "capture")}>
                   <PenLine /> <span>Nowy zapisek</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem className="hidden group-data-[collapsible=icon]:block">
-                <SidebarMenuButton onClick={shell.search} tooltip="Szukaj">
+                <SidebarMenuButton onClick={shell.search} tooltip={tip("Szukaj", "search")}>
                   <Search /> <span>Szukaj</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={route.name === "home"} tooltip="Dziś">
+                <SidebarMenuButton asChild isActive={route.name === "home"} tooltip={tip("Dziś", "home")}>
                   <a href={href({ name: "home" })}>
                     <Sun /> <span>Dziś</span>
                   </a>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton asChild isActive={route.name === "inbox"} tooltip="Zebrane">
+                <SidebarMenuButton asChild isActive={route.name === "inbox"} tooltip={tip("Zebrane", "inbox")}>
                   <a href={href({ name: "inbox" })}>
                     <Inbox /> <span>Zebrane</span>
                   </a>
@@ -175,14 +182,14 @@ export function AppSidebar({
         <SidebarMenu>
           <FullscreenItem />
           <SidebarMenuItem>
-            <SidebarMenuButton asChild isActive={route.name === "stats"} tooltip="Statystyki">
+            <SidebarMenuButton asChild isActive={route.name === "stats"} tooltip={tip("Statystyki", "stats")}>
               <a href={href({ name: "stats" })}>
                 <ChartColumn /> <span>Statystyki</span>
               </a>
             </SidebarMenuButton>
           </SidebarMenuItem>
           <SidebarMenuItem>
-            <SidebarMenuButton asChild isActive={route.name === "settings"} tooltip="Ustawienia">
+            <SidebarMenuButton asChild isActive={route.name === "settings"} tooltip={tip("Ustawienia", "settings")}>
               <a href={href({ name: "settings" })}>
                 <Settings /> <span>Ustawienia</span>
               </a>

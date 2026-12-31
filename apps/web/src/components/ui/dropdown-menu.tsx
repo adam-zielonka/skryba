@@ -196,10 +196,12 @@ function DropdownMenuShortcut({
   ...props
 }: React.ComponentProps<"span">) {
   return (
+    // Skrót dla czytnika ekranu niesie `aria-keyshortcuts` pozycji; napis obok nie należy do jej nazwy.
     <span
+      aria-hidden
       data-slot="dropdown-menu-shortcut"
       className={cn(
-        "ml-auto text-xs tracking-widest text-muted-foreground group-focus/dropdown-menu-item:text-accent-foreground",
+        "ml-auto pl-3 text-xs tracking-widest whitespace-nowrap text-muted-foreground group-focus/dropdown-menu-item:text-accent-foreground",
         className
       )}
       {...props}

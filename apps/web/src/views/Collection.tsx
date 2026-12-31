@@ -14,6 +14,7 @@ import { FilterNote, SelectionBar, useSelection } from "../components/shelf.tsx"
 import { createWork } from "../lib/actions.ts";
 import { formatRelative, plural } from "../lib/history.ts";
 import { STATUS_META, formatNumber, titleOf } from "../lib/meta.ts";
+import { useCommands } from "../lib/keys.ts";
 import { go, href } from "../lib/router.ts";
 import { filterWorks } from "../lib/search.ts";
 import { useVisitState } from "../lib/visit.ts";
@@ -78,6 +79,14 @@ export function CollectionView({ shelf }: { shelf: ShelfView }) {
     const id = createWork(shelf.name, { title: title.trim(), ...(openTab ? { tab: openTab.id } : {}) });
     if (id) go({ name: "work", workId: id });
   };
+
+  // „Nowy tekst w otwartym zbiorze” ze skrótu: jak przycisk, w zakładce, którą autor ma otwartą.
+  useCommands({
+    "new-text": () => {
+      const id = createWork(shelf.name, openTab ? { tab: openTab.id } : {});
+      if (id) go({ name: "work", workId: id });
+    },
+  });
 
   return (
     <Page>

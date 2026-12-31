@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useHold } from "../lib/busy.ts";
+import { useCommands } from "../lib/keys.ts";
 import { returnFocus } from "../lib/focus.ts";
 import { type Reader, SPEECH_RATES, type SpeechState, createReader, setSpeechPrefs, speechEngine, speechPrefs, watchVoices } from "../lib/speech.ts";
 import { workSource } from "../views/Compile.tsx";
@@ -150,6 +151,9 @@ export function ReadingView({ work, text, onClose }: { work: Work; text: string;
     setSpeechPrefs({ voice: uri });
     setPrefs((current) => ({ ...current, voice: uri }));
   };
+
+  // Skrót, który otworzył ten widok, także go zamyka: zgłasza go samo okno, więc nie milknie pod nim.
+  useCommands({ reading: onClose }, true, "window");
 
   const speaking = state.status === "speaking";
   const paused = state.status === "paused";

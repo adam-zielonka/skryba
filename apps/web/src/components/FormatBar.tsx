@@ -4,13 +4,15 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { FormatKind } from "../lib/format.ts";
+import { type CommandId, keyHint, useKeys, withHint } from "../lib/keys.ts";
 import { shortcut } from "../lib/platform.ts";
 import { sync } from "../sync.ts";
 import type { EditorHandle } from "./Editor.tsx";
 
-const ACTIONS: { kind: FormatKind; label: string; icon: typeof Bold; key?: string }[] = [
-  { kind: "bold", label: "Pogrubienie", icon: Bold, key: "B" },
-  { kind: "italic", label: "Kursywa", icon: Italic, key: "I" },
+/** `kind` jest też nazwą polecenia ze skrótem (`lib/keys.ts`): dymek pokazuje skrót, który autor mu dał. */
+const ACTIONS: { kind: FormatKind & CommandId; label: string; icon: typeof Bold }[] = [
+  { kind: "bold", label: "Pogrubienie", icon: Bold },
+  { kind: "italic", label: "Kursywa", icon: Italic },
   { kind: "heading", label: "Nagłówek", icon: Heading },
   { kind: "quote", label: "Cytat", icon: TextQuote },
   { kind: "list", label: "Lista", icon: List },
@@ -18,8 +20,8 @@ const ACTIONS: { kind: FormatKind; label: string; icon: typeof Bold; key?: strin
 ];
 
 /** Znaczniki Skryby, których zwykły Markdown nie ma: własna grupa za formatowaniem. */
-const MARKUP: { kind: FormatKind; label: string; icon: typeof Bold; key?: string }[] = [
-  { kind: "note", label: "Uwaga na marginesie", icon: StickyNote, key: "/" },
+const MARKUP: { kind: FormatKind & CommandId; label: string; icon: typeof Bold }[] = [
+  { kind: "note", label: "Uwaga na marginesie", icon: StickyNote },
   { kind: "footnote", label: "Przypis", icon: Superscript },
 ];
 
@@ -48,6 +50,7 @@ export function FormatBar({
   /** Otwiera wybór pliku z obrazem; na telefonie system proponuje tam także aparat. */
   onImage?(): void;
 }) {
+  const keys = useKeys();
   const keepFocus = (event: MouseEvent) => event.preventDefault();
   /** Przycisk, który w tym miejscu nic nie zmieni (przypis w kodzie), mówi dlaczego. */
   const format = (kind: FormatKind) => {
@@ -70,14 +73,14 @@ export function FormatBar({
   return (
     <div role="toolbar" aria-label="Formatowanie" className={cn("flex items-center gap-0.5", stacked && "flex-wrap gap-y-0.5", className)}>
       <span className={group}>
-        {ACTIONS.map((action) => button(action.label, action.key ? `${action.label} (${shortcut(action.key)})` : action.label, action.icon, () => format(action.kind)))}
+        {ACTIONS.map((action) => button(action.label, withHint(action.label, keyHint(action.kind, keys)), action.icon, () => format(action.kind)))}
       </span>
       {rule}
       <span className={cn(group, stacked && "@max-lg:order-3 @max-lg:basis-full")}>
-        {MARKUP.map((action) => button(action.label, action.key ? `${action.label} (${shortcut(action.key)})` : action.label, action.icon, () => format(action.kind)))}
+        {MARKUP.map((action) => button(action.label, withHint(action.label, keyHint(action.kind, keys)), action.icon, () => format(action.kind)))}
         {/* Wstawki, które najpierw pytają w oknie, co wstawić. */}
-        {onLink && button("Odnośnik do tekstu", "Wstaw odnośnik do tekstu", Link2, onLink)}
-        {onImage && button("Obraz", "Wstaw obraz", ImagePlus, () => onImage())}
+        {onLink && button("Odnośnik do tekstu", withHint("Wstaw odnośnik do tekstu", keyHint("link", keys)), Link2, onLink)}
+        {onImage && button("Obraz", withHint("Wstaw obraz", keyHint("image", keys)), ImagePlus, () => onImage())}
       </span>
       {rule}
       <span className={cn(group, stacked && "@max-lg:order-2 @max-lg:ml-auto")}>

@@ -93,13 +93,20 @@ const submit = (form: HTMLFormElement | null | undefined) =>
     form.requestSubmit();
   });
 
+/** Nazwa pozycji menu albo polecenia bez skrótu klawiszowego, który stoi przy niej. */
+function nameOf(item: Element): string {
+  const copy = item.cloneNode(true) as Element;
+  for (const keys of copy.querySelectorAll('[data-slot$="-shortcut"]')) keys.remove();
+  return copy.textContent?.trim() ?? "";
+}
+
 /** Otwiera menu Radix (reaguje na naciśnięcie wskaźnika, nie na kliknięcie) i wybiera pozycję. */
 async function menu(trigger: Element | null | undefined, item: string): Promise<void> {
   if (!trigger) throw new Error(`Brak przycisku menu dla „${item}”`);
   await act(async () => {
     trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
   });
-  const found = [...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent?.trim() === item);
+  const found = [...document.querySelectorAll('[role="menuitem"]')].find((el) => nameOf(el) === item);
   if (!found) throw new Error(`Brak pozycji menu „${item}”`);
   await click(found);
 }
@@ -580,7 +587,7 @@ test("ustawienia: sekcje w oknie nad widokiem, wyszukiwarka i informacje o proje
   // pod oknem zostaje widok, z którego przyszedł autor
   expect(host.querySelector("h1")?.textContent).toContain("Sennik");
   const nav = [...(dialog()?.querySelectorAll('nav[aria-label="Sekcje ustawień"] a') ?? [])].map((a) => a.textContent?.trim());
-  expect(nav).toEqual(["Wygląd", "Pisanie", "To urządzenie", "Biblioteka", "Kopie", "AI i dyktowanie", "Kosz", "Serwer", "O projekcie"]);
+  expect(nav).toEqual(["Wygląd", "Pisanie", "Skróty klawiszowe", "To urządzenie", "Biblioteka", "Kopie", "AI i dyktowanie", "Kosz", "Serwer", "O projekcie"]);
 
   const found = async (query: string) => {
     await type(dialog()?.querySelector('input[aria-label="Szukaj w ustawieniach"]'), query);

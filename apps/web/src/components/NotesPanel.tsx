@@ -4,7 +4,7 @@ import { type MarginNote, excerpt } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { plural } from "../lib/history.ts";
-import { shortcut } from "../lib/platform.ts";
+import { useKeyHint } from "../lib/keys.ts";
 import type { EditorHandle } from "./Editor.tsx";
 import { nextDoubt } from "./SourcePanel.tsx";
 import { Hint, Panel } from "./ui.tsx";
@@ -37,6 +37,7 @@ function listed(handle: EditorHandle | null): Listed[] {
  * Naciśnięcie uwagi pokazuje ją w tekście; strzałki prowadzą od jednej do następnej.
  */
 export function NotesPanel({ editor, onClose }: { editor: RefObject<EditorHandle | null>; onClose(): void }) {
+  const hint = useKeyHint("note");
   const [notes, setNotes] = useState(() => listed(editor.current));
   /** Położenie kursora: uwaga, w której stoi, jest na liście wyróżniona. */
   const [cursor, setCursor] = useState(() => editor.current?.cursor() ?? 0);
@@ -125,7 +126,7 @@ export function NotesPanel({ editor, onClose }: { editor: RefObject<EditorHandle
       )}
       <Button variant="outline" size="sm" className="w-full" onMouseDown={(event) => event.preventDefault()} onClick={add}>
         <StickyNote data-icon="inline-start" /> Dodaj uwagę w miejscu kursora
-        <span className="ml-auto text-xs text-muted-foreground max-sm:hidden">{shortcut("/")}</span>
+        {hint && <span className="ml-auto text-xs text-muted-foreground max-sm:hidden">{hint}</span>}
       </Button>
     </Panel>
   );

@@ -14,6 +14,7 @@ import {
   FileUp,
   History,
   Info,
+  Keyboard,
   LibraryBig,
   MonitorPlay,
   MonitorSmartphone,
@@ -95,6 +96,7 @@ import { saveFile } from "../lib/download.ts";
 import { libraryArchive } from "../lib/files.ts";
 import { useShell } from "../shell/context.ts";
 import { CopiesSection } from "./SettingsCopies.tsx";
+import { KeysSection } from "./SettingsKeys.tsx";
 import { ProvidersGroup } from "./SettingsProviders.tsx";
 import { ServerSection } from "./SettingsServer.tsx";
 import { Group, Row, Status } from "./settings-parts.tsx";
@@ -124,6 +126,7 @@ interface SectionMeta {
 const SECTIONS: SectionMeta[] = [
   { id: "wyglad", label: "Wygląd", icon: PaletteIcon, group: "Aplikacja", keywords: "motyw jasny ciemny papier przy świecy paleta kolor akcent" },
   { id: "pisanie", label: "Pisanie", icon: Type, group: "Aplikacja", keywords: "krój pisma czcionka font rozmiar tekstu szerokość kolumny interlinia pisownia typografia cudzysłowy myślnik pauza wielokropek dzienny tygodniowy miesięczny cel słów dni wolne weekend seria ściąga markdown skróty klawiszowe klawiatura pomoc nagłówek kursywa pogrubienie lista cytat" },
+  { id: "skroty", label: "Skróty klawiszowe", icon: Keyboard, group: "Aplikacja", keywords: "skróty klawiszowe klawiatura klawisze klawisz skrót zmień przypisz polecenia ctrl alt shift cmd kombinacja keybindings" },
   { id: "urzadzenie", label: "To urządzenie", icon: MonitorSmartphone, group: "Aplikacja", keywords: "nazwa urządzenia synchronizacja połączenie niewysłane zmiany offline historia wersji bez sieci miejsce wyczyść wyniki korekta spójność" },
   { id: "biblioteka", label: "Biblioteka", icon: LibraryBig, group: "Warsztat", keywords: "zbiory książki dzienniki teczki liczba tekstów słów rodzaj zbioru kopia zapasowa pobierz bibliotekę eksport import wgraj pliki archiwum zip markdown word docx miejsce na dysku zajętość rozmiar bazy zdjęcia nagrania załączniki" },
   { id: "kopie", label: "Kopie", icon: DatabaseBackup, group: "Warsztat", keywords: "kopia zapasowa backup stan kopii ostatnia kopia repozytorium git github deploy key klucz wdrożeniowy ssh wysyłka push harmonogram co godzinę nocą onedrive chmura archiwum odtwarzanie" },
@@ -242,6 +245,7 @@ export function SettingsView({ section, library, shelves, onClose }: { section: 
                 {mobile && meta && <h2 className="font-serif text-2xl font-semibold">{meta.label}</h2>}
                 {current === "wyglad" && <Appearance />}
                 {current === "pisanie" && <Writing library={library} />}
+                {current === "skroty" && <KeysSection />}
                 {current === "urzadzenie" && <Device />}
                 {current === "biblioteka" && <LibrarySection library={library} shelves={shelves} />}
                 {current === "kopie" && <CopiesSection />}

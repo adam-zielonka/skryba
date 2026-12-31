@@ -105,6 +105,7 @@ try {
     ["#/szukaj", "pusta: Szukaj"],
     ["#/szukaj/latarnik", "pusta: Szukaj bez wyników"],
     ["#/ustawienia", "pusta: Ustawienia"],
+    ["#/ustawienia/skroty", "pusta: Skróty klawiszowe"],
     ["#/ustawienia/urzadzenie", "pusta: To urządzenie"],
     ["#/ustawienia/biblioteka", "pusta: Biblioteka"],
     ["#/ustawienia/kopie", "pusta: Kopie"],

@@ -1,9 +1,10 @@
-import { BookOpenText, CalendarDays, ChartColumn, FileText, FolderOpen, Inbox, Maximize, Minimize, Moon, PenLine, Plus, Search, Settings, Sun } from "lucide-react";
+import { BookOpenText, CalendarDays, ChartColumn, FileText, FolderOpen, Inbox, Keyboard, Maximize, Minimize, Moon, PenLine, Plus, Search, Settings, Sun } from "lucide-react";
 import { useMemo, useState } from "react";
 import { type Library, type ShelfKind, type ShelfView, type Snippet, excerptOf, fold } from "@skryba/core";
-import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
+import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut } from "@/components/ui/command";
 import { returnFocus } from "../lib/focus.ts";
 import { useFullscreen } from "../lib/fullscreen.ts";
+import { type CommandId, ariaKeys, keyHint, useKeys } from "../lib/keys.ts";
 import { KIND_META, titleOf } from "../lib/meta.ts";
 import { plural } from "../lib/history.ts";
 import { go } from "../lib/router.ts";
@@ -45,6 +46,7 @@ function Fragment({ snippet }: { snippet: Snippet }) {
 export function CommandPalette({ open, onOpenChange, library, shelves }: { open: boolean; onOpenChange(open: boolean): void; library: Library; shelves: ShelfView[] }) {
   const shell = useShell();
   const screen = useFullscreen();
+  const keys = useKeys();
   const [query, setQuery] = useState("");
   const q = fold(query.trim());
 
@@ -74,20 +76,24 @@ export function CommandPalette({ open, onOpenChange, library, shelves }: { open:
   };
   const matches = (label: string) => !q || fold(label).includes(q);
   // `also` to słowa, po których polecenie też ma się znaleźć: „pełny ekran” szuka także wyjścia z niego.
-  const actions: { label: string; icon: typeof Plus; run(): void; also?: string }[] = [
-    { label: "Szukaj w bibliotece", icon: Search, run: () => go({ name: "search" }) },
-    { label: "Nowy zapisek", icon: PenLine, run: shell.capture },
-    { label: "Nowa książka", icon: Plus, run: () => shell.newShelf("book") },
-    { label: "Nowy dziennik", icon: Plus, run: () => shell.newShelf("journal") },
-    { label: "Nowa teczka", icon: Plus, run: () => shell.newShelf("collection") },
-    { label: "Zebrane", icon: Inbox, run: () => go({ name: "inbox" }) },
-    { label: "Statystyki", icon: ChartColumn, run: () => go({ name: "stats" }) },
-    { label: "Ustawienia", icon: Settings, run: () => go({ name: "settings" }) },
+  // `command` to polecenie ze skrótem (`lib/keys.ts`): pozycja pokazuje skrót, który autor ma teraz ustawiony.
+  const every: { label: string; icon: typeof Plus; run(): void; also?: string; command?: CommandId }[] = [
+    { label: "Szukaj w bibliotece", icon: Search, run: () => go({ name: "search" }), command: "search" },
+    { label: "Nowy zapisek", icon: PenLine, run: shell.capture, command: "capture" },
+    { label: "Nowa książka", icon: Plus, run: () => shell.newShelf("book"), command: "new-book" },
+    { label: "Nowy dziennik", icon: Plus, run: () => shell.newShelf("journal"), command: "new-journal" },
+    { label: "Nowa teczka", icon: Plus, run: () => shell.newShelf("collection"), command: "new-folder" },
+    { label: "Dziś", icon: Sun, run: () => go({ name: "home" }), command: "home" },
+    { label: "Zebrane", icon: Inbox, run: () => go({ name: "inbox" }), command: "inbox" },
+    { label: "Statystyki", icon: ChartColumn, run: () => go({ name: "stats" }), command: "stats" },
+    { label: "Ustawienia", icon: Settings, run: () => go({ name: "settings" }), command: "settings" },
+    { label: "Skróty klawiszowe", icon: Keyboard, run: () => go({ name: "settings", section: "skroty" }), also: "klawiatura klawisze", command: "keys" },
     document.documentElement.classList.contains("dark")
-      ? { label: "Motyw: papier (jasny)", icon: Sun, run: () => setTheme("light") }
-      : { label: "Motyw: przy świecy (ciemny)", icon: Moon, run: () => setTheme(getTheme() === "dark" ? "light" : "dark") },
-    ...(screen.offered ? [{ label: screen.label, icon: screen.on ? Minimize : Maximize, run: screen.toggle, also: "Pełny ekran" }] : []),
-  ].filter((a) => matches(a.label) || (a.also !== undefined && matches(a.also)));
+      ? { label: "Motyw: papier (jasny)", icon: Sun, run: () => setTheme("light"), command: "theme" }
+      : { label: "Motyw: przy świecy (ciemny)", icon: Moon, run: () => setTheme(getTheme() === "dark" ? "light" : "dark"), command: "theme" },
+    ...(screen.offered ? [{ label: screen.label, icon: screen.on ? Minimize : Maximize, run: screen.toggle, also: "Pełny ekran", command: "fullscreen" as const }] : []),
+  ];
+  const actions = every.filter((a) => matches(a.label) || (a.also !== undefined && matches(a.also)));
   const places = shelves.filter((s) => matches(s.name));
 
   return (
@@ -160,8 +166,9 @@ export function CommandPalette({ open, onOpenChange, library, shelves }: { open:
             <CommandSeparator />
             <CommandGroup heading="Polecenia">
               {actions.map((action) => (
-                <CommandItem key={action.label} value={`a-${action.label}`} onSelect={() => run(action.run)}>
+                <CommandItem key={action.label} value={`a-${action.label}`} aria-keyshortcuts={action.command && ariaKeys(action.command, keys)} onSelect={() => run(action.run)}>
                   <action.icon /> {action.label}
+                  {action.command && keyHint(action.command, keys) && <CommandShortcut className="pointer-coarse:hidden">{keyHint(action.command, keys)}</CommandShortcut>}
                 </CommandItem>
               ))}
             </CommandGroup>

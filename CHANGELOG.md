@@ -14,6 +14,38 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.37.0 — 2026-12-31
+
+### Nowe
+
+- **Skróty klawiszowe do zmiany.** Ustawienia → Skróty klawiszowe pokazują wszystkie polecenia ze skrótami, w grupach
+  i z wyszukiwarką (po nazwie polecenia albo po klawiszach). Kliknij skrót i naciśnij nowy; polecenie może mieć do
+  trzech skrótów albo żadnego, a „Przywróć domyślne” działa dla jednego polecenia i dla wszystkich naraz (z „Cofnij”).
+  Gdy skrót należy już do innego polecenia, Skryba pyta, czy go przenieść, zamiast robić to po cichu. Skróty są
+  ustawieniem urządzenia: komputer i tablet z klawiaturą mogą mieć inne.
+- **Skróty do tego, co dotąd było tylko pod myszą.** Narzędzia tekstu (Ctrl+Alt+1…9, na komputerach Apple ⌥⌘1…9:
+  historia, korekta, słownik, spójność, zapytaj, styl, obok, uwagi, źródło), tryb skupienia (Ctrl+Alt+F), widok do
+  czytania (Ctrl+Alt+R), dyktowanie do tekstu (Ctrl+Shift+D), poprzedni i następny rozdział albo wpis (Alt+PgUp,
+  Alt+PgDn), nowy zapisek (Ctrl+J), nowy tekst w otwartym zbiorze (Alt+N; w dzienniku wpis z dzisiejszą datą,
+  w teczce tekst w otwartej zakładce), przejścia do Dziś, Pisania, Dziennika, Zebranych i Statystyk (Alt+1…5, na
+  komputerach Apple ⌃⌥1…5) oraz Ustawienia (Ctrl+,).
+- **Polecenia bez skrótu, którym można go nadać:** nagłówek, cytat, lista, przerwa między scenami, przypis, odnośnik
+  do tekstu, obraz, szczegóły tekstu, przenoszenie, pobieranie pliku, kosz, pełny ekran, zmiana motywu, nowa książka,
+  dziennik i teczka.
+- Skróty widać tam, gdzie polecenie: w menu tekstu, w dymkach paska formatowania i paska bocznego oraz przy
+  poleceniach szybkiego przejścia. Ściąga skrótów pokazuje te, które obowiązują na tym urządzeniu, i prowadzi do
+  Ustawień.
+
+### Zmienione
+
+- Dotychczasowe skróty (Ctrl+K, Ctrl+Shift+F i „/”, Ctrl+S, Ctrl+B, Ctrl+I, Ctrl+/, Alt+Enter) działają jak dotąd
+  i też dają się zmienić. Skróty samego edytora (cofnij, ponów, „znajdź i zamień”, przesuwanie akapitu) i list
+  zostają stałe: stoją na liście z kłódką.
+- Znak wpisywany prawym Altem („ą”, „ń”, „€”) nigdy nie jest skrótem, a sam znak bez Ctrl, ⌘ i Alt (jak „/”) działa
+  tylko poza polami do pisania. Enter, strzałki i skróty schowka nie dają się przypisać.
+- Część skrótów przeglądarka zabiera dla siebie, zanim zobaczy je strona (Ctrl+T, Ctrl+W, Ctrl+N): okno mówi o tym
+  przy takim skrócie. Na telefonie bez klawiatury lista czeka pod przyciskiem „Pokaż skróty”.
+
 ## 0.36.0 — 2026-12-30
 
 ### Nowe

@@ -868,11 +868,42 @@ Interfejs i komunikaty są po polsku.
   podpisany „przez internet”, bo przeglądarka może wysyłać czytany tekst jego dostawcy. Przeglądarka bez
   ekranu nie ma głosów: testy biorą `test/fake-speech.ts`, a sceny `fakeVoices` w `scenes.mjs`.
 - Ściąga Markdownu i skrótów (`components/Cheatsheet.tsx`) pokazuje dane z `apps/web/src/lib/cheatsheet.ts`:
-  nowa składnia to nowy wiersz w `MARKDOWN`, nowy skrót to wiersz w `SHORTCUTS`. Przykład wiersza okno składa
-  prawdziwym parserem, a `test/cheatsheet.test.tsx` pilnuje, żeby dał blok albo bloki, które wiersz zapowiada (`makes`),
-  i żeby każdy skrót miał tam sprawdzenie w aplikacji (`PROOFS`) albo wskazane sprawdzenie w przeglądarce
-  (`ELSEWHERE`). Klawisze zapisuje `keysLabel` (⌘, ⇧, ⌥ na komputerach Apple). Na urządzeniu obsługiwanym
-  tylko palcem lista skrótów czeka na życzenie autora.
+  nowa składnia to nowy wiersz w `MARKDOWN`, a skróty bierze z tej samej listy co Ustawienia (`shortcutGroups`
+  z `ROWS` w `lib/keys.ts`), w postaci, jaką mają teraz na tym urządzeniu; polecenie bez skrótu w ściądze nie stoi.
+  Przykład wiersza okno składa prawdziwym parserem, a `test/cheatsheet.test.tsx` pilnuje, żeby dał blok albo bloki,
+  które wiersz zapowiada (`makes`), i żeby każdy skrót domyślny miał tam sprawdzenie w aplikacji (`PROOFS`; `LEAVING`
+  dla tych, które zmieniają widok) albo wskazane sprawdzenie w przeglądarce (`ELSEWHERE`). Na urządzeniu
+  obsługiwanym tylko palcem lista skrótów czeka na życzenie autora.
+- Skróty klawiszowe (`apps/web/src/lib/keys.ts`, okno `views/SettingsKeys.tsx`, test `test/keys.test.tsx`).
+  Polecenie ze skrótem to wiersz w `ROWS`: nazwa, grupa, zasięg (`editor`: treść tekstu, `text`: otwarty tekst,
+  `app`) i skróty domyślne, osobno dla klawiatury Apple, gdzie trzeba. Skrót to napis z modyfikatorami w stałej
+  kolejności (`mod+shift+f`; `mod` to ⌘ albo Ctrl, a `ctrl` istnieje tylko na Apple), czytany z naciśnięcia przez
+  `readKey` i pokazywany przez `chordLabel`. Zmiany autora leżą na urządzeniu (`skryba.keys`, tylko to, co różni się
+  od domyślnych, więc nowy skrót domyślny dociera do każdego, kto tego polecenia nie ruszał); nie są zdarzeniem,
+  bo klawiatury urządzeń są różne. Całą aplikację obsługuje jeden nasłuch (`handleKey`, faza przechwytywania
+  na oknie, zakładany w `App.tsx`): widok mówi tylko, co polecenie w nim robi (`useCommands`; ostatni zgłaszający
+  wygrywa, a `false` znaczy „tu nie mam nic do zrobienia” i klawisz idzie dalej). Nie dodawaj osobnego nasłuchu
+  `keydown` ani wpisu w mapie klawiszy CodeMirror dla czegoś, co ma być poleceniem: `EDITOR_KEYS` w `Editor.tsx`
+  zostawia edytorowi tylko skróty stałe (wiersze z `fixed`, których autor nie zmienia, bo należą do edytora, okna
+  albo listy). Ten sam skrót mogą mieć polecenia o różnych zasięgach i wygrywa węższy (Ctrl+B pogrubia w treści,
+  a poza nią zwija pasek boczny); w jednym zasięgu skrót ma jedno polecenie, więc `setChords` zabiera go
+  poprzedniemu, a okno pyta o to autora. Trzy reguły, o które łatwo się potknąć: (1) znak wpisany przez AltGr
+  nie jest skrótem (`readKey` oddaje `typed`; w Windows AltGr to Ctrl+Alt, więc Ctrl+Alt z literą, która ma polski
+  znak, nie może być skrótem domyślnym, czego pilnuje test), a na Apple ⌥ z samym znakiem jest odrzucany
+  (`chordRefusal`); (2) pod oknem (`role="dialog"`) polecenia tekstu milkną, a polecenia aplikacji tylko pod
+  takim, w którym autor coś wypełnia: okna nad widokiem mają `data-overlay` (`Overlay.tsx`) i dają się opuścić
+  skrótem, polecenie z `always` (szybkie przejście, wyszukiwanie) działa wszędzie, a okno, które samo zgłasza
+  polecenie, podaje warstwę `"window"` (widok do czytania zamyka się skrótem, który go otworzył); skrót zatrzymany
+  przez okno i tak nie wraca do przeglądarki; (3) sam znak bez Ctrl, ⌘ i Alt („/”) działa tylko poza polami
+  do pisania i nie w Ustawieniach. Nowe polecenie: wiersz w `ROWS`, obsługa w `useCommands`, podpowiedź przy
+  przycisku albo pozycji menu przez `keyHint`/`withHint` (nigdy skrót wpisany w napis), a gdy dostaje skrót
+  domyślny, także sprawdzenie w `cheatsheet.test.tsx`. Napis ze skrótem w menu i w szybkim przejściu jest ukryty
+  przed czytnikiem ekranu (`aria-hidden` w `DropdownMenuShortcut` i `CommandShortcut`), a pozycja niesie
+  `aria-keyshortcuts` (`ariaKeys`): nazwa pozycji nie zmienia się razem ze skrótem autora, więc testy i sceny
+  szukają jej po samej nazwie. Nagrywanie w oknie (`CommandItem`) słucha tylko, gdy fokus
+  stoi w polu nagrywania, i kończy się chwilę po wyjściu fokusu z wiersza, nie od razu: przycisk zdjęty z drzewa
+  w trakcie zmiany fokusu Radix bierze za zgubiony fokus i zabiera go klikniętemu polu. Tego jsdom nie pokaże;
+  pilnuje tego scena `ustawienia-skroty` i próba prawdziwą klawiaturą.
 - `safe-top` i `safe-bottom` ustawiają cały odstęp po swojej stronie, więc wygrywają z `py-*` na tym samym
   elemencie: własny odstęp paska idzie na element w środku (nagłówek i stopka `ReadingView`).
 - Ustawienia urządzenia (`apps/web/src/lib/prefs.ts`) odczytują się przy wczytaniu modułu: to, czego `read`

@@ -109,6 +109,8 @@ import { LIMIT_UNIT_LABEL, LimitMeter, limitText, parseLimit, sameLimit } from "
 import { ProposeBar, ProposedTags, ProposedText, useProposal } from "./Proposal.tsx";
 import { BesidePanel } from "./BesidePanel.tsx";
 import { Cheatsheet, CheatsheetMenuItem } from "./Cheatsheet.tsx";
+import type { FormatKind } from "../lib/format.ts";
+import { type CommandId, ariaKeys, keyHint, useCommands, useKeys } from "../lib/keys.ts";
 import { ReadingView } from "./ReadingView.tsx";
 import { ImageInsert, type ImageInsertHandle } from "./ImageInsert.tsx";
 import { LinkPicker } from "./LinkPicker.tsx";
@@ -131,25 +133,27 @@ interface Tool {
   name: PanelName;
   label: string;
   icon: typeof History;
+  /** Polecenie ze skrótem, które otwiera to narzędzie (`lib/keys.ts`). */
+  command: CommandId;
 }
 
 const TOOLS: Tool[] = [
-  { name: "history", label: "Historia", icon: History },
-  { name: "proofread", label: "Korekta", icon: SpellCheck },
-  { name: "dictionary", label: "Słownik", icon: BookOpen },
-  { name: "coherence", label: "Spójność", icon: ScanSearch },
-  { name: "ask", label: "Zapytaj", icon: MessageCircleQuestion },
+  { name: "history", label: "Historia", icon: History, command: "tool-history" },
+  { name: "proofread", label: "Korekta", icon: SpellCheck, command: "tool-proofread" },
+  { name: "dictionary", label: "Słownik", icon: BookOpen, command: "tool-dictionary" },
+  { name: "coherence", label: "Spójność", icon: ScanSearch, command: "tool-coherence" },
+  { name: "ask", label: "Zapytaj", icon: MessageCircleQuestion, command: "tool-ask" },
   // Jedyne narzędzie liczone na urządzeniu: działa bez sieci i bez Claude.
-  { name: "style", label: "Styl", icon: AudioLines },
+  { name: "style", label: "Styl", icon: AudioLines, command: "tool-style" },
   // Drugi tekst do czytania przy pisaniu: też bez sieci i bez Claude.
-  { name: "beside", label: "Obok", icon: Columns2 },
+  { name: "beside", label: "Obok", icon: Columns2, command: "tool-beside" },
 ];
 
 /** Narzędzie tylko dla tekstów, które powstały z kartki albo nagrania. */
-const SOURCE_TOOL: Tool = { name: "source", label: "Źródło", icon: FileImage };
+const SOURCE_TOOL: Tool = { name: "source", label: "Źródło", icon: FileImage, command: "tool-source" };
 
 /** Lista uwag na marginesie: narzędzie tylko dla tekstów, które je mają. */
-const NOTES_TOOL: Tool = { name: "notes", label: "Uwagi", icon: StickyNote };
+const NOTES_TOOL: Tool = { name: "notes", label: "Uwagi", icon: StickyNote, command: "tool-notes" };
 
 /** Po tylu milisekundach bez pisania wyróżnienia szukanych słów doganiają zmieniony tekst. */
 const HITS_REFRESH_MS = 400;
@@ -548,23 +552,6 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
     [commit, workId],
   );
 
-  // Ctrl/⌘S w przeglądarce zapisuje stronę do pliku; przy pisaniu autor chce nim zapisać tekst.
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      const mod = applePlatform() ? event.metaKey : event.ctrlKey;
-      if (!mod || event.altKey || event.shiftKey) return;
-      // Na układzie bez liter łacińskich klawisz „S” podaje inny znak; wtedy liczy się jego miejsce na klawiaturze.
-      const key = event.key.toLowerCase();
-      if (key !== "s" && !(event.code === "KeyS" && !/^[a-z]$/.test(key))) return;
-      event.preventDefault();
-      // Otwarte okno ma własne pola i własny przycisk zapisu: skrót nie udaje, że je zapisał.
-      if (event.repeat || document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
-      saveVersion();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [saveVersion]);
-
   // Stopka liczy zaznaczenie chwilę po tym, jak autor przestanie je zmieniać.
   // biome-ignore lint/correctness/useExhaustiveDependencies: nasłuch zakłada się od nowa dla każdego tekstu
   useEffect(() => {
@@ -833,6 +820,22 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
     return () => window.removeEventListener("keydown", onKey, true);
   }, [focus, setFocus]);
 
+  /** Złożona proza bez narzędzi edytora i czytanie na głos; widok dostaje to, co jest w edytorze. */
+  const openReading = () => {
+    saveTitle(false);
+    setReading(editor.current?.getText() ?? latest.current);
+  };
+  /** Plik powstaje z tego, co jest w edytorze, więc najpierw staje się to wersją. */
+  const openDownload = () => {
+    saveTitle(false);
+    commit();
+    setDialog("download");
+  };
+  const startDictating = () => {
+    setSelectedRevision(null);
+    setDictating(true);
+  };
+
   const trash = () => {
     saveTitle(true);
     commit();
@@ -842,6 +845,50 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
     sync().notify(blank ? "Pusty tekst został usunięty." : `„${work.title || "Bez tytułu"}” jest w koszu. Przywrócisz go w Ustawieniach.`);
     goBackTo(listBehind(false));
   };
+
+  // Polecenia ze skrótami (`lib/keys.ts`): wszystko, co ten widok umie zrobić z klawiatury. Ctrl/⌘S w przeglądarce
+  // zapisuje stronę do pliku; tutaj zapisuje wersję, a pod otwartym oknem nie robi nic, bo okno ma własne pola
+  // i własny przycisk zapisu.
+  const keys = useKeys();
+  const hint = (id: CommandId) => keyHint(id, keys);
+  const formatNow = (kind: FormatKind) => {
+    const refusal = editor.current?.format(kind);
+    if (refusal) sync().notify(refusal);
+  };
+  const openTool = (tool: Tool) => {
+    if (!tools.includes(tool)) return sync().notify(`Narzędzia „${tool.label}” nie ma przy tym tekście.`);
+    // W trybie skupienia panel nie ma gdzie stanąć.
+    if (focus) setFocus(false);
+    toggle(tool.name);
+  };
+  const stepTo = (target: Work | undefined) => {
+    if (target) go({ name: "work", workId: target.id });
+  };
+  useCommands({
+    bold: () => formatNow("bold"),
+    italic: () => formatNow("italic"),
+    note: () => formatNow("note"),
+    heading: () => formatNow("heading"),
+    quote: () => formatNow("quote"),
+    list: () => formatNow("list"),
+    scene: () => formatNow("scene"),
+    footnote: () => formatNow("footnote"),
+    link: pickLink,
+    image: () => pickImage(),
+    follow: () => editor.current?.follow() ?? false,
+    save: saveVersion,
+    focus: () => (focus ? setFocus(false) : enterFocus()),
+    reading: openReading,
+    details: () => setDialog("details"),
+    // Bez przepisywania na serwerze nagranie nie stałoby się tekstem: polecenia wtedy nie ma, jak pozycji w menu.
+    ...(info?.transcription.available ? { dictate: startDictating } : {}),
+    previous: () => stepTo(place.previous),
+    next: () => stepTo(place.next),
+    move: () => setDialog("move"),
+    download: openDownload,
+    trash,
+    ...Object.fromEntries([...TOOLS, NOTES_TOOL, SOURCE_TOOL].map((tool) => [tool.command, () => openTool(tool)])),
+  });
 
   // Kopia nieprzyjętej wersji, którą synchronizacja odłożyła do Zebranych.
   const rescued = refused && Object.values(library.captures).some((capture) => capture.status === "ready" && capture.text === refusedText.current?.trim());
@@ -950,7 +997,8 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
                   align="end"
-                  className="min-w-56"
+                  // Szerokość z treści: pozycja ze skrótem obok nazwy nie łamie się na dwa wiersze.
+                  className="w-auto max-w-[calc(100vw-1.5rem)] min-w-56"
                   onCloseAutoFocus={(event) => {
                     // Fokus idzie do paska wyszukiwania w edytorze, nie z powrotem na przycisk menu.
                     if (!wantSearch.current) return;
@@ -959,26 +1007,25 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
                     editor.current?.openSearch();
                   }}
                 >
-                  <DropdownMenuItem onSelect={() => setDialog("details")}>
+                  <DropdownMenuItem aria-keyshortcuts={ariaKeys("details", keys)} onSelect={() => setDialog("details")}>
                     <Info /> Szczegóły tekstu
+                    {hint("details") && <DropdownMenuShortcut>{hint("details")}</DropdownMenuShortcut>}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setDialog("move")}>
+                  <DropdownMenuItem aria-keyshortcuts={ariaKeys("move", keys)} onSelect={() => setDialog("move")}>
                     <FolderInput /> Przenieś do…
+                    {hint("move") && <DropdownMenuShortcut>{hint("move")}</DropdownMenuShortcut>}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={enterFocus}>
+                  <DropdownMenuItem aria-keyshortcuts={ariaKeys("focus", keys)} onSelect={enterFocus}>
                     <Maximize2 /> Tryb skupienia
+                    {hint("focus") && <DropdownMenuShortcut>{hint("focus")}</DropdownMenuShortcut>}
                   </DropdownMenuItem>
-                  {/* Złożona proza bez narzędzi edytora i czytanie na głos; widok dostaje to, co jest w edytorze. */}
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      saveTitle(false);
-                      setReading(editor.current?.getText() ?? latest.current);
-                    }}
-                  >
+                  <DropdownMenuItem aria-keyshortcuts={ariaKeys("reading", keys)} onSelect={openReading}>
                     <BookOpenText /> Widok do czytania
+                    {hint("reading") && <DropdownMenuShortcut>{hint("reading")}</DropdownMenuShortcut>}
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
+                    aria-keyshortcuts={applePlatform() ? "Meta+F" : "Control+F"}
                     onSelect={() => {
                       setSelectedRevision(null);
                       wantSearch.current = true;
@@ -987,50 +1034,43 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
                     <Replace /> Znajdź i zamień
                     <DropdownMenuShortcut>{shortcut("F")}</DropdownMenuShortcut>
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={saveVersion}>
+                  <DropdownMenuItem aria-keyshortcuts={ariaKeys("save", keys)} onSelect={saveVersion}>
                     <Save /> Zapisz wersję
-                    <DropdownMenuShortcut>{shortcut("S")}</DropdownMenuShortcut>
+                    {hint("save") && <DropdownMenuShortcut>{hint("save")}</DropdownMenuShortcut>}
                   </DropdownMenuItem>
                   {/* Bez przepisywania na serwerze nagranie nie stałoby się tekstem: zostaje wtedy zwykły zapisek. */}
                   {info?.transcription.available && (
-                    <DropdownMenuItem
-                      onSelect={() => {
-                        setSelectedRevision(null);
-                        setDictating(true);
-                      }}
-                    >
+                    <DropdownMenuItem aria-keyshortcuts={ariaKeys("dictate", keys)} onSelect={startDictating}>
                       <Mic /> Dyktuj do tekstu
+                      {hint("dictate") && <DropdownMenuShortcut>{hint("dictate")}</DropdownMenuShortcut>}
                     </DropdownMenuItem>
                   )}
                   {/* Wstawki do treści mają własny blok menu. */}
-                  <DropdownMenuItem onSelect={pickLink}>
+                  <DropdownMenuItem aria-keyshortcuts={ariaKeys("link", keys)} onSelect={pickLink}>
                     <Link2 /> Wstaw odnośnik do tekstu
+                    {hint("link") && <DropdownMenuShortcut>{hint("link")}</DropdownMenuShortcut>}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => pickImage()}>
+                  <DropdownMenuItem aria-keyshortcuts={ariaKeys("image", keys)} onSelect={() => pickImage()}>
                     <ImagePlus /> Wstaw obraz
+                    {hint("image") && <DropdownMenuShortcut>{hint("image")}</DropdownMenuShortcut>}
                   </DropdownMenuItem>
                   {handheld && (
                     <DropdownMenuItem onSelect={() => pickImage(true)}>
                       <Camera /> Wstaw zdjęcie z aparatu
                     </DropdownMenuItem>
                   )}
-                  <DropdownMenuItem
-                    onSelect={() => {
-                      // Plik powstaje z tego, co jest w edytorze, więc najpierw staje się to wersją.
-                      saveTitle(false);
-                      commit();
-                      setDialog("download");
-                    }}
-                  >
+                  <DropdownMenuItem aria-keyshortcuts={ariaKeys("download", keys)} onSelect={openDownload}>
                     <Download /> Pobierz jako plik
+                    {hint("download") && <DropdownMenuShortcut>{hint("download")}</DropdownMenuShortcut>}
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <MoveMenuItems editor={editor} book={shelf?.kind === "book"} onPick={startMove} />
                   <DropdownMenuSeparator />
                   <CheatsheetMenuItem onSelect={() => setCheatsheet(true)} />
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={trash}>
+                  <DropdownMenuItem aria-keyshortcuts={ariaKeys("trash", keys)} onSelect={trash}>
                     <Trash2 /> Do kosza
+                    {hint("trash") && <DropdownMenuShortcut>{hint("trash")}</DropdownMenuShortcut>}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -1067,7 +1107,7 @@ export function WorkView({ work, find, at }: { work: Work; /** Zapytanie, z któ
             <div className="flex items-center gap-1 px-2 pt-1 pb-2 md:px-4">
               <nav ref={toolsNav} className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto" aria-label="Narzędzia">
                 {tools.map((tool) => (
-                  <Button key={tool.name} variant={panel === tool.name ? "secondary" : "ghost"} size="sm" aria-pressed={panel === tool.name} onClick={() => toggle(tool.name)} className={cn("shrink-0", panel !== tool.name && "text-muted-foreground")}>
+                  <Button key={tool.name} variant={panel === tool.name ? "secondary" : "ghost"} size="sm" aria-pressed={panel === tool.name} onClick={() => toggle(tool.name)} title={hint(tool.command) || undefined} className={cn("shrink-0", panel !== tool.name && "text-muted-foreground")}>
                     <tool.icon data-icon="inline-start" /> {tool.label}
                   </Button>
                 ))}

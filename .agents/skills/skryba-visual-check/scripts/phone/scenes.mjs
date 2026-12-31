@@ -866,6 +866,33 @@ await scene("ustawienia-sciaga", "#/ustawienia/pisanie", async (s) => {
   await s.check("ustawienia po zamknięciu ściągi", { end: true });
 });
 
+// --- Skróty klawiszowe w Ustawieniach ---------------------------------------------------------------------------
+// Profil telefonu podaje się za iPhone'a, więc skróty mają znaki klawiatury Apple (⌃⌥1), a klawisz Ctrl jest
+// osobnym klawiszem obok ⌘.
+await scene("ustawienia-skroty", "#/ustawienia/skroty", async (s) => {
+  // Telefon nie ma klawiatury: lista czeka na autora, który ją podłączył.
+  await s.check("skróty na telefonie: wyjaśnienie zamiast listy", { end: true });
+  await s.tap("button", "Pokaż skróty");
+  await s.check("lista skrótów", { end: true });
+  await s.tap("button", /^Dziś: .* Zmień skrót$/);
+  await s.check("nagrywanie skrótu");
+  await s.page.keyboard.press("Control+Alt+2");
+  await s.check("skrót zajęty: pytanie o przeniesienie");
+  await s.tap("button", "Przenieś tutaj");
+  await s.check("skrót przeniesiony, drugie polecenie bez skrótu");
+  await s.tap("button", /^Dziś: .* Zmień skrót$/);
+  await s.page.keyboard.press("Enter");
+  await s.check("skrót odrzucony: najdłuższe wyjaśnienie");
+  await s.tap("button", "Anuluj");
+  await s.fill("textbox", "Szukaj skrótu", "nie ma takiego polecenia nigdzie na liście");
+  await s.check("szukanie bez wyników");
+  await s.fill("textbox", "Szukaj skrótu", "");
+  await s.tap("radio", /^Zmienione/);
+  await s.check("tylko zmienione");
+  await s.tap("button", "Przywróć domyślne");
+  await s.check("komunikat po przywróceniu z „Cofnij”");
+});
+
 // --- Formatowanie, pliki, składanie, oryginał -------------------------------------------------------------------
 /** Plik tekstowy do okna wgrywania. */
 const textFile = (name, body) => ({ name, mimeType: name.endsWith(".txt") ? "text/plain" : "text/markdown", buffer: Buffer.from(body, "utf8") });

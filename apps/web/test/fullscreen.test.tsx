@@ -1,7 +1,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { TOUCH_ONLY } from "../src/lib/platform.ts";
-import { button, click, created, fakeServer, hasButton, host, launch, menu, openWork, page, shutdown, sync, type, until, view } from "./harness.tsx";
+import { button, click, created, fakeServer, hasButton, host, launch, menu, nameOf, openWork, page, shutdown, sync, type, until, view } from "./harness.tsx";
 
 const { disk } = vi.hoisted(() => ({ disk: new Map<string, unknown>() }));
 vi.mock("idb-keyval", () => ({
@@ -93,7 +93,7 @@ const openPalette = async () => {
   });
   await until(() => document.querySelector("[cmdk-input]") !== null, "szybkie przejście");
 };
-const commands = () => [...document.querySelectorAll("[cmdk-item]")].map((item) => item.textContent?.trim());
+const commands = () => [...document.querySelectorAll("[cmdk-item]")].map(nameOf);
 
 test("pasek boczny przechodzi na pełny ekran i z niego wychodzi, a Esc zostaje przy aplikacji", async () => {
   const screen = fakeScreen();
@@ -182,7 +182,7 @@ test("szybkie przejście ma polecenie pełnego ekranu w obecnym stanie", async (
   const screen = fakeScreen();
   await launch(library().backend, "#/");
   await openPalette();
-  const command = [...document.querySelectorAll("[cmdk-item]")].find((item) => item.textContent?.trim() === ENTER);
+  const command = [...document.querySelectorAll("[cmdk-item]")].find((item) => nameOf(item) === ENTER);
   expect(command).toBeDefined();
   await click(command as Element);
   await until(() => document.fullscreenElement !== null, "pełny ekran z polecenia");

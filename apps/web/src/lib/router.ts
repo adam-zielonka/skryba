@@ -35,7 +35,7 @@ function scopeSuffix(scope: JournalScope): string {
   return scope.place?.trim() ? `?miejsce=${encodeURIComponent(scope.place.trim())}` : "";
 }
 
-export const SETTINGS_SECTIONS = ["wyglad", "pisanie", "urzadzenie", "biblioteka", "kopie", "claude", "kosz", "serwer", "o-projekcie"] as const;
+export const SETTINGS_SECTIONS = ["wyglad", "pisanie", "skroty", "urzadzenie", "biblioteka", "kopie", "claude", "kosz", "serwer", "o-projekcie"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 /** Ustawienia i statystyki otwierają się jako okno nad widokiem, z którego przyszedł autor. */

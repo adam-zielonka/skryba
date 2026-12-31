@@ -55,6 +55,7 @@ const DEFAULT_ROUTES = [
   "#/ustawienia",
   "#/ustawienia/wyglad",
   "#/ustawienia/pisanie",
+  "#/ustawienia/skroty",
   "#/ustawienia/urzadzenie",
   "#/ustawienia/biblioteka",
   "#/ustawienia/kopie",

@@ -10,14 +10,16 @@ import { Overlay, OverlayHeader } from "./components/Overlay.tsx";
 import { WorkView } from "./components/WorkView.tsx";
 import { NewShelfDialog } from "./components/shelf.tsx";
 import { Hint, Spinner } from "./components/ui.tsx";
-import { today } from "./lib/actions.ts";
+import { createWork, today } from "./lib/actions.ts";
 import { announceBudget } from "./lib/budget.ts";
+import { useFullscreen } from "./lib/fullscreen.ts";
 import { startImages } from "./lib/images.ts";
+import { handleKey, useCommands } from "./lib/keys.ts";
 import { forgetPlace, lastPlace, rememberPlace } from "./lib/place.ts";
-import { applePlatform } from "./lib/platform.ts";
 import { type Route, closeOverlay, currentRoute, go, href, isOverlay, isReturning, replaceRoute, useRoute, useVisit } from "./lib/router.ts";
 import { warmSearch } from "./lib/search.ts";
 import { takeCaptureRequest } from "./lib/shared.ts";
+import { setTheme } from "./lib/theme.ts";
 import { VisitContext } from "./lib/visit.ts";
 import { AppSidebar } from "./shell/AppSidebar.tsx";
 import { CommandPalette } from "./shell/CommandPalette.tsx";
@@ -31,6 +33,7 @@ import { Home } from "./views/Home.tsx";
 import { ImportDialog } from "./views/Import.tsx";
 import { JournalView } from "./views/Journal.tsx";
 import { JournalSetupDialog } from "./views/JournalSetup.tsx";
+import { startEntry } from "./views/NewEntry.tsx";
 import { SearchView } from "./views/Search.tsx";
 import { SettingsView } from "./views/Settings.tsx";
 import { StatsView } from "./views/Stats.tsx";
@@ -53,12 +56,6 @@ function openSearch(): void {
   const picked = (window.getSelection()?.toString() ?? "").trim();
   const phrase = picked && picked.length <= 80 && !picked.includes("\n") ? picked.replace(/["„”“]/g, "") : "";
   go(phrase ? { name: "search", query: /\s/.test(phrase) ? `"${phrase}"` : phrase } : { name: "search" });
-}
-
-/** Czy fokus jest w miejscu, w którym się pisze: tam „/” jest zwykłym znakiem. */
-function typingSomewhere(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
 }
 
 /** Wyjście z widoku, który zawiódł: strona Dziś zamiast niego i czysta pamięć miejsca, żeby aplikacja otwarta od nowa nie wróciła prosto do niego. */
@@ -131,28 +128,51 @@ export function App() {
     document.title = name ? `${name} — Skryba` : "Skryba";
   }, [work, shelf]);
 
+  // Jeden nasłuch klawiszy dla całej aplikacji (`lib/keys.ts`), w fazie przechwytywania: skrót ma zadziałać,
+  // zanim zobaczy go edytor, który ma własne „znajdź w tekście” i własne klawisze edycji.
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      const mod = event.metaKey || event.ctrlKey;
-      // Na Macu szybkie przejście otwiera tylko ⌘K: Ctrl+K kasuje tam tekst do końca wiersza.
-      const jump = applePlatform() ? event.metaKey : mod;
-      // W ustawieniach „/” należy do ich własnej wyszukiwarki, tak jak mówi podpowiedź przy polu.
-      const slash = event.key === "/" && !mod && !event.altKey && !typingSomewhere(event.target) && currentRoute().name !== "settings";
-      if (jump && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setSearching((open) => !open);
-      } else if ((mod && event.shiftKey && !event.altKey && event.key.toLowerCase() === "f") || slash) {
-        event.preventDefault();
-        // Edytor ma własne „znajdź w tekście” pod Ctrl+F i brałby ten skrót za swój.
-        event.stopPropagation();
+    window.addEventListener("keydown", handleKey, true);
+    return () => window.removeEventListener("keydown", handleKey, true);
+  }, []);
+
+  const screen = useFullscreen();
+  /** Nowy tekst tam, gdzie autor jest: w otwartym zbiorze albo w zbiorze otwartego tekstu. */
+  const newText = () => {
+    const name = shelf?.name ?? (work && !work.trashed ? work.shelf : null);
+    const target = shelves.find((s) => s.name === name) ?? ((route.name === "journal" || route.name === "home") && journals.length === 1 ? journals[0] : undefined);
+    if (!target) return sync().notify("Nowy tekst powstaje w otwartym zbiorze: otwórz książkę, dziennik, teczkę albo tekst, który do nich należy.");
+    if (target.kind === "journal") return startEntry(target.name);
+    // Tekst założony z tekstu w teczce staje w tej samej zakładce.
+    const tab = target.kind === "collection" && work && !work.trashed ? work.tab : undefined;
+    const id = createWork(target.name, tab ? { tab } : {});
+    if (id) go({ name: "work", workId: id });
+  };
+  useCommands(
+    {
+      jump: () => setSearching((open) => !open),
+      search: () => {
         setSearching(false);
         openSearch();
-      }
-    };
-    // Faza przechwytywania: skrót ma zadziałać, zanim zobaczy go edytor.
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
+      },
+      capture: () => setCapturing(true),
+      "new-text": newText,
+      home: () => go({ name: "home" }),
+      writing: () => go({ name: "writing" }),
+      journal: () => go({ name: "journal" }),
+      inbox: () => go({ name: "inbox" }),
+      // Okno, które już jest otwarte, zostaje na swojej stronie: skrót nie cofa autora z roku albo z sekcji na początek.
+      stats: () => void (currentRoute().name !== "stats" && go({ name: "stats" })),
+      settings: () => void (currentRoute().name !== "settings" && go({ name: "settings" })),
+      keys: () => go({ name: "settings", section: "skroty" }),
+      theme: () => setTheme(document.documentElement.classList.contains("dark") ? "light" : "dark"),
+      "new-book": () => setNewShelf("book"),
+      "new-journal": () => setNewShelf("journal"),
+      "new-folder": () => setNewShelf("collection"),
+      // Pełny ekran tylko tam, gdzie przełącznik ma sens; wejście pada wprost z naciśnięcia klawisza.
+      ...(screen.offered ? { fullscreen: screen.toggle } : {}),
+    },
+    state.ready,
+  );
 
   // Start z systemowego „Udostępnij” albo ze skrótu ikony: treść czeka już w szkicu, okno zapisku ją pokaże.
   useEffect(() => {

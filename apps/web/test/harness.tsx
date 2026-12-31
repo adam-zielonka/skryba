@@ -240,6 +240,13 @@ export function button(label: string | RegExp, scope: ParentNode = document): HT
   return found;
 }
 
+/** Nazwa pozycji menu albo polecenia bez skrótu klawiszowego, który stoi przy niej. */
+export function nameOf(item: Element): string {
+  const copy = item.cloneNode(true) as Element;
+  for (const keys of copy.querySelectorAll('[data-slot$="-shortcut"]')) keys.remove();
+  return copy.textContent?.trim() ?? "";
+}
+
 export const hasButton = (label: string | RegExp, scope: ParentNode = document): boolean =>
   [...scope.querySelectorAll("button")].some((b) => {
     const text = b.getAttribute("aria-label") ?? b.textContent?.trim() ?? "";

@@ -4,7 +4,7 @@ import { Compartment, EditorState, type Extension, Facet, MapMode, Prec, type Ra
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate, WidgetType, keymap, placeholder } from "@codemirror/view";
 import { type LinkTarget, type Markup, NOTE_MARK, SCENE_BREAK, WORK_LINK, blankMarkup, emphasisSpans, imageLinkOf, markupOf, smartInput } from "@skryba/core";
 import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
-import { type FormatKind, definitionOf, emptyPairCleanup, formatPlan, formatSpec, imageRefusal, imageSpec, linkRefusal, linkSpec, referenceOf } from "../lib/format.ts";
+import { type FormatKind, definitionOf, emptyPairCleanup, formatPlan, imageRefusal, imageSpec, linkRefusal, linkSpec, referenceOf } from "../lib/format.ts";
 import { titleOf } from "../lib/meta.ts";
 import type { Spot } from "../lib/place.ts";
 import { applePlatform } from "../lib/platform.ts";
@@ -69,6 +69,11 @@ export interface EditorHandle {
    * dla bieżącego zaznaczenia. Gdy w tym miejscu nic się nie da zrobić (przypis w kodzie), wraca zdanie dla autora.
    */
   format(kind: FormatKind): string | null;
+  /**
+   * Przechodzi z miejsca kursora: odnośnikiem do innego tekstu, z odsyłacza do treści przypisu albo z powrotem.
+   * Fałsz, gdy w tym miejscu nie ma dokąd przejść.
+   */
+  follow(): boolean;
   /** Znaczniki Skryby w treści (uwagi na marginesie), policzone przez edytor dla tego, co jest w nim teraz. */
   markup(): Markup;
   /**
@@ -547,7 +552,7 @@ function followAt(view: EditorView, pos: number): boolean {
   return false;
 }
 
-/** Klik z klawiszem aplikacji (⌘ na Macu, Ctrl gdzie indziej) i Alt+Enter przechodzą tam, dokąd prowadzi znacznik. */
+/** Klik z klawiszem aplikacji (⌘ na Macu, Ctrl gdzie indziej) przechodzi tam, dokąd prowadzi znacznik; skrót robi to przez `follow`. */
 const following: Extension = [
   EditorView.domEventHandlers({
     mousedown(event, view) {
@@ -557,7 +562,6 @@ const following: Extension = [
       return pos !== null && followAt(view, pos);
     },
   }),
-  keymap.of([{ key: "Alt-Enter", run: (view) => followAt(view, view.state.selection.main.head) }]),
 ];
 
 /** Ostatnia zamiana typograficzna: gdzie stoi jej wynik i co autor naprawdę wpisał. */
@@ -720,10 +724,13 @@ const searchTheme = EditorView.theme({
   },
 });
 
-const format = (kind: FormatKind) => (view: EditorView) => {
-  view.dispatch({ ...formatSpec(view.state, kind), userEvent: "input", scrollIntoView: true });
-  return true;
-};
+/**
+ * Klawisze edytora bez tych, które Skryba oddaje autorowi do ustawienia: pogrubienie, kursywa, uwaga
+ * i przejście odnośnikiem idą przez wspólny nasłuch (`lib/keys.ts`). Ctrl/⌘ + I i Ctrl/⌘ + / z domyślnego
+ * zestawu CodeMirror (zaznaczanie składni, komentarz) w prozie nic nie znaczą i wracałyby, gdyby autor
+ * przeniósł kursywę albo uwagę pod inny skrót.
+ */
+const EDITOR_KEYS = [...defaultKeymap.filter((binding) => binding.key !== "Mod-i" && binding.key !== "Mod-/"), ...historyKeymap, ...searchKeymap];
 
 const WORD = /[\p{L}\p{N}'’-]/u;
 
@@ -810,7 +817,7 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText, in
           history(),
           emptyPairCleanup,
           typography.of(getPrefs().typography ? smartTyping : []),
-          keymap.of([{ key: "Mod-b", run: format("bold") }, { key: "Mod-i", run: format("italic") }, { key: "Mod-/", run: format("note") }, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+          keymap.of(EDITOR_KEYS),
           search({ top: true }),
           EditorState.phrases.of(PHRASES),
           searchTheme,
@@ -995,6 +1002,7 @@ export function Editor({ ref, docKey, initialText, onChange, placeholderText, in
         editor.focus();
         return typeof plan === "string" ? plan : null;
       },
+      follow: () => (view.current ? followAt(view.current, view.current.state.selection.main.head) : false),
       markup: () => view.current?.state.field(markupField).markup ?? markupOf(""),
       linkRefusal: () => (view.current ? linkRefusal(view.current.state) : null),
       insertLink(workId, title) {

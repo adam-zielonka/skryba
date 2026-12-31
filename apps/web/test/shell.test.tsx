@@ -66,6 +66,13 @@ function button(label: string | RegExp, scope: ParentNode = document): HTMLButto
   return found;
 }
 
+/** Nazwa pozycji menu albo polecenia bez skrótu klawiszowego, który stoi przy niej. */
+function nameOf(item: Element): string {
+  const copy = item.cloneNode(true) as Element;
+  for (const keys of copy.querySelectorAll('[data-slot$="-shortcut"]')) keys.remove();
+  return copy.textContent?.trim() ?? "";
+}
+
 const click = (element: Element | null | undefined) =>
   act(async () => {
     if (!element) throw new Error("Brak elementu do kliknięcia");
@@ -106,7 +113,7 @@ async function menu(trigger: Element, item: string): Promise<void> {
   await act(async () => {
     trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
   });
-  await click([...document.querySelectorAll('[role="menuitem"]')].find((el) => el.textContent?.trim() === item));
+  await click([...document.querySelectorAll('[role="menuitem"]')].find((el) => nameOf(el) === item));
 }
 
 /** Wybiera pozycję z listy rozwijanej o podanej nazwie. */
@@ -492,7 +499,7 @@ test("szybkie przejście zamyka się bez animacji, żeby litery wpisane zaraz po
 
 test("okno otwarte skrótem albo z szybkiego przejścia oddaje po zamknięciu fokus miejscu, w którym autor był", async () => {
   const palette = () => document.querySelector<HTMLInputElement>('[data-slot="command-input"]');
-  const command = (label: string) => [...document.querySelectorAll("[cmdk-item]")].find((item) => item.textContent?.trim() === label);
+  const command = (label: string) => [...document.querySelectorAll("[cmdk-item]")].find((item) => nameOf(item) === label);
   const escape = () => key(document.activeElement, { key: "Escape" });
   // Polecenie wybiera się z okna, które ma już fokus: inaczej następne okno wzięłoby za miejsce powrotu to samo co ono.
   const openPalette = async () => {
@@ -583,7 +590,7 @@ test("okno zamknięte nad innym otwartym oknem oddaje fokus temu oknu, a nie tek
 
   // nowy zapisek w trakcie pisania: reszta zdania ma trafić do zapisku, nie do widoku pod oknem
   await openPalette();
-  await click([...document.querySelectorAll("[cmdk-item]")].find((item) => item.textContent?.trim() === "Nowy zapisek"));
+  await click([...document.querySelectorAll("[cmdk-item]")].find((item) => nameOf(item) === "Nowy zapisek"));
   await until(() => palette() === null && dialog()?.querySelector("textarea") != null, "okno zapisku");
   const capture = dialog() as HTMLElement;
   const note = capture.querySelector<HTMLTextAreaElement>("textarea") as HTMLTextAreaElement;
@@ -628,7 +635,7 @@ test("okno zamknięte nad rozwiniętym menu oddaje fokus menu, a nie tekstowi po
   // ustawienia otwarte z szybkiego przejścia nad menu
   await key(window, { key: "k", ctrlKey: true });
   await until(() => palette() !== null && document.activeElement === palette(), "szybkie przejście z fokusem w polu");
-  await click([...document.querySelectorAll("[cmdk-item]")].find((item) => item.textContent?.trim() === "Ustawienia"));
+  await click([...document.querySelectorAll("[cmdk-item]")].find((item) => nameOf(item) === "Ustawienia"));
   await until(() => location.hash.startsWith("#/ustawienia") && palette() === null && dialog()?.contains(document.activeElement) === true, "okno ustawień");
   await wait(30);
   await key(document.activeElement, { key: "Escape" });

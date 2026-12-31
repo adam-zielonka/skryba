@@ -172,7 +172,9 @@ function CommandShortcut({
   ...props
 }: React.ComponentProps<"span">) {
   return (
+    // Skrót dla czytnika ekranu niesie `aria-keyshortcuts` pozycji; napis obok nie należy do jej nazwy.
     <span
+      aria-hidden
       data-slot="command-shortcut"
       className={cn(
         "ml-auto text-xs tracking-widest text-muted-foreground group-data-selected/command-item:text-foreground",

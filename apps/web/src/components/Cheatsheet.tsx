@@ -1,13 +1,15 @@
 import { parseBlocks, typesetBlocks } from "@skryba/core";
-import { CircleHelp } from "lucide-react";
+import { CircleHelp, Keyboard } from "lucide-react";
 import { Fragment, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { Kbd } from "@/components/ui/kbd";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useMedia } from "@/hooks/use-media";
-import { type Keys, MARKDOWN, MARKDOWN_IMAGE, MARKDOWN_REST, type MarkdownRow, SHORTCUTS, type ShortcutRow, keysLabel } from "../lib/cheatsheet.ts";
+import { MARKDOWN, MARKDOWN_IMAGE, MARKDOWN_REST, type MarkdownRow, type ShortcutRow, shortcutGroups } from "../lib/cheatsheet.ts";
+import { type Chord, chordLabel, useKeys } from "../lib/keys.ts";
 import { TOUCH_ONLY } from "../lib/platform.ts";
+import { go } from "../lib/router.ts";
 import { Blocks } from "./Blocks.tsx";
 import { Modal } from "./ui.tsx";
 
@@ -23,11 +25,11 @@ export function CheatsheetMenuItem({ onSelect }: { onSelect(): void }) {
   );
 }
 
-function KeyList({ keys }: { keys: Keys[] }) {
+function KeyList({ keys }: { keys: readonly Chord[] }) {
   return (
     <span className="ml-auto flex shrink-0 flex-wrap items-center gap-1.5">
-      {keys.map((combo, index) => {
-        const label = keysLabel(combo);
+      {keys.map((chord, index) => {
+        const label = chordLabel(chord);
         return (
           <Fragment key={label}>
             {index > 0 && <span className="text-xs text-muted-foreground">albo</span>}
@@ -41,14 +43,14 @@ function KeyList({ keys }: { keys: Keys[] }) {
 
 const NOTE = "text-[0.8125rem] leading-relaxed text-muted-foreground";
 
-function MarkdownEntry({ row, keys }: { row: MarkdownRow; keys: boolean }) {
+function MarkdownEntry({ row, keys }: { row: MarkdownRow; /** Skróty polecenia, które wstawia te znaki; bez klawiatury i bez skrótu nic. */ keys: readonly Chord[] }) {
   // Przykład przechodzi tę samą drogę co tekst w widoku do czytania i w pliku: parser, potem polska typografia.
   const blocks = useMemo(() => typesetBlocks(parseBlocks(row.sample)), [row.sample]);
   return (
     <li className="flex flex-col gap-2 px-3 py-3" data-row={row.id}>
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         <h4 className="text-sm font-medium">{row.name}</h4>
-        {keys && row.keys && <KeyList keys={[row.keys]} />}
+        {keys.length > 0 && <KeyList keys={keys.slice(0, 1)} />}
       </div>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <figure className="min-w-0 rounded-lg bg-muted/60 px-3 py-2">
@@ -88,6 +90,9 @@ export function Cheatsheet({ onClose }: { onClose(): void }) {
   // Telefon nie udaje, że ma klawiaturę: lista skrótów czeka na autora, który ją podłączył.
   const [wanted, setWanted] = useState(false);
   const keys = !touch || wanted;
+  // Skróty autora: ściąga mówi to, co działa na tym urządzeniu teraz, także po zmianie w Ustawieniach.
+  const table = useKeys();
+  const groups = useMemo(() => shortcutGroups(table), [table]);
   return (
     <Modal wide title={CHEATSHEET_LABEL} description="Znaki, które w tekście coś znaczą, i skróty, które działają w Skrybie." onClose={onClose}>
       <Tabs defaultValue="markdown" className="min-w-0 gap-4">
@@ -109,7 +114,7 @@ export function Cheatsheet({ onClose }: { onClose(): void }) {
               </h3>
               <ul className="divide-y rounded-xl border bg-card">
                 {group.rows.map((row) => (
-                  <MarkdownEntry key={row.id} row={row} keys={keys} />
+                  <MarkdownEntry key={row.id} row={row} keys={keys && row.command ? table.of[row.command] : []} />
                 ))}
               </ul>
             </section>
@@ -119,18 +124,33 @@ export function Cheatsheet({ onClose }: { onClose(): void }) {
         </TabsContent>
         <TabsContent value="keys" className="flex flex-col gap-5">
           {keys ? (
-            SHORTCUTS.map((group) => (
-              <section key={group.id} className="flex flex-col gap-2" aria-labelledby={`skroty-${group.id}`}>
-                <h3 id={`skroty-${group.id}`} className="text-sm font-semibold">
-                  {group.title}
-                </h3>
-                <ul className="divide-y rounded-xl border bg-card">
-                  {group.rows.map((row) => (
-                    <ShortcutEntry key={row.id} row={row} />
-                  ))}
-                </ul>
-              </section>
-            ))
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                <p className="min-w-0 flex-1 basis-64 text-sm leading-relaxed text-muted-foreground">To skróty, które działają teraz na tym urządzeniu. Poleceniom bez skrótu możesz go nadać, a każdy zmienić.</p>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    // Okno ściągi stoi nad widokiem, a Ustawienia są osobnym oknem: jedno ustępuje drugiemu.
+                    onClose();
+                    go({ name: "settings", section: "skroty" });
+                  }}
+                >
+                  <Keyboard data-icon="inline-start" /> Zmień skróty
+                </Button>
+              </div>
+              {groups.map((group) => (
+                <section key={group.id} className="flex flex-col gap-2" aria-labelledby={`skroty-${group.id}`}>
+                  <h3 id={`skroty-${group.id}`} className="text-sm font-semibold">
+                    {group.title}
+                  </h3>
+                  <ul className="divide-y rounded-xl border bg-card">
+                    {group.rows.map((row) => (
+                      <ShortcutEntry key={row.id} row={row} />
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </>
           ) : (
             <div className="flex flex-col items-start gap-3 rounded-xl border bg-card px-4 py-4">
               <p className="text-sm leading-relaxed text-muted-foreground">Skróty działają z klawiaturą. Do telefonu albo tabletu można ją podłączyć; wtedy przydają się te same skróty co na komputerze.</p>

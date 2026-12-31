@@ -17,6 +17,8 @@ export function Overlay({ title, onClose, children, className }: { title: string
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/45 duration-150 supports-backdrop-filter:backdrop-blur-[2px] data-[state=open]:animate-in data-[state=open]:fade-in-0" />
         <DialogPrimitive.Content
           aria-describedby={undefined}
+          // Po tym znaczniku nasłuch skrótów (`lib/keys.ts`) poznaje okno, z którego da się wyjść skrótem.
+          data-overlay
           onInteractOutside={keepOpenForNotice}
           // Okno samo przyjmuje fokus: pierwsza kontrolka nie świeci obwódką, zanim ktokolwiek jej dotknie.
           onOpenAutoFocus={(event) => {
