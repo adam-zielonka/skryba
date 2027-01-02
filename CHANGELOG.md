@@ -14,6 +14,19 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.39.0 — 2027-01-02
+
+### Nowe
+
+- **Obracanie kartki.** Zdjęcie zeszytu leżącego bokiem daje się obrócić o ćwierć obrotu w lewo albo w prawo:
+  przyciskami w oknie „Porównaj z kartką”, klawiszami R i Shift + R, a także pod kartką w panelu „Źródło” przy
+  tekście. Obrót pamięta urządzenie, więc ta sama kartka stoi potem tak samo w oknie, na miniaturze w Zebranych
+  i w panelu „Źródło”. Plik na serwerze się nie zmienia, a na drugim urządzeniu kartkę obraca się osobno.
+- **Miejsca do sprawdzenia oznaczone w treści.** Słowa z `[?]` i miejsca `[nieczytelne]` są podświetlone w samej
+  przepisanej treści, na karcie i w oknie porównania, a to, o którym mówi pasek nad treścią, mocniej. Okno
+  porównania otwiera się przewinięte do tego miejsca, strzałki paska przewijają do następnego, a kursor postawiony
+  w oznaczonym słowie wybiera je w pasku.
+
 ## 0.38.0 — 2027-01-02
 
 ### Nowe

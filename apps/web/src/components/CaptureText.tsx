@@ -1,87 +1,47 @@
 import { Check, ChevronLeft, ChevronRight, PenLine, Undo2 } from "lucide-react";
-import { type FormEvent, type MouseEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type Doubt, acceptDoubt, doubtSnippet, doubtedWord, doubtsOf, replaceDoubt } from "@skryba/core";
 import { Button } from "@/components/ui/button";
-import { plural } from "../lib/history.ts";
+import { hiddenInset } from "../lib/area-inset.ts";
 
 /** Przewijany obszar, w którym stoi pole treści: kolumna okna porównania albo cała strona Zebranych. */
 const SCROLLER = "[data-text-scroller], [data-page]";
-
-/** Cechy pisma i ramki, od których zależy łamanie wierszy w polu. */
-const COPIED = [
-  "boxSizing",
-  "fontFamily",
-  "fontSize",
-  "fontWeight",
-  "fontStyle",
-  "fontVariant",
-  "letterSpacing",
-  "wordSpacing",
-  "lineHeight",
-  "textTransform",
-  "textIndent",
-  "tabSize",
-  "paddingTop",
-  "paddingRight",
-  "paddingBottom",
-  "paddingLeft",
-  "borderTopWidth",
-  "borderRightWidth",
-  "borderBottomWidth",
-  "borderLeftWidth",
-] as const;
-
-/**
- * Jak nisko w polu stoi znak o podanym położeniu. Pole tekstowe samo tego nie mówi, więc ten sam tekst staje
- * na chwilę w niewidocznym elemencie o tym samym piśmie i szerokości. To miara do przewijania, nie do rysowania:
- * różnica jednego wiersza (iPhone ma w polu własny, niewidoczny odstęp) nie robi tu szkody.
- */
-function lineTop(area: HTMLTextAreaElement, index: number): number {
-  const style = getComputedStyle(area);
-  const mirror = document.createElement("div");
-  for (const name of COPIED) mirror.style[name] = style[name];
-  mirror.style.position = "absolute";
-  mirror.style.visibility = "hidden";
-  mirror.style.top = "0";
-  mirror.style.left = "-9999px";
-  mirror.style.borderStyle = "solid";
-  mirror.style.whiteSpace = "pre-wrap";
-  mirror.style.overflowWrap = "break-word";
-  mirror.style.width = `${area.offsetWidth}px`;
-  mirror.textContent = area.value.slice(0, index);
-  const mark = document.createElement("span");
-  mark.textContent = area.value.slice(index, index + 1) || ".";
-  mirror.append(mark);
-  document.body.append(mirror);
-  const top = mark.offsetTop;
-  mirror.remove();
-  return top;
-}
+/** O tyle pikseli warstwa oznaczeń wystaje poza pole: obwódka oznaczenia na samym brzegu wiersza nie jest wtedy ucięta. */
+const RING = 3;
 
 const calm = () => typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** Przewija tak, żeby wiersz z tym znakiem był widać; gdy już go widać, nic nie rusza. */
-function showLine(area: HTMLTextAreaElement, index: number): void {
+/**
+ * Przewija tak, żeby miejsce do sprawdzenia było widać; gdy już je widać, nic nie rusza. Gdzie ono stoi, mówi
+ * jego oznaczenie w warstwie nad polem: samo pole tekstowe nie podaje położenia znaku.
+ */
+function showDoubt(area: HTMLTextAreaElement, marks: HTMLElement | null, index: number, instant = false): void {
   const scroller = area.closest<HTMLElement>(SCROLLER);
-  if (!scroller || typeof scroller.scrollTo !== "function") return;
-  const line = area.getBoundingClientRect().top - scroller.getBoundingClientRect().top + lineTop(area, index);
+  const mark = marks?.querySelector<HTMLElement>(`[data-doubt="${index}"]`);
+  if (!scroller || !mark || typeof scroller.scrollTo !== "function") return;
+  const line = mark.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
   if (line > scroller.clientHeight * 0.08 && line < scroller.clientHeight * 0.7) return;
-  scroller.scrollTo({ top: Math.max(0, scroller.scrollTop + line - scroller.clientHeight * 0.3), behavior: calm() ? "auto" : "smooth" });
+  scroller.scrollTo({ top: Math.max(0, scroller.scrollTop + line - scroller.clientHeight * 0.3), behavior: instant || calm() ? "auto" : "smooth" });
 }
 
 /**
  * Pole ma wysokość swojej treści, więc nie przewija się w środku: czyta się je razem ze stroną. Przeglądarka mierzy
- * treść tylko w polu bez ustawionej wysokości, a takie na chwilę kurczy stronę, dlatego przewinięcie obszaru wraca
- * na miejsce, zanim cokolwiek zostanie narysowane.
+ * treść tylko w polu bez ustawionej wysokości (i bez najmniejszej wysokości z arkusza), a takie na chwilę kurczy
+ * stronę, dlatego przewinięcie obszaru wraca na miejsce, zanim cokolwiek zostanie narysowane. Oddaje wysokość,
+ * jaką ma treść razem z ramką pola; `null`, gdy przeglądarka jej nie zna.
  */
-function fitHeight(area: HTMLTextAreaElement): void {
+function fitHeight(area: HTMLTextAreaElement): number | null {
   // Bez układu (testy) przeglądarka nie zna wysokości treści: pole zostaje przy wysokości z arkusza stylów.
-  if (area.scrollHeight === 0) return;
+  if (area.scrollHeight === 0) return null;
   const scroller = area.closest<HTMLElement>(SCROLLER);
   const kept = scroller?.scrollTop ?? 0;
   area.style.height = "auto";
-  area.style.height = `${area.scrollHeight + area.offsetHeight - area.clientHeight}px`;
+  area.style.minHeight = "0";
+  const height = area.scrollHeight + area.offsetHeight - area.clientHeight;
+  area.style.minHeight = "";
+  area.style.height = `${height}px`;
   if (scroller && scroller.scrollTop !== kept) scroller.scrollTop = kept;
+  return height;
 }
 
 /** Naciśnięcie myszą nie zabiera fokusu polu treści: wyjście z pola zapisuje poprawkę i potrafi przesunąć kartę spod kursora. */
@@ -93,6 +53,13 @@ const keepFocus = (event: MouseEvent) => event.preventDefault();
  * zdejmuje znacznik jednym naciśnięciem, „Popraw” daje wpisać słowo bez szukania go w tekście, a naciśnięcie
  * fragmentu prowadzi do tego miejsca w polu. Ten sam blok stoi na karcie w Zebranych i w oknie porównania z kartką
  * (`pane`): tam pasek nie przewija się razem z treścią.
+ *
+ * Te same miejsca są oznaczone w samej treści, a to, o którym mówi pasek, mocniej. Pole tekstowe nie umie niczego
+ * w sobie wyróżnić, więc oznaczenia rysuje warstwa leżąca na nim: ten sam tekst, niewidoczny, w tym samym piśmie
+ * i ramce (te same klasy co pole), a w nim widoczne tylko tła oznaczeń. Warstwa nie łapie myszy ani palca. Dwie
+ * rzeczy pilnują, żeby oznaczenie stało przy swoim słowie: ukryty odstęp pola na iPhonie jest zmierzony
+ * (`hiddenInset`), a gdy warstwa i pole mimo to wychodzą różnej wysokości, czyli łamią wiersze inaczej, warstwa
+ * znika (`fit`). Brak oznaczeń jest lepszy niż oznaczenie nie tego słowa.
  */
 export function CaptureText({
   captureId,
@@ -112,6 +79,8 @@ export function CaptureText({
   pane?: boolean;
 }) {
   const area = useRef<HTMLTextAreaElement>(null);
+  /** Tekst warstwy oznaczeń: ten sam co w polu. */
+  const marks = useRef<HTMLDivElement>(null);
   const doubts = useMemo(() => doubtsOf(text), [text]);
   const [position, setPosition] = useState(0);
   const index = Math.min(position, doubts.length - 1);
@@ -120,20 +89,37 @@ export function CaptureText({
   const [fix, setFix] = useState<{ value: string; marked: string } | null>(null);
   /** Ostatnia zmiana z paska, do cofnięcia, dopóki treść jest dokładnie tym, co po niej zostało. */
   const [undo, setUndo] = useState<{ before: string; after: string } | null>(null);
-  /** Co zrobić z polem, gdy nowa treść już w nim stoi: gdzie postawić kursor i które miejsce pokazać. */
+  /** Co zrobić z polem, gdy nowa treść już w nim stoi: gdzie postawić kursor i które miejsce (numer) pokazać. */
   const after = useRef<{ caret?: number; show?: number } | null>(null);
+
+  /** Wysokość pola do treści, a warstwa oznaczeń do pola: widoczna tylko wtedy, gdy łamie wiersze tak samo. */
+  const fit = useRef(() => {
+    const field = area.current;
+    if (!field) return;
+    const height = fitHeight(field);
+    const layer = marks.current?.parentElement;
+    if (!marks.current || !layer) return;
+    layer.style.paddingInline = `${RING + hiddenInset()}px`;
+    layer.style.visibility = height !== null && Math.abs(marks.current.offsetHeight - height) > 1 ? "hidden" : "";
+  }).current;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: wysokość i kursor liczą się po każdej zmianie treści
   useLayoutEffect(() => {
     const field = area.current;
     if (!field) return;
-    fitHeight(field);
+    fit();
     const todo = after.current;
     after.current = null;
     if (!todo) return;
     if (todo.caret !== undefined && document.activeElement === field) field.setSelectionRange(todo.caret, todo.caret);
-    if (todo.show !== undefined) showLine(field, todo.show);
+    if (todo.show !== undefined) showDoubt(field, marks.current, todo.show);
   }, [text]);
+
+  // Okno porównania otwiera się na miejscu, o którym mówi pasek: inaczej jego oznaczenie bywa poniżej ekranu.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: tylko przy otwarciu
+  useLayoutEffect(() => {
+    if (pane && area.current && current) showDoubt(area.current, marks.current, index, true);
+  }, []);
 
   // Szerokość pola zmienia łamanie wierszy (obrót telefonu, pasek boczny), a z nim wysokość treści.
   useEffect(() => {
@@ -143,23 +129,21 @@ export function CaptureText({
     const observer = new ResizeObserver(() => {
       if (field.offsetWidth === width) return;
       width = field.offsetWidth;
-      fitHeight(field);
+      fit();
     });
     observer.observe(field);
     // Pismo szeryfowe dociera po pierwszym rysowaniu i łamie wiersze inaczej niż zastępcze.
-    const refit = () => fitHeight(field);
-    document.fonts?.addEventListener?.("loadingdone", refit);
+    document.fonts?.addEventListener?.("loadingdone", fit);
     return () => {
       observer.disconnect();
-      document.fonts?.removeEventListener?.("loadingdone", refit);
+      document.fonts?.removeEventListener?.("loadingdone", fit);
     };
-  }, []);
+  }, [fit]);
 
   /** Zmiana z paska: treść, kursor za zmienionym miejscem i następne miejsce do sprawdzenia przed oczami. */
   const change = (next: { text: string; at: number }) => {
-    const left = doubtsOf(next.text);
-    const shown = left[Math.min(index, left.length - 1)];
-    after.current = { caret: next.at, ...(pane && shown ? { show: shown.from } : {}) };
+    const left = doubtsOf(next.text).length;
+    after.current = { caret: next.at, ...(pane && left > 0 ? { show: Math.min(index, left - 1) } : {}) };
     setUndo({ before: text, after: next.text });
     setFix(null);
     onText(next.text);
@@ -171,9 +155,8 @@ export function CaptureText({
     setPosition(next);
     setFix(null);
     const field = area.current;
-    const target = doubts[next];
     // Na karcie strona zostaje w miejscu: pasek stoi nad polem i przewinięcie do dalekiego wiersza zabrałoby go spod palca.
-    if (pane && field && target) showLine(field, target.from);
+    if (pane && field) showDoubt(field, marks.current, next);
   };
 
   /** Miejsce w samym tekście: zaznaczone razem ze słowem, więc pisanie od razu je zastępuje. */
@@ -182,7 +165,18 @@ export function CaptureText({
     if (!field) return;
     field.focus();
     field.setSelectionRange(doubt.start, doubt.to);
-    showLine(field, doubt.from);
+    showDoubt(field, marks.current, doubts.indexOf(doubt));
+  };
+
+  /** Kursor postawiony w oznaczonym miejscu wybiera je w pasku: autor wskazuje miejsce w tekście albo w pasku, jak mu wygodniej. */
+  const follow = () => {
+    const field = area.current;
+    if (!field || document.activeElement !== field) return;
+    const at = field.selectionStart;
+    const found = doubts.findIndex((doubt) => doubt.start <= at && at <= doubt.to);
+    if (found < 0 || found === index) return;
+    setPosition(found);
+    setFix(null);
   };
 
   const confirm = (event: FormEvent) => {
@@ -192,6 +186,25 @@ export function CaptureText({
     if (text.slice(current.start, current.to) !== fix.marked) return setFix(null);
     change(replaceDoubt(text, current, fix.value));
   };
+
+  /** Treść pola pocięta na zwykły tekst i oznaczone miejsca; znak na końcu trzyma ostatni, pusty wiersz. */
+  const marked = useMemo(() => {
+    const parts: ReactNode[] = [];
+    let at = 0;
+    doubts.forEach((doubt, place) => {
+      const from = Math.max(doubt.start, at);
+      if (from > at) parts.push(text.slice(at, from));
+      parts.push(
+        // biome-ignore lint/suspicious/noArrayIndexKey: miejsca nie mają innej tożsamości niż kolejność w tekście
+        <mark key={place} className="doubt-mark" data-doubt={place} data-current={place === index ? "" : undefined}>
+          {text.slice(from, doubt.to)}
+        </mark>,
+      );
+      at = doubt.to;
+    });
+    parts.push(`${text.slice(at)}\u200b`);
+    return parts;
+  }, [text, doubts, index]);
 
   const undone = undo !== null && undo.after === text;
   const hasWord = current !== undefined && current.start < current.from;
@@ -296,19 +309,32 @@ export function CaptureText({
       </div>
     ) : null;
 
+  /** Pismo i ramka pola. Warstwa oznaczeń nosi te same klasy, więc łamie wiersze w tych samych miejscach. */
+  const shape = pane ? "prose-text block w-full" : "field prose-text block py-2";
   const field = (
-    <textarea
-      ref={area}
-      // Puste pole zostawia miejsce na podpowiedź w trzech wierszach; pole z treścią ma dokładnie jej wysokość.
-      className={pane ? "prose-text block min-h-24 w-full resize-none overflow-hidden bg-transparent outline-none placeholder:text-ink-3" : `field prose-text block resize-none overflow-hidden py-2 ${text ? "" : "min-h-28"}`}
-      value={text}
-      onChange={(event) => onText(event.target.value)}
-      onBlur={onLeave}
-      lang="pl"
-      placeholder={placeholder}
-      aria-label="Treść zapisku"
-      data-capture-text={captureId}
-    />
+    <div className="relative">
+      <textarea
+        ref={area}
+        // Jeden wiersz to najmniejsza wysokość, jaką przeglądarka poda dla treści; miejsce na podpowiedź w pustym polu dają klasy.
+        rows={1}
+        className={`${shape} resize-none overflow-hidden ${pane ? "min-h-24 bg-transparent outline-none placeholder:text-ink-3" : text ? "" : "min-h-28"}`}
+        value={text}
+        onChange={(event) => onText(event.target.value)}
+        onSelect={follow}
+        onBlur={onLeave}
+        lang="pl"
+        placeholder={placeholder}
+        aria-label="Treść zapisku"
+        data-capture-text={captureId}
+      />
+      {doubts.length > 0 && (
+        <div className="pointer-events-none absolute overflow-hidden" style={{ inset: -RING, padding: RING }} aria-hidden data-capture-marks>
+          <div ref={marks} className={`${shape} doubt-layer`} lang="pl">
+            {marked}
+          </div>
+        </div>
+      )}
+    </div>
   );
 
   if (!pane)

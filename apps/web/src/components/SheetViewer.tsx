@@ -1,8 +1,9 @@
-import { ChevronLeft, ChevronRight, ExternalLink, Minus, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, Minus, Plus, RotateCcw, RotateCw } from "lucide-react";
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { BlobRef } from "@skryba/core";
 import { Button } from "@/components/ui/button";
-import { LoadFailure, useBlobUrl, useLoadFailure } from "./media.tsx";
+import { turnLabel, useTurn } from "../lib/turns.ts";
+import { LoadFailure, TurnedImage, useBlobUrl, useLoadFailure } from "./media.tsx";
 
 /** Powiększenie liczy się od szerokości ramki: 1 to kartka na całą szerokość. */
 const MIN_ZOOM = 0.5;
@@ -30,12 +31,16 @@ const span = (a: Touch, b: Touch) => Math.hypot(a.clientX - b.clientX, a.clientY
  * palcem albo kursorem został na miejscu (`anchor`). Dwa palce powiększają przez zdarzenia dotyku; `touch-action`
  * zostawia przeglądarce przesuwanie, a zabiera jej powiększanie całej strony. Kto nie ma dwóch palców ani kółka
  * z Ctrl, ma przyciski, klawisze + i - oraz podwójne naciśnięcie.
+ *
+ * Kartkę sfotografowaną bokiem autor obraca o ćwierć obrotu (przyciski, klawisze R i Shift + R); obrót pamięta
+ * urządzenie (`lib/turns.ts`), a powiększenie dalej liczy się od szerokości tego, co widać.
  */
 export function SheetViewer({ blobs, index, onIndex }: { blobs: BlobRef[]; index: number; onIndex(index: number): void }) {
   const shown = Math.min(Math.max(index, 0), blobs.length - 1);
   const blob = blobs[shown] as BlobRef;
   const url = useBlobUrl(blob);
   const load = useLoadFailure(url);
+  const [turn, turnBy] = useTurn(blob.sha);
   const stage = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(1);
   /** Powiększenie znane od razu, także między dwoma zdarzeniami tego samego gestu. */
@@ -69,10 +74,11 @@ export function SheetViewer({ blobs, index, onIndex }: { blobs: BlobRef[]; index
   }, [zoom]);
 
   // Następna kartka zaczyna się od góry; powiększenie zostaje, bo kartki jednego notesu są tej samej wielkości.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: liczy się zmiana kartki
+  // Obrócona też: to, co było pod kursorem, leży po obrocie gdzie indziej.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: liczy się zmiana kartki i jej obrót
   useEffect(() => {
     stage.current?.scrollTo?.(0, 0);
-  }, [blob.sha]);
+  }, [blob.sha, turn]);
 
   // Kółko z Ctrl (i szczypanie na gładziku, które przeglądarka podaje tak samo) oraz dwa palce na ekranie.
   // Oba muszą umieć zatrzymać domyślne działanie przeglądarki, a React zakłada te zdarzenia jako bierne.
@@ -166,6 +172,8 @@ export function SheetViewer({ blobs, index, onIndex }: { blobs: BlobRef[]; index
     if (event.key === "+" || event.key === "=") zoomTo(zoomNow.current * STEP);
     else if (event.key === "-") zoomTo(zoomNow.current / STEP);
     else if (event.key === "0") zoomTo(1);
+    else if (event.key === "r") turnBy(1);
+    else if (event.key === "R") turnBy(-1);
     else return;
     event.preventDefault();
   };
@@ -173,6 +181,7 @@ export function SheetViewer({ blobs, index, onIndex }: { blobs: BlobRef[]; index
   const total = blobs.length;
   const label = total > 1 ? `Kartka ${shown + 1} z ${total}` : "Kartka";
   const percent = `${Math.round(zoom * 100)}%`;
+  const turned = turnLabel(turn);
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-muted" data-sheet-viewer>
@@ -181,7 +190,7 @@ export function SheetViewer({ blobs, index, onIndex }: { blobs: BlobRef[]; index
         ref={stage}
         tabIndex={0}
         role="group"
-        aria-label={`${label}, powiększenie ${percent}`}
+        aria-label={`${label}, powiększenie ${percent}${turned ? `, ${turned}` : ""}`}
         className={`min-h-0 flex-1 touch-pan-x touch-pan-y overflow-auto overscroll-contain outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset ${url && !load.failed ? "cursor-grab active:cursor-grabbing" : ""}`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -200,18 +209,18 @@ export function SheetViewer({ blobs, index, onIndex }: { blobs: BlobRef[]; index
             <LoadFailure what="kartki" onRetry={load.retry} className="bg-card" />
           </div>
         ) : (
-          <img src={url} alt={label} draggable={false} className="mx-auto block max-w-none select-none" style={{ width: `${zoom * 100}%` }} onError={load.fail} />
+          <TurnedImage src={url} alt={label} turn={turn} draggable={false} className="mx-auto select-none" style={{ width: `${zoom * 100}%` }} onError={load.fail} />
         )}
       </div>
       {/* Przyciski leżą na kartce, a nie pod nią: na telefonie kartka ma i tak niewiele ponad jedną trzecią ekranu. */}
       {/* Na szerokim ekranie stoją dalej od krawędzi, żeby nie zasłaniały pasków przewijania ramki. */}
       <div className="pointer-events-none absolute inset-x-2 bottom-2 flex items-end justify-between gap-2 md:inset-x-5 md:bottom-5">
         {total > 1 ? (
-          <div className="pointer-events-auto flex items-center rounded-lg border bg-popover/95 shadow-sm">
+          <div className="pointer-events-auto flex shrink-0 items-center rounded-lg border bg-popover/95 shadow-sm">
             <Button variant="ghost" size="icon-sm" disabled={shown === 0} onClick={() => onIndex(shown - 1)} aria-label="Poprzednia kartka">
               <ChevronLeft />
             </Button>
-            <span className="px-1 text-xs font-medium tabular-nums" aria-live="polite">
+            <span className="px-1 text-xs font-medium whitespace-nowrap tabular-nums" aria-live="polite">
               {shown + 1} z {total}
             </span>
             <Button variant="ghost" size="icon-sm" disabled={shown === total - 1} onClick={() => onIndex(shown + 1)} aria-label="Następna kartka">
@@ -221,7 +230,7 @@ export function SheetViewer({ blobs, index, onIndex }: { blobs: BlobRef[]; index
         ) : (
           <span />
         )}
-        <div className="pointer-events-auto flex items-center rounded-lg border bg-popover/95 shadow-sm">
+        <div className="pointer-events-auto flex shrink-0 items-center rounded-lg border bg-popover/95 shadow-sm">
           <Button variant="ghost" size="icon-sm" disabled={zoom <= MIN_ZOOM} onClick={() => zoomTo(zoomNow.current / STEP)} aria-label="Pomniejsz kartkę">
             <Minus />
           </Button>
@@ -231,8 +240,16 @@ export function SheetViewer({ blobs, index, onIndex }: { blobs: BlobRef[]; index
           <Button variant="ghost" size="icon-sm" disabled={zoom >= MAX_ZOOM} onClick={() => zoomTo(zoomNow.current * STEP)} aria-label="Powiększ kartkę">
             <Plus />
           </Button>
+          {/* Obok przełączania kartek pasek mieści oba obroty dopiero od 368 px; węziej zostaje jeden, a trzy naciśnięcia
+              w prawo to jedno w lewo. Poniżej 340 px ustępuje też odnośnik do nowej karty. */}
+          <Button variant="ghost" size="icon-sm" className="max-[368px]:hidden" onClick={() => turnBy(-1)} aria-label="Obróć kartkę w lewo" title="Obróć w lewo (Shift + R)">
+            <RotateCcw />
+          </Button>
+          <Button variant="ghost" size="icon-sm" onClick={() => turnBy(1)} aria-label="Obróć kartkę w prawo" title="Obróć w prawo (R)">
+            <RotateCw />
+          </Button>
           {url && !load.failed && (
-            <Button variant="ghost" size="icon-sm" asChild>
+            <Button variant="ghost" size="icon-sm" className="max-[340px]:hidden" asChild>
               <a href={url} target="_blank" rel="noreferrer" aria-label="Otwórz kartkę w nowej karcie" title="Otwórz w nowej karcie">
                 <ExternalLink />
               </a>

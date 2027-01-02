@@ -1,10 +1,11 @@
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp, RotateCw } from "lucide-react";
 import { type RefObject, useEffect, useState } from "react";
 import { type BlobRef, type WorkSource, doubtsOf } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { formatDay, plural, pluralForm } from "../lib/history.ts";
+import { useTurn } from "../lib/turns.ts";
 import type { EditorHandle } from "./Editor.tsx";
-import { LoadFailure, Sound, useBlobUrl, useLoadFailure } from "./media.tsx";
+import { LoadFailure, Sound, TurnedImage, useBlobUrl, useLoadFailure } from "./media.tsx";
 import { Hint, Panel } from "./ui.tsx";
 
 /** Po tylu milisekundach bez pisania panel przelicza miejsca do sprawdzenia. */
@@ -30,10 +31,14 @@ export function nextDoubt(found: [number, number][], at: { from: number; to: num
   return found.findLast(([from, to]) => (exact ? to <= at.from : from < at.from)) ?? found[found.length - 1];
 }
 
-/** Kartka w szerokości panelu; dotknięcie otwiera ją w pełnej wielkości. */
+/**
+ * Kartka w szerokości panelu; dotknięcie otwiera ją w pełnej wielkości. Stoi tak, jak autor obrócił ją na tym
+ * urządzeniu (`lib/turns.ts`), i tu też daje się obrócić: zdjęcie zeszytu leżącego bokiem czyta się dopiero wtedy.
+ */
 function Sheet({ blob, index, total }: { blob: BlobRef; index: number; total: number }) {
   const url = useBlobUrl(blob);
   const load = useLoadFailure(url);
+  const [turn, turnBy] = useTurn(blob.sha);
   const label = total > 1 ? `Kartka ${index + 1} z ${total}` : "Kartka";
   if (!url) return <div className="mx-auto aspect-[3/4] w-full max-w-xl rounded-lg bg-muted" role="img" aria-label={`${label}: wczytuję`} />;
   if (load.failed)
@@ -46,9 +51,14 @@ function Sheet({ blob, index, total }: { blob: BlobRef; index: number; total: nu
   return (
     <figure className="mx-auto flex w-full max-w-xl flex-col gap-1">
       <a href={url} target="_blank" rel="noreferrer" title="Otwórz w pełnej wielkości">
-        <img src={url} alt={label} loading="lazy" className="w-full rounded-lg border bg-muted" onError={load.fail} />
+        <TurnedImage src={url} alt={label} turn={turn} loading="lazy" className="w-full rounded-lg border bg-muted" onError={load.fail} />
       </a>
-      {total > 1 && <figcaption className="text-center text-xs text-muted-foreground">{label}</figcaption>}
+      <figcaption className="flex items-center justify-center gap-1 text-xs text-muted-foreground">
+        {total > 1 && <span>{label}</span>}
+        <Button variant="ghost" size="icon-sm" onClick={() => turnBy(1)} aria-label={total > 1 ? `Obróć kartkę ${index + 1} w prawo` : "Obróć kartkę w prawo"} title="Obróć w prawo">
+          <RotateCw />
+        </Button>
+      </figcaption>
     </figure>
   );
 }

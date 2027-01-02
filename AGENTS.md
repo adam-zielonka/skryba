@@ -236,10 +236,21 @@ Interfejs i komunikaty są po polsku.
   „Popraw” albo „Wpisz” z polem w samym pasku, „Usuń znacznik”, strzałki i jedno „Cofnij”, które żyje, dopóki treść
   jest znak w znak tym, co zostawiła zmiana z paska. Zmiana z paska to zwykła zmiana treści karty (`onText`), więc
   zapisuje ją ten sam autozapis `capture.text-set`. Poprawka otwarta w pasku pamięta fragment, którego dotyczy
-  (`fix.marked`), i przepada, gdy treść zmieni się pod nią (doszło przepisanie). Wyróżnień w samym polu celowo nie
-  ma: warstwa rysowana pod polem tekstowym rozjeżdża się z nim na iPhonie, który ma w polu własny, niewidoczny
-  odstęp, a CodeMirror w każdej karcie to za dużo. Miejsce w tekście pokazuje zaznaczenie w polu (naciśnięcie
-  fragmentu w pasku), razem ze słowem, więc pisanie od razu je zastępuje.
+  (`fix.marked`), i przepada, gdy treść zmieni się pod nią (doszło przepisanie). Naciśnięcie fragmentu w pasku
+  zaznacza miejsce w polu razem ze słowem, więc pisanie od razu je zastępuje.
+- Te same miejsca są oznaczone w samej treści (`.doubt-mark`), a to, o którym mówi pasek, mocniej (`data-current`);
+  kursor postawiony w oznaczonym słowie wybiera je w pasku (`follow`). Pole tekstowe nie umie niczego w sobie
+  wyróżnić, a CodeMirror w każdej karcie to za dużo, więc oznaczenia rysuje warstwa leżąca na polu
+  (`data-capture-marks`): ten sam tekst niewidocznym pismem, z tymi samymi klasami pisma i ramki co pole (`shape`),
+  bez łapania myszy i palca. Oznaczenie nie ma odstępów ani ramki, tylko tło i cień, bo inaczej przesunęłoby słowa
+  względem pola. Dwie rzeczy pilnują, żeby stało przy swoim słowie: iPhone ma w polu tekstowym własny, ukryty odstęp
+  po bokach, więc mierzy go `hiddenInset` (`lib/area-inset.ts`: dwa słowa w polu i w zwykłym elemencie, różnica
+  najmniejszej szerokości jednego wiersza), zamiast zgadywać z nazwy przeglądarki; a gdy warstwa i pole mimo to
+  wychodzą różnej wysokości, czyli łamią wiersze inaczej, warstwa znika (`fit`): brak oznaczeń jest lepszy niż
+  oznaczenie nie tego słowa. Wysokość treści pola mierzy się do tego bez jego najmniejszej wysokości i przy `rows={1}`.
+  W Chromium pole i warstwa dają ten sam obraz piksel w piksel; na iPhonie nikt tego nie zmierzył. Okno porównania
+  otwiera się przewinięte do miejsca z paska, a strzałki paska przewijają do następnego (`showDoubt`, położenie
+  z oznaczenia w warstwie); na karcie strona zostaje w miejscu, bo pasek stoi nad polem.
 - „Porównaj z kartką” (`components/CaptureCompare.tsx`, `components/SheetViewer.tsx`) to okno na cały ekran: kartka
   obok treści, na telefonie nad nią, z tym samym polem i paskiem co karta (`CaptureText` z `pane`; pasek nie
   przewija się tam razem z treścią). Okno nie ma własnej kopii treści: stan trzyma karta, więc autozapis
@@ -249,7 +260,16 @@ Interfejs i komunikaty są po polsku.
   karcie” został w oknie). Powiększenie to szerokość obrazu w procentach ramki, a przesuwanie to zwykłe przewijanie
   ramki; po zmianie powiększenia punkt pod palcem albo kursorem zostaje na miejscu (`anchor`). Dwa palce obsługuje
   ramka (`touchmove` bez `passive`, `touch-action: pan-x pan-y`), więc nie powiększa się cała strona; są też
-  podwójne naciśnięcie, Ctrl + kółko, ciągnięcie myszą, przyciski i klawisze + − 0. Wysokość kartki na telefonie
+  podwójne naciśnięcie, Ctrl + kółko, ciągnięcie myszą, przyciski i klawisze + − 0. Kartkę sfotografowaną bokiem
+  autor obraca o ćwierć obrotu (przyciski, klawisze R i Shift + R). Obrót pamięta urządzenie pod skrótem pliku
+  (`lib/turns.ts`, `skryba.sheet.turns`, najwyżej `TURNS_LIMIT` kartek): nie jest zdarzeniem i plik na serwerze
+  zostaje, jaki był, a do modelu przy „Przepisz ponownie” idzie nieobrócony. Obraca sam styl (`TurnedImage`
+  w `components/media.tsx`): przy ćwierci obrotu obraz stoi w ramce o odwróconych proporcjach, znanych dopiero po
+  wczytaniu, i do tej chwili jest niewidoczny; w stałej ramce miniatury (`box`) wypełnia ją z zamienionymi bokami.
+  Ten sam obrót mają miniatura na karcie i kartka w panelu „Źródło”, który też daje ją obrócić. Powiększenie
+  i obrót niesie ramka kartki (`data-turn`), nie sam obraz. Pasek na kartce mieści obok przełączania kartek oba
+  obroty dopiero od 368 px; węziej zostaje jeden, a poniżej 340 px ustępuje też odnośnik „w nowej karcie”. Nowy
+  przycisk w tym pasku to pomiar z zapiskiem o kilku kartkach na 320 px. Wysokość kartki na telefonie
   (`clamp(10rem,36dvh,22rem)`) jest dobrana tak, żeby nagłówek, kartka i pole poprawki mieściły się nad klawiaturą
   iPhone'a bez śledzenia `visualViewport`: zmieniając ją, zmierz profil `keyboard`. Esc w polu poprawki porzuca
   poprawkę, a okno zostaje (`data-doubt-fix`); zamknięcie okna zapisuje treść. Wersja pokazowa ma do tego zapisek

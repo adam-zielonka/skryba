@@ -13,12 +13,13 @@ import { formatDay, formatRelative, formatShortDate, plural, pluralForm } from "
 import { localStamp } from "../lib/media.ts";
 import { KIND_META } from "../lib/meta.ts";
 import { go } from "../lib/router.ts";
+import { useTurn } from "../lib/turns.ts";
 import { useShell } from "../shell/context.ts";
 import { sync, useSync } from "../sync.ts";
 import { Page, PageHeader } from "./bits.tsx";
 import { CaptureCompare } from "./CaptureCompare.tsx";
 import { CaptureText } from "./CaptureText.tsx";
-import { Sound, useBlobUrl, useLoadFailure } from "./media.tsx";
+import { Sound, TurnedImage, useBlobUrl, useLoadFailure } from "./media.tsx";
 import { KINDS, type Selection, useSelection } from "./shelf.tsx";
 import { Chip, ErrorNote, Hint, Modal, Spinner } from "./ui.tsx";
 
@@ -29,6 +30,7 @@ import { Chip, ErrorNote, Hint, Modal, Spinner } from "./ui.tsx";
 function Photo({ blob, index, total, onOpen }: { blob: BlobRef; index: number; total: number; onOpen(): void }) {
   const url = useBlobUrl(blob);
   const load = useLoadFailure(url);
+  const [turn] = useTurn(blob.sha);
   if (!url) return <div className="aspect-[3/4] w-24 shrink-0 rounded-lg bg-paper-3" />;
   // Zdjęcie leży na serwerze: bez połączenia miniatura mówi, że się nie wczytała, i daje się ponowić.
   // Naciśnięcie myszą nie zabiera fokusu polu zapisku, tak jak pozostałe przyciski karty.
@@ -54,7 +56,8 @@ function Photo({ blob, index, total, onOpen }: { blob: BlobRef; index: number; t
       aria-label={`Kartka ${index + 1}${total > 1 ? ` z ${total}` : ""}: porównaj z tekstem`}
       title="Porównaj z tekstem"
     >
-      <img src={url} alt={`Kartka ${index + 1}`} loading="lazy" className="aspect-[3/4] w-24 rounded-lg border border-line object-cover" onError={load.fail} />
+      {/* Kartka obrócona w oknie porównania jest tak samo obrócona na miniaturze. */}
+      <TurnedImage src={url} alt={`Kartka ${index + 1}`} turn={turn} box={3 / 4} loading="lazy" className="aspect-[3/4] w-24 rounded-lg border border-line" onError={load.fail} />
     </button>
   );
 }

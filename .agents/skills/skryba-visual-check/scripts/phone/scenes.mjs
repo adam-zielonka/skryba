@@ -330,10 +330,30 @@ await scene("zebrane-do-sprawdzenia", "#/zebrane", async (s) => {
 
 // Okno porównania: kartka nad treścią. Dwa palce powiększają kartkę, a nie stronę; pole poprawki stoi pod kartką.
 await scene("zebrane-porownaj", "#/zebrane", async (s) => {
-  const zoom = () => s.page.evaluate(() => document.querySelector("[data-sheet-stage] img")?.style.width ?? "");
+  // Powiększenie i obrót niesie ramka kartki, nie sam obraz.
+  const frame = () => s.page.evaluate(() => {
+    const box = document.querySelector("[data-sheet-stage] [data-turn]");
+    return { zoom: box?.style.width ?? "", turn: box?.dataset.turn ?? "", wide: box ? box.offsetWidth > box.offsetHeight : null };
+  });
+  const zoom = async () => (await frame()).zoom;
   await s.tap("button", "Porównaj z kartką");
   await s.page.waitForSelector("[data-sheet-stage] img", { timeout: 6000 });
+  // Miejsce, o którym mówi pasek, jest oznaczone w treści mocniej niż pozostałe, a warstwa oznaczeń łamie wiersze jak pole.
+  const marks = await s.page.evaluate(() => {
+    const layer = document.querySelector("[data-capture-compare] [data-capture-marks]");
+    return { all: layer?.querySelectorAll("mark").length ?? 0, current: layer?.querySelector("mark[data-current]")?.textContent ?? "", shown: layer ? getComputedStyle(layer).visibility : "" };
+  });
+  if (marks.all < 2 || !marks.current || marks.shown !== "visible") throw new Error(`oznaczenia w treści: ${JSON.stringify(marks)}`);
   await s.check("kartka nad treścią");
+  // Kartka stoi pionowo; po obrocie w prawo leży, a ramka zamienia boki, zamiast ucinać obraz.
+  await s.tap("button", "Obróć kartkę w prawo");
+  await settle(s.page, 300);
+  const turned = await frame();
+  if (turned.turn !== "1" || turned.wide !== true) throw new Error(`kartka nie obróciła się: ${JSON.stringify(turned)}`);
+  await s.check("kartka obrócona");
+  for (let i = 0; i < 3; i++) await s.tap("button", "Obróć kartkę w prawo");
+  await settle(s.page, 300);
+  if ((await frame()).turn !== "0") throw new Error("cztery obroty nie wróciły do początku");
   const box = await s.page.locator("[data-sheet-stage]").boundingBox();
   const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   const cdp = await s.page.context().newCDPSession(s.page);

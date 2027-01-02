@@ -369,6 +369,12 @@ test("panel „Źródło” pokazuje kartki, z których powstał tekst, i prowad
   ]);
   expect(panel().textContent).toContain("2 kartki");
   expect(panel().querySelector('[data-testid="doubts"]')?.textContent).toContain("2 miejsca do sprawdzenia");
+  // Kartka sfotografowana bokiem daje się obrócić także tutaj; obrót pamięta urządzenie pod skrótem pliku.
+  const turns = () => [...panel().querySelectorAll<HTMLElement>("[data-turn]")].map((frame) => frame.dataset.turn);
+  expect(turns()).toEqual(["0", "0"]);
+  await click(button("Obróć kartkę 2 w prawo", panel()));
+  expect(turns()).toEqual(["0", "1"]);
+  expect(Object.keys(JSON.parse(localStorage.getItem("skryba.sheet.turns") ?? "{}"))).toEqual([SHA_B]);
 
   const picked = () => {
     const range = view()?.state.selection.main;

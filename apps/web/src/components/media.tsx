@@ -1,7 +1,8 @@
 import { RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type CSSProperties, type ImgHTMLAttributes, useEffect, useState } from "react";
 import type { BlobRef } from "@skryba/core";
 import { Button } from "@/components/ui/button";
+import type { Turn } from "../lib/turns.ts";
 import { sync } from "../sync.ts";
 
 /** Adres pliku zapisku: najpierw kopia czekająca na tym urządzeniu, potem serwer. */
@@ -50,6 +51,54 @@ export function LoadFailure({ what, onRetry, className = "" }: { what: "kartki" 
         <RefreshCw data-icon="inline-start" /> Spróbuj ponownie
       </Button>
     </div>
+  );
+}
+
+/**
+ * Obraz kartki obrócony tak, jak autor go ustawił (`lib/turns.ts`). Obraca go sam styl, plik zostaje ten sam.
+ * Pół obrotu niczego nie przestawia. Przy ćwierci obrotu obraz zajmuje miejsce o odwróconych proporcjach,
+ * więc stoi w ramce, która je ma: z `box` w stałej ramce o podanych proporcjach (miniatura, obraz ją wypełnia),
+ * a bez niego w ramce o proporcjach samego obrazu, znanych dopiero po wczytaniu. Do tej chwili obraz obrócony
+ * o ćwierć jest niewidoczny, żeby nie mignął bokiem.
+ */
+export function TurnedImage({
+  turn,
+  box,
+  className = "",
+  style,
+  src,
+  alt,
+  loading,
+  draggable,
+  onError,
+}: {
+  turn: Turn;
+  /** Proporcje stałej ramki, szerokość do wysokości. */
+  box?: number;
+  className?: string;
+  style?: CSSProperties;
+  src: string;
+  alt: string;
+} & Pick<ImgHTMLAttributes<HTMLImageElement>, "loading" | "draggable" | "onError">) {
+  const [size, setSize] = useState<{ src: string; width: number; height: number } | null>(null);
+  const known = size && size.src === src && size.width > 0 && size.height > 0 ? size : null;
+  const sideways = turn % 2 === 1;
+  const spin = turn === 0 ? "" : `rotate(${turn * 90}deg)`;
+  let frame: CSSProperties = {};
+  let picture: CSSProperties;
+  if (box !== undefined) {
+    // Obraz obrócony o ćwierć ma w ramce zamienione boki: dopiero wtedy po obrocie wypełnia ją całą.
+    picture = { position: "absolute", left: "50%", top: "50%", width: sideways ? `${100 / box}%` : "100%", height: sideways ? `${100 * box}%` : "100%", maxWidth: "none", objectFit: "cover", transform: `translate(-50%, -50%) ${spin}`.trim() };
+  } else if (sideways && known) {
+    frame = { aspectRatio: `${known.height} / ${known.width}` };
+    picture = { position: "absolute", left: "50%", top: "50%", width: `${(known.width / known.height) * 100}%`, height: "auto", maxWidth: "none", transform: `translate(-50%, -50%) ${spin}` };
+  } else {
+    picture = { display: "block", width: "100%", height: "auto", maxWidth: "none", ...(sideways ? { opacity: 0 } : spin ? { transform: spin } : {}) };
+  }
+  return (
+    <span className={`relative block overflow-hidden ${className}`} style={{ ...style, ...frame }} data-turn={turn}>
+      <img src={src} alt={alt} loading={loading} draggable={draggable} style={picture} onError={onError} onLoad={(event) => setSize({ src, width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} />
+    </span>
   );
 }
 

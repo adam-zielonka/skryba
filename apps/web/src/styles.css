@@ -690,6 +690,34 @@
   border-radius: 2px;
 }
 
+/* Miejsca do sprawdzenia oznaczone w treści zapisku (`components/CaptureText.tsx`). Warstwa leży na polu tekstowym
+   i powtarza jego tekst niewidocznym pismem: widać z niej tylko tła oznaczeń, przez które prześwituje tekst pola.
+   Oznaczenie nie może mieć odstępów ani ramki, bo przesunęłoby słowa względem tych w polu. */
+.doubt-layer {
+  min-height: 0;
+  border-color: transparent;
+  background: transparent;
+  color: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.doubt-mark {
+  color: transparent;
+  background: color-mix(in srgb, var(--warn) 15%, transparent);
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--warn) 55%, transparent);
+  border-radius: 2px;
+}
+/* To, o którym mówi pasek nad polem: mocniejsze tło z obwódką, nie sam inny kolor. */
+.doubt-mark[data-current] {
+  background: color-mix(in srgb, var(--warn) 34%, transparent);
+  box-shadow:
+    inset 0 -2px 0 var(--warn),
+    0 0 0 2px color-mix(in srgb, var(--warn) 34%, transparent);
+}
+
 /* Trafienia wyszukiwania: w edytorze i na liście wyników */
 .cm-hit,
 mark.hit {
