@@ -508,10 +508,9 @@ test("korekta: przyjęta poprawka zmienia tekst i tworzy wersję oznaczoną jako
 
 test("zapisek z Zebranych staje się nowym tekstem w wybranym zbiorze", async () => {
   await visit("#/zebrane");
-  await until(() => host.querySelector("textarea") !== null, "zebrane");
-  expect(host.querySelector<HTMLTextAreaElement>("textarea")?.value).toContain("Najtrudniej jest zgasić światło");
-  const card = host.querySelector("article");
-  expect(card).not.toBeNull();
+  await until(() => host.querySelector('[data-capture="c1"] textarea') !== null, "zebrane");
+  const card = host.querySelector('[data-capture="c1"]');
+  expect(card?.querySelector("textarea")?.value).toContain("Najtrudniej jest zgasić światło");
   await click(button("Nowy tekst", card as Element));
   await click(button("Utwórz tekst", card as Element));
   await until(() => location.hash.startsWith("#/w/"), "przejście do nowego utworu");
@@ -526,7 +525,7 @@ test("zdjęcie kartki: propozycja zbioru i tytułu, data z kartki, odłożenie j
   await act(async () => {
     sync.dispatch("capture.added", { captureId: "foto", kind: "photo", text: "", blobs: [] });
   });
-  const hint = () => host.querySelector('[data-testid="capture-suggestion"]');
+  const hint = () => host.querySelector('[data-capture="foto"] [data-testid="capture-suggestion"]');
   await until(() => hint() !== null, "propozycja dla zapisku");
   expect(hint()?.textContent).toContain("Pasuje do: Pomysły (teczka) jako „Schody w latarni”");
   expect(hint()?.textContent).toMatch(/Na kartce: \d{1,2} \S+ \d{4}, 21:40\./);

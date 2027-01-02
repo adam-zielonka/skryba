@@ -218,6 +218,42 @@ Interfejs i komunikaty są po polsku.
 - Karta zapisku zapisuje treść przy wyjściu z pola, a zapis zmienia jej układ (znika komunikat o nieudanym
   przepisaniu). Przyciski karty nie zabierają więc polu fokusu przy naciśnięciu myszą (`keepFocus`
   w `components/Inbox.tsx`): inaczej przesuwają się między naciśnięciem a puszczeniem i kliknięcie przepada.
+  Na telefonie nagłówek karty i jej działania mieszczą się każde w jednym wierszu: „Przepisz ponownie” i „Odrzuć”
+  są tam samą ikoną, „Dopisz do tekstu” ma krótki napis, a „Odłóż do: …” stoi w ramce propozycji, której dotyczy.
+  Pełną nazwę niesie `aria-label`, więc testy i sceny szukają tych przycisków po nazwie. Odtwarzacz nagrania
+  trzyma się góry ekranu (`sticky`), dopóki widać kartę: długą treść da się czytać i słuchać jej naraz.
+- Miejsca do sprawdzenia (`packages/core/src/doubts.ts`). Przepisujący kartki stawia `[?]` zaraz po słowie, którego
+  nie jest pewien, a `[nieczytelne]` tam, gdzie nie odczytał nic (polecenie w `transcribePhotos`); kto zmienia te
+  znaki w poleceniu, zmienia `DOUBT_WORD` i `DOUBT_GAP`. `doubtsOf` oddaje je razem ze słowem, którego dotyczą
+  (`start`; łącznik i apostrof należą do słowa tylko między jego częściami), `acceptDoubt` zdejmuje sam znacznik,
+  `replaceDoubt` zastępuje słowo razem z nim, a oba zabierają przy tym jeden sąsiedni odstęp (`cut`), żeby nie
+  zostało „więcej , niż”. Z tego samego miejsca czyta panel „Źródło” (`nextDoubt`). Wszystko tam jest liniowe:
+  liczy się przy każdym znaku wpisanym w zapisku.
+- Treść zapisku w Zebranych (`components/CaptureText.tsx`) to zwykłe pole tekstowe o wysokości swojej treści
+  (`fitHeight`): czyta się je razem ze stroną, bez przewijania w środku. Wysokość liczy się po każdej zmianie treści,
+  po zmianie szerokości pola i po wczytaniu pisma; jsdom nie zna wysokości treści, więc tam pole zostaje przy
+  wysokości z arkusza. Nad polem stoi pasek miejsc do sprawdzenia: fragment zdania z oznaczonym słowem, „Zgadza się”,
+  „Popraw” albo „Wpisz” z polem w samym pasku, „Usuń znacznik”, strzałki i jedno „Cofnij”, które żyje, dopóki treść
+  jest znak w znak tym, co zostawiła zmiana z paska. Zmiana z paska to zwykła zmiana treści karty (`onText`), więc
+  zapisuje ją ten sam autozapis `capture.text-set`. Poprawka otwarta w pasku pamięta fragment, którego dotyczy
+  (`fix.marked`), i przepada, gdy treść zmieni się pod nią (doszło przepisanie). Wyróżnień w samym polu celowo nie
+  ma: warstwa rysowana pod polem tekstowym rozjeżdża się z nim na iPhonie, który ma w polu własny, niewidoczny
+  odstęp, a CodeMirror w każdej karcie to za dużo. Miejsce w tekście pokazuje zaznaczenie w polu (naciśnięcie
+  fragmentu w pasku), razem ze słowem, więc pisanie od razu je zastępuje.
+- „Porównaj z kartką” (`components/CaptureCompare.tsx`, `components/SheetViewer.tsx`) to okno na cały ekran: kartka
+  obok treści, na telefonie nad nią, z tym samym polem i paskiem co karta (`CaptureText` z `pane`; pasek nie
+  przewija się tam razem z treścią). Okno nie ma własnej kopii treści: stan trzyma karta, więc autozapis
+  i przepisanie, które dochodzi w trakcie (`joinBelow`), działają w nim bez drugiej drogi; karta szuka pola z kursorem
+  po `data-capture-text`, bo pole jest raz na karcie, raz w oknie. Miniatura kartki otwiera to okno, a nie nową
+  kartę przeglądarki, która w aplikacji zainstalowanej na telefonie wyprowadzała autora z aplikacji (odnośnik „w nowej
+  karcie” został w oknie). Powiększenie to szerokość obrazu w procentach ramki, a przesuwanie to zwykłe przewijanie
+  ramki; po zmianie powiększenia punkt pod palcem albo kursorem zostaje na miejscu (`anchor`). Dwa palce obsługuje
+  ramka (`touchmove` bez `passive`, `touch-action: pan-x pan-y`), więc nie powiększa się cała strona; są też
+  podwójne naciśnięcie, Ctrl + kółko, ciągnięcie myszą, przyciski i klawisze + − 0. Wysokość kartki na telefonie
+  (`clamp(10rem,36dvh,22rem)`) jest dobrana tak, żeby nagłówek, kartka i pole poprawki mieściły się nad klawiaturą
+  iPhone'a bez śledzenia `visualViewport`: zmieniając ją, zmierz profil `keyboard`. Esc w polu poprawki porzuca
+  poprawkę, a okno zostaje (`data-doubt-fix`); zamknięcie okna zapisuje treść. Wersja pokazowa ma do tego zapisek
+  ze zdjęciem kartki i znacznikami (`c3`, `KARTKA`, `SHEETS` w `backend/demo.ts`); kartka jest rysowana w kodzie.
 - Nagranie wybrane z pliku niesie w `capture.added` pole `recorded`: chwilę nagrania odczytaną
   w przeglądarce z metadanych MP4 (`mp4CreationTime` w `lib/media.ts`), w czasie urządzenia autora.
   Serwer oddaje ją jako datę i godzinę w `capture.suggested`, tak jak datę z kartki.

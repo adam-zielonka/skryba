@@ -308,11 +308,27 @@ const DZIENNIK: { id: string; shelf: string; title: string; daysAgo?: number; ye
 const SHEET = { sha: "5ca1ab1e".padEnd(64, "0"), mime: "image/svg+xml", size: 2048, name: "kartka-rozewie.svg" };
 const SHEET_LINES = ["Rozewie, 16:10", "", "Wiatr taki, że notes trzeba", "trzymać oburącz. Latarnik", "(prawdziwy!) powiedział, że mgła", "przychodzi tu „jak sąsiadka —", "bez pukania”.", "", "Schodów jest więcej, niż się", "wydaje z dołu."];
 
+/**
+ * Druga zmyślona kartka: ta czeka w Zebranych, przepisana, z miejscami do sprawdzenia. Kleks leży na słowie,
+ * którego „przepisujący” nie odczytał, a nazwa w ostatnim wierszu jest na kartce napisana dobrze, w treści z błędem.
+ */
+const NOTE_SHEET = { sha: "5ca1ab1e".padEnd(63, "0").concat("1"), mime: "image/svg+xml", size: 2048, name: "kartka-hel.svg" };
+const NOTE_LINES = ["Hel, 7:40", "", "Kuter wrócił przed świtem.", "Szyper mówi, że dorsza jest", "coraz mniej, a fok coraz", "więcej. Sieci suszą się na", "płocie jak pranie.", "", "Kupić świece i znaczki.", "Zapytać o rejs do Jastarni."];
+const KARTKA = `Kuter wrócił przed świtem. Szyper [?] mówi, że dorsza jest coraz mniej, a fok coraz więcej. Sieci suszą się na płocie jak pranie.
+
+Kupić [nieczytelne] i znaczki. Zapytać o rejs do Jastarnii [?].`;
+
+/** Kartki rysowane w kodzie: wiersze odręcznego pisma i środek kleksa. */
+const SHEETS: Record<string, { lines: string[]; blot: [number, number] }> = {
+  [SHEET.sha]: { lines: SHEET_LINES, blot: [452, 640] },
+  [NOTE_SHEET.sha]: { lines: NOTE_LINES, blot: [262, 640] },
+};
+
 /** Rysunek kartki: papier w linie, margines, odręczne pismo i kleks tam, gdzie przepisujący postawił znak zapytania. */
-function sheetImage(): string {
+function sheetImage(lines: string[], [x, y]: [number, number]): string {
   const ruled = Array.from({ length: 17 }, (_, row) => `<line x1="0" y1="${168 + row * 62}" x2="900" y2="${168 + row * 62}" stroke="#c9d3e6" stroke-width="2"/>`).join("");
-  const written = SHEET_LINES.map((line, row) => `<text x="92" y="${150 + row * 62}">${line.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</text>`).join("");
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1200" width="900" height="1200"><rect width="900" height="1200" fill="#f6efdc"/>${ruled}<line x1="64" y1="0" x2="64" y2="1200" stroke="#d9a3a0" stroke-width="2"/><g font-family="'Segoe Script','Bradley Hand','Snell Roundhand','Comic Sans MS',cursive" font-size="40" fill="#2b3a67" transform="rotate(-1.1 450 600)">${written}</g><ellipse cx="452" cy="640" rx="58" ry="20" fill="#2b3a67" opacity="0.55" transform="rotate(-6 452 640)"/></svg>`;
+  const written = lines.map((line, row) => `<text x="92" y="${150 + row * 62}">${line.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</text>`).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1200" width="900" height="1200"><rect width="900" height="1200" fill="#f6efdc"/>${ruled}<line x1="64" y1="0" x2="64" y2="1200" stroke="#d9a3a0" stroke-width="2"/><g font-family="'Segoe Script','Bradley Hand','Snell Roundhand','Comic Sans MS',cursive" font-size="40" fill="#2b3a67" transform="rotate(-1.1 450 600)">${written}</g><ellipse cx="${x}" cy="${y}" rx="58" ry="20" fill="#2b3a67" opacity="0.55" transform="rotate(-6 ${x} ${y})"/></svg>`;
 }
 
 /** Zmyślona okładka przykładowej książki; jej rysunek powstaje w przeglądarce dopiero, gdy ktoś chce go zobaczyć. */
@@ -734,6 +750,12 @@ function seed(): AnyDraftEvent[] {
   events.push(event(ago(50), "iPhone", "capture.added", { captureId: "c1", kind: "text", text: ZAPISEK, blobs: [] }));
   // Drugi, starszy zapisek, żeby w Zebranych było co zaznaczyć i połączyć.
   events.push(event(ago(DAY + 95), "iPhone", "capture.added", { captureId: "c2", kind: "text", text: ZAPISEK_DRUGI, blobs: [] }));
+  // Kartka z notesu, która czeka w Zebranych już przepisana: z miejscami do sprawdzenia i z propozycją dziennika.
+  events.push(
+    event(ago(26), "iPhone", "capture.added", { captureId: "c3", kind: "photo", text: "", blobs: [NOTE_SHEET] }),
+    event(ago(25), "serwer", "capture.transcribed", { captureId: "c3", text: KARTKA, engine: "przykład" }),
+    event(ago(25), "serwer", "capture.suggested", { captureId: "c3", shelf: "Podróże", title: "", date: dateOf(3), time: "07:40", reason: "Notatka z drogi, jak inne wpisy w Podróżach." }),
+  );
   // Etykieta dochodzi minutę po powstaniu tekstu, więc kolejność ostatnio zmienianych tekstów zostaje ta sama.
   for (const [workId, tags] of Object.entries(ETYKIETY)) {
     const made = events.find((found) => found.type === "work.created" && found.payload.workId === workId);
@@ -1279,9 +1301,18 @@ export function createDemoBackend(): Backend {
     },
     blobUrl: (sha) => {
       // Zdjęcie przykładowej kartki powstaje dopiero, gdy ktoś chce je zobaczyć.
-      if (sha === SHEET.sha && !blobs.has(sha)) {
-        const image = sheetImage();
-        blobs.set(sha, typeof URL.createObjectURL === "function" ? URL.createObjectURL(new Blob([image], { type: SHEET.mime })) : `data:${SHEET.mime},${encodeURIComponent(image)}`);
+      const sheet = SHEETS[sha];
+      if (sheet && !blobs.has(sha)) {
+        const image = sheetImage(sheet.lines, sheet.blot);
+        // Adres `blob:` da się otworzyć w nowej karcie, adresu `data:` przeglądarka tam nie wpuści. Gdzie takiego
+        // adresu nie ma albo nie da się go zrobić (jsdom), kartka idzie wprost w adresie.
+        let address = `data:${SHEET.mime},${encodeURIComponent(image)}`;
+        try {
+          if (typeof URL.createObjectURL === "function") address = URL.createObjectURL(new Blob([image], { type: SHEET.mime }));
+        } catch {
+          // zostaje adres `data:`
+        }
+        blobs.set(sha, address);
       }
       if (sha === COVER.sha && !blobs.has(sha)) {
         const image = coverImage();

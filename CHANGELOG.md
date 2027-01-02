@@ -14,6 +14,30 @@ Numer ma postać `0.DRUGA.TRZECIA`:
 Każda wersja to zatwierdzenie w `main` ze znacznikiem `vX.Y.Z`. Numer i skrót
 zatwierdzenia widać w aplikacji: Ustawienia → O projekcie.
 
+## 0.38.0 — 2027-01-02
+
+### Nowe
+
+- **Miejsca do sprawdzenia w przepisanej kartce.** Gdy przy przepisywaniu zdjęcia słowo było niepewne (`[?]`) albo
+  nie dało się go odczytać (`[nieczytelne]`), karta zapisku mówi nad treścią, ile takich miejsc zostało, i prowadzi
+  przez nie po kolei, każde z kawałkiem zdania. „Zgadza się” zdejmuje znacznik jednym naciśnięciem, „Popraw” daje
+  wpisać właściwe słowo bez szukania go w tekście, a „Cofnij” oddaje ostatnią zmianę. Naciśnięcie fragmentu zaznacza
+  to miejsce w samej treści.
+- **Zapisek obok kartki.** „Porównaj z kartką” albo naciśnięcie miniatury otwiera kartkę obok przepisanej treści,
+  na telefonie nad nią, bez wychodzenia z aplikacji. Kartkę powiększają dwa palce, podwójne naciśnięcie, Ctrl + kółko
+  myszy, przyciski i klawisze + i −, a przesuwa ją palec albo mysz; przy kilku kartkach są strzałki. Treść poprawia
+  się w tym samym oknie, razem z miejscami do sprawdzenia, i zapisuje tak jak na karcie.
+
+### Zmienione
+
+- **Treść zapisku widać całą.** Pole na karcie w Zebranych ma wysokość swojej treści zamiast czterech wierszy
+  z przewijaniem w środku: długi zapisek czyta się i poprawia razem ze stroną.
+- **Karta zapisku na telefonie jest niższa.** Nagłówek mieści się w jednym wierszu, a działania w jednym rzędzie
+  („Przepisz ponownie” i „Odrzuć” jako ikony, „Dopisz do tekstu” jako „Dopisz”). Przycisk „Odłóż do: …” stoi
+  w ramce propozycji, której dotyczy.
+- Odtwarzacz nagrania zostaje u góry ekranu, gdy przewijasz długą przepisaną treść.
+- Wersja pokazowa ma w Zebranych zapisek ze zdjęciem kartki, na którym widać miejsca do sprawdzenia.
+
 ## 0.37.0 — 2026-12-31
 
 ### Nowe

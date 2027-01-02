@@ -1,21 +1,20 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { type RefObject, useEffect, useState } from "react";
-import type { BlobRef, WorkSource } from "@skryba/core";
+import { type BlobRef, type WorkSource, doubtsOf } from "@skryba/core";
 import { Button } from "@/components/ui/button";
 import { formatDay, plural, pluralForm } from "../lib/history.ts";
 import type { EditorHandle } from "./Editor.tsx";
 import { LoadFailure, Sound, useBlobUrl, useLoadFailure } from "./media.tsx";
 import { Hint, Panel } from "./ui.tsx";
 
-/** Znaki, którymi przepisujący oznacza słowo niepewne i miejsce, którego nie odczytał. */
-const DOUBT = /\[\?\]|\[nieczytelne\]/g;
 /** Po tylu milisekundach bez pisania panel przelicza miejsca do sprawdzenia. */
 const RECOUNT_MS = 300;
 /** Okno węższe niż próg, od którego panel stoi obok tekstu (`dock="lg"`): panel zakrywa wtedy tekst. */
 const COVERS_TEXT = "(max-width: 1023px)";
 
+/** Znaczniki, którymi przepisujący oznacza słowo niepewne i miejsce, którego nie odczytał (`doubts.ts`). */
 function doubtsIn(text: string): [number, number][] {
-  return [...text.matchAll(DOUBT)].map((match) => [match.index, match.index + match[0].length]);
+  return doubtsOf(text).map((doubt) => [doubt.from, doubt.to]);
 }
 
 /**

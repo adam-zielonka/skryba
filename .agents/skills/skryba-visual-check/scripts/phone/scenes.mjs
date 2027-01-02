@@ -300,6 +300,70 @@ await scene("zebrane-przepisz-ponownie", "#/zebrane", async (s) => {
   await s.check("po ponownym przepisaniu", { end: true });
 });
 
+// Zapisek ze zdjęciem kartki z wersji pokazowej ma trzy miejsca do sprawdzenia: niepewne słowo, miejsce
+// nieodczytane i jeszcze jedno niepewne słowo.
+await scene("zebrane-do-sprawdzenia", "#/zebrane", async (s) => {
+  const bar = () => s.page.getByRole("group", { name: "Miejsca do sprawdzenia" }).first();
+  const inBar = async (name) => {
+    await bar().getByRole("button", { name, exact: true }).tap({ timeout: 4000 });
+    await settle(s.page, 350);
+  };
+  const text = () => s.page.locator("[data-capture-text]").first().inputValue();
+  await s.check("karta z miejscami do sprawdzenia", { end: true });
+  await inBar("Zgadza się");
+  if ((await text()).includes("Szyper [?]")) throw new Error("„Zgadza się” nie zdjęło znacznika");
+  await s.check("po „Zgadza się”: następne miejsce i Cofnij");
+  await inBar("Wpisz");
+  await s.type("świece");
+  await s.check("pole brakujących słów nad treścią");
+  await inBar("Zapisz");
+  if (!(await text()).includes("Kupić świece i znaczki")) throw new Error("wpisane słowa nie stanęły w miejscu znacznika");
+  await inBar("Popraw");
+  await s.check("poprawka niepewnego słowa");
+  await inBar("Anuluj");
+  await s.page.getByTestId("doubt-snippet").first().tap();
+  await settle(s.page, 400);
+  await s.check("miejsce zaznaczone w treści");
+  await inBar("Zgadza się");
+  await s.check("nic do sprawdzenia, zostaje Cofnij");
+});
+
+// Okno porównania: kartka nad treścią. Dwa palce powiększają kartkę, a nie stronę; pole poprawki stoi pod kartką.
+await scene("zebrane-porownaj", "#/zebrane", async (s) => {
+  const zoom = () => s.page.evaluate(() => document.querySelector("[data-sheet-stage] img")?.style.width ?? "");
+  await s.tap("button", "Porównaj z kartką");
+  await s.page.waitForSelector("[data-sheet-stage] img", { timeout: 6000 });
+  await s.check("kartka nad treścią");
+  const box = await s.page.locator("[data-sheet-stage]").boundingBox();
+  const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const cdp = await s.page.context().newCDPSession(s.page);
+  const touch = (type, spread) =>
+    cdp.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: spread === null ? [] : [{ x: middle.x - spread, y: middle.y, id: 1 }, { x: middle.x + spread, y: middle.y, id: 2 }],
+    });
+  await touch("touchStart", 30);
+  for (let spread = 36; spread <= 90; spread += 6) {
+    await touch("touchMove", spread);
+    await s.page.waitForTimeout(20);
+  }
+  await touch("touchEnd", null);
+  await cdp.detach();
+  await settle(s.page, 400);
+  if ((await zoom()) === "100%") throw new Error("dwa palce nie powiększyły kartki");
+  if ((await s.page.evaluate(() => window.visualViewport?.scale ?? 1)) !== 1) throw new Error("dwa palce powiększyły całą stronę");
+  await s.check("kartka powiększona dwoma palcami");
+  await s.tap("button", /dopasuj do szerokości/);
+  await s.tap("button", "Popraw");
+  await s.check("poprawka słowa pod kartką");
+  await s.tap("button", "Anuluj");
+  await s.page.locator("[data-capture-compare] textarea").tap();
+  await s.type(" Dopisek.");
+  await s.check("pisanie w oknie porównania");
+  await s.tap("button", "Wróć do Zebranych");
+  await s.check("po powrocie: treść z okna na karcie", { end: true });
+});
+
 // --- Tekst --------------------------------------------------------------------------------------------------------
 await scene("tekst-pisanie", "#/w/latarnik", async (s) => {
   await s.check("otwarty tekst", { end: true });

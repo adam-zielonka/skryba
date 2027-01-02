@@ -17,6 +17,7 @@ export * from "./manuscript.ts";
 export * from "./typography.ts";
 export * from "./portable.ts";
 export * from "./sources.ts";
+export * from "./doubts.ts";
 export * from "./stats.ts";
 export * from "./progress.ts";
 export * from "./csv.ts";

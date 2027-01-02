@@ -1,4 +1,4 @@
-import { Camera, FilePlus2, ImageOff, Inbox as InboxIcon, ListChecks, Mic, PenLine, RefreshCw, Sparkles, TextCursorInput, Trash2, Type, X } from "lucide-react";
+import { Camera, Columns2, FilePlus2, ImageOff, Inbox as InboxIcon, ListChecks, Mic, PenLine, RefreshCw, Sparkles, TextCursorInput, Trash2, Type, X } from "lucide-react";
 import { type MouseEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type AppendPlace, type BlobRef, type Capture, type ShelfKind, type ShelfView, appendText, entryOf, excerpt, fold, headingsOf, newId, shelfViews, tabsOf } from "@skryba/core";
 import { Button } from "@/components/ui/button";
@@ -16,11 +16,17 @@ import { go } from "../lib/router.ts";
 import { useShell } from "../shell/context.ts";
 import { sync, useSync } from "../sync.ts";
 import { Page, PageHeader } from "./bits.tsx";
+import { CaptureCompare } from "./CaptureCompare.tsx";
+import { CaptureText } from "./CaptureText.tsx";
 import { Sound, useBlobUrl, useLoadFailure } from "./media.tsx";
 import { KINDS, type Selection, useSelection } from "./shelf.tsx";
 import { Chip, ErrorNote, Hint, Modal, Spinner } from "./ui.tsx";
 
-function Photo({ blob, index }: { blob: BlobRef; index: number }) {
+/**
+ * Miniatura kartki na karcie zapisku. Naciśnięcie otwiera ją obok przepisanej treści (`CaptureCompare`), w samej
+ * aplikacji: dawniej otwierało plik w nowej karcie przeglądarki, a aplikacja z ekranu telefonu zostawała wtedy z tyłu.
+ */
+function Photo({ blob, index, total, onOpen }: { blob: BlobRef; index: number; total: number; onOpen(): void }) {
   const url = useBlobUrl(blob);
   const load = useLoadFailure(url);
   if (!url) return <div className="aspect-[3/4] w-24 shrink-0 rounded-lg bg-paper-3" />;
@@ -40,9 +46,16 @@ function Photo({ blob, index }: { blob: BlobRef; index: number }) {
       </button>
     );
   return (
-    <a href={url} target="_blank" rel="noreferrer" className="shrink-0">
+    <button
+      type="button"
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={onOpen}
+      className="shrink-0 rounded-lg focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      aria-label={`Kartka ${index + 1}${total > 1 ? ` z ${total}` : ""}: porównaj z tekstem`}
+      title="Porównaj z tekstem"
+    >
       <img src={url} alt={`Kartka ${index + 1}`} loading="lazy" className="aspect-[3/4] w-24 rounded-lg border border-line object-cover" onError={load.fail} />
-    </a>
+    </button>
   );
 }
 
@@ -439,18 +452,20 @@ function CaptureCard({
   const [text, setText] = useState(capture.text);
   const [mode, setMode] = useState<"idle" | "new" | "append">("idle");
   const [again, setAgain] = useState(false);
+  /** Kartka otwarta obok treści; `null`, gdy okno porównania jest zamknięte. */
+  const [compare, setCompare] = useState<number | null>(null);
   const kind = KIND[capture.kind];
   // Gotowy zapisek ze zdjęciem albo nagraniem da się przepisać jeszcze raz, na przykład po wyborze innego modelu.
   // Tylko gdy serwer to umie: bez klucza do modelu (kartki) albo bez programu do nagrań prośba zamieniłaby gotową kartę w nieudaną.
   const serverCan = capture.kind === "photo" ? info?.ai.available === true && aiMissing("photo") === null : info?.transcription.available === true;
   const canRedo = capture.kind !== "text" && capture.status === "ready" && capture.blobs.length > 0 && serverCan;
-  const field = useRef<HTMLTextAreaElement>(null);
   /** Tekst zapisku w bibliotece, o którym ta karta już wie: ostatni stąd zapisany albo ostatni, który przyszedł. */
   const known = useRef(capture.text);
   /** Powód ostatniej odmowy zapisu, żeby ten sam komunikat nie wracał po każdej pauzie w pisaniu. */
   const refused = useRef<string | null>(null);
   const unsavedSince = useRef<number | null>(null);
-  const caret = useRef<[number, number] | null>(null);
+  /** Pole, w którym autor pisał, gdy doszła treść z serwera, i miejsce kursora w nim. Pole jest na karcie albo w oknie porównania. */
+  const caret = useRef<{ field: HTMLTextAreaElement; range: [number, number] } | null>(null);
 
   // Tekst z serwera (np. gotowa transkrypcja) trafia do pola. Gdy autor ma w nim niezapisane zmiany,
   // nowy tekst staje pod nimi: nie znikają ani jego słowa, ani to, co przepisano.
@@ -461,8 +476,8 @@ function CaptureCard({
     if (incoming === before) return;
     known.current = incoming;
     if (incoming === text) return;
-    const area = field.current;
-    if (area && document.activeElement === area) caret.current = [area.selectionStart, area.selectionEnd];
+    const active = document.activeElement;
+    if (active instanceof HTMLTextAreaElement && active.dataset.captureText === capture.id) caret.current = { field: active, range: [active.selectionStart, active.selectionEnd] };
     setText(text === before ? incoming : joinBelow(text, before, incoming));
   }, [capture.text]);
 
@@ -470,7 +485,7 @@ function CaptureCard({
   useLayoutEffect(() => {
     const at = caret.current;
     caret.current = null;
-    if (at) field.current?.setSelectionRange(at[0], at[1]);
+    if (at) at.field.setSelectionRange(at.range[0], at.range[1]);
   }, [text]);
 
   const dirty = text !== capture.text;
@@ -567,21 +582,34 @@ function CaptureCard({
     sync().notify({ text: "Zapisek odrzucony.", action: { label: "Cofnij", run: () => void act("capture.restored", { captureId }) } });
   };
 
+  const sheets = capture.kind === "photo" ? capture.blobs.length : 0;
+  // Skąd treść: ile kartek, czy to część serii i kto przepisał. Jeden wiersz drobnym pismem, żeby nagłówek karty
+  // mieścił się na telefonie w jednym.
+  const facts = [sheets > 0 ? `${sheets} ${pluralForm(sheets, "kartka", "kartki", "kartek")}` : "", capture.from ? "z tej samej serii zdjęć" : "", capture.engine ? `przepisał ${capture.engine}` : ""].filter(Boolean).join(" · ");
+  const placeholder = capture.kind === "text" ? "Treść zapisku" : "Tu pojawi się przepisany tekst. Możesz go też wpisać lub poprawić ręcznie.";
+
   return (
-    <article className={`card space-y-3 p-4 ${picked ? "ring-2 ring-primary/50" : ""}`} data-capture={capture.id}>
-      <header className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
+    <article className={`card flex flex-col gap-3 p-3 sm:p-4 ${picked ? "ring-2 ring-primary/50" : ""}`} data-capture={capture.id}>
+      <header className="flex items-center gap-2 text-sm text-ink-2">
         {selection.active && <Checkbox checked={picked} onMouseDown={keepFocus} onCheckedChange={() => selection.toggle(capture.id)} aria-label={`Zaznacz zapisek: ${excerpt(text, 60) || kind.label.toLowerCase()}`} />}
         <Chip>
           <kind.icon className="mr-1 size-3.5" aria-hidden /> {kind.label}
         </Chip>
-        <span>
+        <span className="min-w-0 flex-1 truncate">
           {formatRelative(capture.at)} · {capture.device}
         </span>
-        {capture.from && <span>· z tej samej serii zdjęć</span>}
-        {capture.engine && <span className="text-ink-3">· przepisał {capture.engine}</span>}
+        {/* Na telefonie sama ikona: napis zabierał nagłówkowi cały wiersz. Zanim cokolwiek pójdzie do przepisania, okno mówi, co się stanie. */}
         {canRedo && (
-          <button type="button" className="btn-ghost ml-auto" onMouseDown={keepFocus} onClick={() => setAgain(true)} disabled={link !== "online"} title={link === "online" ? undefined : "Przepisuje serwer: spróbuj, gdy wróci połączenie."}>
-            <RefreshCw className="size-4" aria-hidden /> Przepisz ponownie
+          <button
+            type="button"
+            className="btn-ghost -my-1.5"
+            onMouseDown={keepFocus}
+            onClick={() => setAgain(true)}
+            disabled={link !== "online"}
+            aria-label="Przepisz ponownie"
+            title={link === "online" ? "Przepisz ponownie" : "Przepisuje serwer: spróbuj, gdy wróci połączenie."}
+          >
+            <RefreshCw className="size-4" aria-hidden /> <span className="max-sm:hidden">Przepisz ponownie</span>
           </button>
         )}
       </header>
@@ -613,13 +641,46 @@ function CaptureCard({
       )}
 
       {capture.kind === "photo" && (
-        <div className="flex gap-2 overflow-x-auto pb-1">
-          {capture.blobs.map((blob, index) => (
-            <Photo key={blob.sha} blob={blob} index={index} />
+        // Jedna kartka zostawia obok siebie miejsce na opis i przycisk; przy kilku schodzą pod pasek miniatur.
+        <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
+          <div className="flex max-w-full min-w-0 gap-2 overflow-x-auto pb-1">
+            {capture.blobs.map((blob, index) => (
+              <Photo key={blob.sha} blob={blob} index={index} total={capture.blobs.length} onOpen={() => setCompare(index)} />
+            ))}
+          </div>
+          <div className="flex min-w-44 flex-1 flex-col items-start gap-2 pb-1">
+            {facts && <p className="text-xs leading-snug text-muted-foreground">{facts}</p>}
+            {sheets > 0 && (
+              <Button variant="outline" size="sm" onMouseDown={keepFocus} onClick={() => setCompare(0)}>
+                <Columns2 data-icon="inline-start" /> Porównaj z {sheets === 1 ? "kartką" : "kartkami"}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+      {/* Odtwarzacz trzyma się góry ekranu, dopóki widać kartę: długą treść da się czytać i słuchać jej jednocześnie. */}
+      {capture.kind === "audio" && capture.blobs.length > 0 && (
+        <div className="sticky top-0 z-[1] -mx-3 -my-1.5 flex flex-col gap-1 bg-card px-3 py-1.5 sm:-mx-4 sm:px-4">
+          {capture.blobs.map((blob) => (
+            <Sound key={blob.sha} blob={blob} />
           ))}
         </div>
       )}
-      {capture.kind === "audio" && capture.blobs.map((blob) => <Sound key={blob.sha} blob={blob} />)}
+      {capture.kind === "audio" && facts && <p className="text-xs leading-snug text-muted-foreground">{facts}</p>}
+      {compare !== null && sheets > 0 && (
+        <CaptureCompare
+          capture={capture}
+          text={text}
+          onText={setText}
+          onLeave={saveText}
+          start={compare}
+          placeholder={placeholder}
+          onClose={() => {
+            saveText();
+            setCompare(null);
+          }}
+        />
+      )}
 
       {(capture.status === "new" || capture.status === "processing") && (
         <Spinner label={link === "online" ? "Przepisuję na tekst…" : "Czeka na połączenie z serwerem"} />
@@ -633,66 +694,71 @@ function CaptureCard({
         </div>
       )}
 
-      <textarea
-        ref={field}
-        className="field prose-text min-h-32 py-2"
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={saveText}
-        lang="pl"
-        placeholder={capture.kind === "text" ? "Treść zapisku" : "Tu pojawi się przepisany tekst. Możesz go też wpisać lub poprawić ręcznie."}
-        aria-label="Treść zapisku"
-      />
+      <CaptureText captureId={capture.id} text={text} onText={setText} onLeave={saveText} placeholder={placeholder} />
 
       {(suggested || written || dictatedInto) && (
-        <div className="flex items-start gap-2 rounded-lg bg-primary-soft px-3 py-2 text-sm" data-testid="capture-suggestion">
-          <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
-          <div className="min-w-0">
-            <p>
-              {dictatedInto && (
-                <>
-                  Podyktowane do tekstu: <strong className="font-semibold">{dictatedInto.title || "Bez tytułu"}</strong>
-                  {(suggested || written) && ". "}
-                </>
-              )}
-              {suggested && (
-                <>
-                  Pasuje do: <strong className="font-semibold">{suggested.name}</strong> ({KIND_META[suggested.kind].label.toLowerCase()})
-                  {suggestion?.title && <> jako „{suggestion.title}”</>}
-                  {written && ". "}
-                </>
-              )}
-              {written && <>{capitalized(whenSource(capture))}: {written}.</>}
-            </p>
-            {suggested && suggestion?.reason && <p className="text-xs text-muted-foreground">{suggestion.reason}</p>}
+        // Propozycja i jej działanie stoją razem: zdanie mówi dokąd, przycisk tam odkłada.
+        <div className="flex flex-col gap-2 rounded-lg bg-primary-soft px-3 py-2 text-sm sm:flex-row sm:items-center sm:gap-3" data-testid="capture-suggestion">
+          <div className="flex min-w-0 flex-1 items-start gap-2">
+            <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden />
+            <div className="min-w-0">
+              <p>
+                {dictatedInto && (
+                  <>
+                    Podyktowane do tekstu: <strong className="font-semibold">{dictatedInto.title || "Bez tytułu"}</strong>
+                    {(suggested || written) && ". "}
+                  </>
+                )}
+                {suggested && (
+                  <>
+                    Pasuje do: <strong className="font-semibold">{suggested.name}</strong> ({KIND_META[suggested.kind].label.toLowerCase()})
+                    {suggestion?.title && <> jako „{suggestion.title}”</>}
+                    {written && ". "}
+                  </>
+                )}
+                {written && <>{capitalized(whenSource(capture))}: {written}.</>}
+              </p>
+              {suggested && suggestion?.reason && <p className="text-xs text-muted-foreground">{suggestion.reason}</p>}
+            </div>
           </div>
-        </div>
-      )}
-
-      {form && <div hidden={transcribing}>{form}</div>}
-      {shown === "idle" && (
-        <div className="flex flex-wrap gap-2" onMouseDown={keepFocus}>
-          {suggested && suggestion && (
+          {shown === "idle" && suggested && suggestion && (
             <button
               type="button"
-              className="btn-primary"
+              className="btn-primary max-sm:w-full"
               disabled={!text.trim() || transcribing}
+              onMouseDown={keepFocus}
               onClick={() => {
                 saveText();
                 fileAsNew([capture], shelves, { text, title: suggestion.title, shelf: suggested.name, date: entryDay(capture) });
               }}
             >
-              <Sparkles className="size-4" aria-hidden /> Odłóż do: {suggested.name}
+              Odłóż do: {suggested.name}
             </button>
           )}
+        </div>
+      )}
+
+      {form && <div hidden={transcribing}>{form}</div>}
+      {shown === "idle" && (
+        // Jeden rząd także na telefonie: „Dopisz” i kosz mają tam krótszą postać, a pełną nazwę dla czytnika ekranu.
+        <div className="flex items-center gap-2" onMouseDown={keepFocus}>
           <button type="button" className={suggested || dictatedInto ? "btn" : "btn-primary"} disabled={!text.trim() || transcribing} onClick={() => { saveText(); setMode("new"); }}>
             <FilePlus2 className="size-4" aria-hidden /> Nowy tekst
           </button>
-          <button type="button" className={dictatedInto && !suggested ? "btn-primary" : "btn"} disabled={!text.trim() || transcribing || Object.keys(library.works).length === 0} onClick={() => { saveText(); setMode("append"); }}>
-            <TextCursorInput className="size-4" aria-hidden /> Dopisz do tekstu
+          <button
+            type="button"
+            className={dictatedInto && !suggested ? "btn-primary" : "btn"}
+            disabled={!text.trim() || transcribing || Object.keys(library.works).length === 0}
+            onClick={() => { saveText(); setMode("append"); }}
+            aria-label="Dopisz do tekstu"
+          >
+            <TextCursorInput className="size-4" aria-hidden />
+            <span>
+              Dopisz<span className="max-sm:hidden"> do tekstu</span>
+            </span>
           </button>
-          <button type="button" className="btn-ghost ml-auto" onClick={discard}>
-            <Trash2 className="size-4" aria-hidden /> Odrzuć
+          <button type="button" className="btn-ghost ml-auto" onClick={discard} aria-label="Odrzuć" title="Odrzuć">
+            <Trash2 className="size-4" aria-hidden /> <span className="max-sm:hidden">Odrzuć</span>
           </button>
         </div>
       )}
